@@ -79,21 +79,20 @@ if (fs.existsSync(clientStitchDir)) {
   copyDirectorySync(clientStitchDir, buildStitchDir);
 }
 
-// 4. Ensure assets/config.json exists in build/web/assets/
+// 4. Ensure assets/config.json exists and stays synchronized in build/web/assets/
 const clientConfigFile = path.join(clientDir, 'assets', 'config.json');
 const buildWebAssetsDir = path.join(buildWebDir, 'assets');
 const buildWebConfigFile = path.join(buildWebAssetsDir, 'config.json');
 if (!fs.existsSync(buildWebAssetsDir)) {
   fs.mkdirSync(buildWebAssetsDir, { recursive: true });
 }
-if (fs.existsSync(clientConfigFile) && !fs.existsSync(buildWebConfigFile)) {
+if (fs.existsSync(clientConfigFile)) {
   fs.copyFileSync(clientConfigFile, buildWebConfigFile);
-}
-
-// Also handle nested config
-const nestedConfig = path.join(buildWebAssetsDir, 'assets', 'config.json');
-if (fs.existsSync(nestedConfig) && !fs.existsSync(buildWebConfigFile)) {
-  fs.copyFileSync(nestedConfig, buildWebConfigFile);
+  const nestedTargetDir = path.join(buildWebAssetsDir, 'assets');
+  if (!fs.existsSync(nestedTargetDir)) {
+    fs.mkdirSync(nestedTargetDir, { recursive: true });
+  }
+  fs.copyFileSync(clientConfigFile, path.join(nestedTargetDir, 'config.json'));
 }
 
 // 5. Validate critical production assets

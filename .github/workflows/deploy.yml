@@ -59,9 +59,11 @@ jobs:
       - name: Compile Flutter Web Release
         working-directory: client
         run: |
+          rm -rf web/stitch
+          cp -r assets/stitch web/stitch
           flutter build web --release
-          if [ -f "build/web/assets/assets/config.json" ] && [ ! -f "build/web/assets/config.json" ]; then
-            cp "build/web/assets/assets/config.json" "build/web/assets/config.json"
+          if [ -f "build/web/assets/assets/config.json" ]; then
+            cp -f "build/web/assets/assets/config.json" "build/web/assets/config.json"
           fi
 
       - name: Validate Flutter Web Production Assets

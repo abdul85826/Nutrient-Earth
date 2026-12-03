@@ -4,6 +4,9 @@
   "API_BASE_URL": "https://cccwussgyxsfggjownem.supabase.co/functions/v1",
   "USE_EMULATOR": false,
   "TURNSTILE_SITE_KEY": "0x4AAAAAAF7pSMBIkjdSvcBE",
-  "PRODUCTION_ORIGIN": "https://www.nutrientearth.win"
+  "GOOGLE_WEB_CLIENT_ID": "637453593094-qal8gh93jalppikgp2ts5fnrv44dmbrj.apps.googleusercontent.com",
+  "PRODUCTION_ORIGIN": "https://www.nutrientearth.win",
+  "AUTH_REDIRECT_URL": "https://www.nutrientearth.win/auth/callback",
+  "ENVIRONMENT": "production"
 }
 
