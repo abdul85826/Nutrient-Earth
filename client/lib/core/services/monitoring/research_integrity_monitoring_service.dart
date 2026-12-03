@@ -85,7 +85,7 @@ class ResearchIntegrityMonitoringService {
   int _claimsSubmitted = 0;
   int _claimsApproved = 0;
   int _claimsRejected = 0;
-  int _unresolvedContradictions = 0;
+  final int _unresolvedContradictions = 0;
   int _pendingHumanReviews = 0;
 
   ResearchIntegrityMonitoringService({

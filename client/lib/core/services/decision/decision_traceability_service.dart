@@ -95,7 +95,7 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('decision_records').insert(record.toJson());
+        await _supabase.from('decision_records').insert(record.toJson());
       } catch (e) {
         debugPrint('[DecisionTraceabilityService] Supabase insert decision record error: $e');
       }
@@ -112,7 +112,7 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
 
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('decision_records')
             .select()
             .eq('id', decisionId)
@@ -157,7 +157,7 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
   Future<List<DecisionRecord>> getDecisionsForUser(String userId) async {
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('decision_records')
             .select()
             .eq('user_id', userId)

@@ -76,7 +76,7 @@ class DefaultTransactionalOutboxService implements TransactionalOutboxService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('transactional_outbox').insert(event.toJson());
+        await _supabase.from('transactional_outbox').insert(event.toJson());
       } catch (e) {
         debugPrint('[TransactionalOutboxService] Supabase insert outbox event error: $e');
       }
@@ -111,7 +111,7 @@ class DefaultTransactionalOutboxService implements TransactionalOutboxService {
 
       if (_supabase != null) {
         try {
-          await _supabase!.from('transactional_outbox').update({
+          await _supabase.from('transactional_outbox').update({
             'status': 'completed',
             'updated_at': DateTime.now().toUtc().toIso8601String(),
           }).eq('id', eventId);
@@ -125,7 +125,7 @@ class DefaultTransactionalOutboxService implements TransactionalOutboxService {
 
       if (_supabase != null) {
         try {
-          await _supabase!.from('transactional_outbox').update(failed.toJson()).eq('id', eventId);
+          await _supabase.from('transactional_outbox').update(failed.toJson()).eq('id', eventId);
         } catch (dbErr) {
           debugPrint('[TransactionalOutboxService] Supabase update failure error: $dbErr');
         }

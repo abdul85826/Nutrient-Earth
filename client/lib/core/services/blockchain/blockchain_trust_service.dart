@@ -90,7 +90,7 @@ class DefaultBlockchainTrustService implements BlockchainTrustService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('cryptographic_commitments').insert(commitment.toJson());
+        await _supabase.from('cryptographic_commitments').insert(commitment.toJson());
       } catch (e) {
         debugPrint('[BlockchainTrustService] Supabase insert commitment error: $e');
       }
@@ -167,9 +167,9 @@ class DefaultBlockchainTrustService implements BlockchainTrustService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('blockchain_batches').insert(batchRecord.toJson());
+        await _supabase.from('blockchain_batches').insert(batchRecord.toJson());
         for (final uc in updatedCommitments) {
-          await _supabase!.from('cryptographic_commitments').upsert(uc.toJson());
+          await _supabase.from('cryptographic_commitments').upsert(uc.toJson());
         }
       } catch (e) {
         debugPrint('[BlockchainTrustService] Supabase anchor batch error: $e');

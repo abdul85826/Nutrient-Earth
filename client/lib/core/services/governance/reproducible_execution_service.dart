@@ -36,7 +36,7 @@ class DefaultReproducibleExecutionService implements ReproducibleExecutionServic
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('ai_execution_records').insert(record.toJson());
+        await _supabase.from('ai_execution_records').insert(record.toJson());
       } catch (e) {
         debugPrint('[ReproducibleExecutionService] Supabase insert execution record error: $e');
       }
@@ -53,7 +53,7 @@ class DefaultReproducibleExecutionService implements ReproducibleExecutionServic
 
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('ai_execution_records')
             .select()
             .eq('id', executionId)

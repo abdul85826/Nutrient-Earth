@@ -4,7 +4,6 @@
 // and guarantees strict preservation of Ayurvedic herbs, botanical names, and dosages.
 // ==============================================================================
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../domain/multilingual/native_language_models.dart';

@@ -46,7 +46,6 @@ class ResearchIntegrityVerificationEngine {
   final UniversalResearchTaxonomyRegistry _taxonomyRegistry;
   final SourceAuthenticationService _sourceAuth;
   final MethodologicalEvidenceAssessmentService _assessmentService;
-  final HumanEvidenceSeparationGuard _safetyGuard;
   final PublishingGateService _gateService;
   final ContinuousKnowledgeUpdateEngine _updateEngine;
   final ScientificEditorialService _editorialService;
@@ -62,7 +61,6 @@ class ResearchIntegrityVerificationEngine {
   })  : _taxonomyRegistry = taxonomyRegistry ?? const UniversalResearchTaxonomyRegistry(),
         _sourceAuth = sourceAuth ?? const SourceAuthenticationService(),
         _assessmentService = assessmentService ?? const MethodologicalEvidenceAssessmentService(),
-        _safetyGuard = safetyGuard ?? const HumanEvidenceSeparationGuard(),
         _gateService = gateService ?? const PublishingGateService(),
         _updateEngine = updateEngine ?? ContinuousKnowledgeUpdateEngine(),
         _editorialService = editorialService ?? const ScientificEditorialService();

@@ -141,15 +141,10 @@ abstract class CentralIntelligenceOrchestrator {
 class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrchestrator {
   final UniversalResearchEngine _researchEngine;
   final FoodProcessingEngine _foodEngine;
-  final UtensilSafetyService _utensilService;
-  final FoodHazardsAndCancerService _hazardsService;
   final PracticalHabitsService _habitsService;
   final TraditionalLivingIntelligenceService _traditionalService;
   final MedicalSafetyGuardService _medicalSafetyGuard;
-  final MovementEngineService _movementService;
   final BitemporalMemoryService _memoryService;
-  final PersonalDataFoundationService _personalDataFoundation;
-  final UsdaFoodDataCentralProvider _usdaProvider;
   final ForensicTraceService _traceService;
   final KnowledgeLineageService _lineageService;
   final DecisionTraceabilityService _decisionService;
@@ -177,15 +172,10 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
     AIModelRouter? modelRouter,
   })  : _researchEngine = researchEngine,
         _foodEngine = foodEngine,
-        _utensilService = utensilService,
-        _hazardsService = hazardsService,
         _habitsService = habitsService,
         _traditionalService = traditionalService,
         _medicalSafetyGuard = medicalSafetyGuard,
-        _movementService = movementService,
         _memoryService = memoryService,
-        _personalDataFoundation = personalDataFoundation,
-        _usdaProvider = usdaProvider,
         _traceService = traceService ?? DefaultForensicTraceService(),
         _lineageService = lineageService ?? DefaultKnowledgeLineageService(),
         _decisionService = decisionService ?? DefaultDecisionTraceabilityService(),

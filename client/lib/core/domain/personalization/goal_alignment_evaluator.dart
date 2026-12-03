@@ -121,6 +121,32 @@ class GoalAlignmentEvaluator {
       }
     }
 
+    final hasDiabetesFocus = userConditions.any((c) =>
+            c.contains('diabet') ||
+            c.contains('blood sugar') ||
+            c.contains('glucose') ||
+            c.contains('insulin') ||
+            c.contains('glycemic')) ||
+        userProfile.primaryGoals.any((g) =>
+            g.toLowerCase().contains('diabet') ||
+            g.toLowerCase().contains('blood sugar') ||
+            g.toLowerCase().contains('glucose') ||
+            g.toLowerCase().contains('glycemic'));
+
+    if (hasDiabetesFocus &&
+        (lowerQuery.contains('soda') ||
+            lowerQuery.contains('candy') ||
+            lowerQuery.contains('syrup') ||
+            lowerQuery.contains('white bread') ||
+            lowerQuery.contains('refined sugar') ||
+            lowerQuery.contains('added sugar') ||
+            lowerQuery.contains('sugary'))) {
+      isMisaligned = true;
+      warnings.add(
+        'Glycemic Precaution: Added sugars and refined rapidly digested carbohydrates can provoke sharp postprandial glucose excursions given your blood sugar/diabetes focus.',
+      );
+    }
+
     // 3. Duplicate Active Supplementation Check (Normalized ingredient matching)
     for (final originalSupp in userProfile.activeSupplements) {
       if (isDuplicateSupplement(originalSupp, query)) {
@@ -151,11 +177,29 @@ class GoalAlignmentEvaluator {
       }
     }
 
-    if (lowerQuery.contains('glucose') || lowerQuery.contains('energy') || lowerQuery.contains('fasting')) {
+    if (lowerQuery.contains('glucose') ||
+        lowerQuery.contains('energy') ||
+        lowerQuery.contains('fasting') ||
+        lowerQuery.contains('fiber') ||
+        lowerQuery.contains('fibre') ||
+        lowerQuery.contains('psyllium') ||
+        lowerQuery.contains('isabgol') ||
+        lowerQuery.contains('diabetes') ||
+        lowerQuery.contains('diabetic') ||
+        lowerQuery.contains('glycemic') ||
+        lowerQuery.contains('insulin') ||
+        lowerQuery.contains('ragi') ||
+        lowerQuery.contains('soleus')) {
       for (final goal in userProfile.primaryGoals) {
-        if (goal.toLowerCase().contains('energy') ||
-            goal.toLowerCase().contains('metabolic') ||
-            goal.toLowerCase().contains('vitality')) {
+        final lg = goal.toLowerCase();
+        if (lg.contains('energy') ||
+            lg.contains('metabolic') ||
+            lg.contains('vitality') ||
+            lg.contains('diabet') ||
+            lg.contains('blood sugar') ||
+            lg.contains('glucose') ||
+            lg.contains('glycemic') ||
+            lg.contains('weight')) {
           matchedGoals.add(goal);
           isAligned = true;
         }

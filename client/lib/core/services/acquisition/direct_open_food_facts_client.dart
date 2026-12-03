@@ -4,7 +4,6 @@
 // NOVA ultra-processing level, and allergen extraction.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class VerifiedProductRecord {
@@ -47,12 +46,11 @@ class VerifiedProductRecord {
 }
 
 class DirectOpenFoodFactsClient extends DirectSourceClient {
-  DirectOpenFoodFactsClient({http.Client? httpClient})
+  DirectOpenFoodFactsClient({super.httpClient})
       : super(
           sourceId: 'OPEN_FOOD_FACTS',
           baseUrl: 'https://world.openfoodfacts.org/api/v2/',
           maxRequestsPerSecond: 2.0,
-          httpClient: httpClient,
         );
 
   @override
@@ -89,7 +87,7 @@ class DirectOpenFoodFactsClient extends DirectSourceClient {
           const [];
 
       final nova = int.tryParse(product['nova_group']?.toString() ?? '');
-      final nutriscore = product['nutriscore_grade']?.toString()?.toUpperCase();
+      final nutriscore = product['nutriscore_grade']?.toString().toUpperCase();
 
       final additives = (product['additives_tags'] as List<dynamic>?)
               ?.map((a) => a.toString())

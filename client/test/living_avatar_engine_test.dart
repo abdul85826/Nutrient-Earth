@@ -17,12 +17,10 @@ import 'package:nutrient_earth_client/features/living_avatar/domain/entities/ava
 import 'package:nutrient_earth_client/features/living_avatar/domain/entities/avatar_appearance.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/entities/avatar_behaviour.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/entities/world_state.dart';
-import 'package:nutrient_earth_client/features/living_avatar/domain/entities/avatar_scene_state.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/entities/avatar_combination_matrix.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/services/astronomical_calculator.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/services/season_resolver.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/services/cultural_calendar_resolver.dart';
-import 'package:nutrient_earth_client/features/living_avatar/domain/services/weather_state_adapter.dart';
 import 'package:nutrient_earth_client/features/living_avatar/domain/services/avatar_state_resolver.dart';
 import 'package:nutrient_earth_client/features/living_avatar/presentation/widgets/living_avatar_view.dart';
 import 'package:nutrient_earth_client/features/living_avatar/presentation/widgets/avatar_accessibility_wrapper.dart';
@@ -35,7 +33,6 @@ class MockTestProfileRepository implements ProfileRepository {
 
   MockTestProfileRepository(this._profile);
 
-  @override
   Future<UserProfileContext?> getProfile(String userId) async => _profile;
 
   @override
@@ -50,13 +47,11 @@ class MockTestProfileRepository implements ProfileRepository {
   @override
   Future<bool> clearCacheForUser(String userId) async => true;
 
-  @override
   Future<bool> updateProfile(UserProfileContext profile) async => true;
 
   @override
   Future<bool> updateAvatar({required String skinTone, Map<String, dynamic>? avatarConfig}) async => true;
 
-  @override
   Future<bool> resetAvatar() async => true;
 }
 

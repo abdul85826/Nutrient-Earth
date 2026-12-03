@@ -80,7 +80,7 @@ class DefaultForensicTraceService implements ForensicTraceService {
     _traceSpans[context.traceId] = [];
 
     if (_supabase != null) {
-      _supabase!.from('forensic_traces').insert({
+      _supabase.from('forensic_traces').insert({
         'trace_id': context.traceId,
         'request_id': context.requestId,
         'session_id': context.sessionId,
@@ -147,7 +147,7 @@ class DefaultForensicTraceService implements ForensicTraceService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('trace_spans').upsert(finishedSpan.toJson());
+        await _supabase.from('trace_spans').upsert(finishedSpan.toJson());
       } catch (e) {
         debugPrint('[ForensicTraceService] Supabase upsert span error: $e');
       }
@@ -166,7 +166,7 @@ class DefaultForensicTraceService implements ForensicTraceService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('forensic_traces').update({
+        await _supabase.from('forensic_traces').update({
           'status': status,
           'end_time': endTime.toIso8601String(),
           'duration_ms': durationMs,
@@ -188,7 +188,7 @@ class DefaultForensicTraceService implements ForensicTraceService {
 
     if (_supabase != null) {
       try {
-        final res = await _supabase!
+        final res = await _supabase
             .from('trace_spans')
             .select()
             .eq('trace_id', traceId)

@@ -66,7 +66,7 @@ class SupabaseMovementEngineService implements MovementEngineService {
 
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('movement_tasks')
             .select()
             .eq('user_id', userId)
@@ -135,7 +135,7 @@ class SupabaseMovementEngineService implements MovementEngineService {
 
     if (_supabase != null) {
       try {
-        await _supabase!
+        await _supabase
             .from('movement_tasks')
             .update(updated.toJson())
             .eq('id', taskId)
@@ -175,7 +175,7 @@ class SupabaseMovementEngineService implements MovementEngineService {
 
         if (_supabase != null) {
           try {
-            await _supabase!.rpc('adapt_movement_task_for_environment', params: {
+            await _supabase.rpc('adapt_movement_task_for_environment', params: {
               'p_task_id': task.id,
               'p_user_id': userId,
               'p_is_weather_adverse': isWeatherAdverse,
@@ -260,7 +260,7 @@ class SupabaseMovementEngineService implements MovementEngineService {
 
       if (_supabase != null) {
         try {
-          await _supabase!
+          await _supabase
               .from('movement_tasks')
               .update(adapted.toJson())
               .eq('id', taskId)

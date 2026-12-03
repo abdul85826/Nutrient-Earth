@@ -5,12 +5,9 @@
 // Never confuses marketing assertions with verified scientific evidence.
 // ==============================================================================
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
 
-import '../../config/supabase_config.dart';
 import '../../domain/claims/product_claim_models.dart';
 import '../../domain/product_verification/product_verification_models.dart';
 
@@ -27,13 +24,10 @@ abstract class ProductClaimValidationService {
 }
 
 class DefaultProductClaimValidationService implements ProductClaimValidationService {
-  final SupabaseClient? _supabase;
-
   // In-memory knowledge base of claim evidence for verified clinical cross-checks
   final Map<String, List<ClaimEvidenceItem>> _evidenceRegistry = {};
 
-  DefaultProductClaimValidationService({SupabaseClient? supabase})
-      : _supabase = supabase ?? (SupabaseConfig.isInitialized ? Supabase.instance.client : null) {
+  DefaultProductClaimValidationService({SupabaseClient? supabase}) {
     _initializeEvidenceRegistry();
   }
 

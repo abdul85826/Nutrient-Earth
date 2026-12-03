@@ -23,16 +23,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:nutrient_earth_client/core/domain/blockchain/blockchain_trust_models.dart';
 import 'package:nutrient_earth_client/core/domain/blockchain/canonical_serializer.dart';
 import 'package:nutrient_earth_client/core/domain/blockchain/eip712_types.dart';
-import 'package:nutrient_earth_client/core/domain/blockchain/evm_merkle_tree.dart';
 import 'package:nutrient_earth_client/core/domain/blockchain/keccak256.dart';
 import 'package:nutrient_earth_client/core/domain/product_verification/product_verification_models.dart';
-import 'package:nutrient_earth_client/core/domain/ratings/multidimensional_rating_models.dart';
 import 'package:nutrient_earth_client/core/domain/privacy/consent_ledger_models.dart';
 import 'package:nutrient_earth_client/core/services/blockchain/blockchain_trust_service.dart';
 import 'package:nutrient_earth_client/core/services/blockchain/independent_verification_api_service.dart';
 import 'package:nutrient_earth_client/core/services/blockchain/product_verification_provenance_service.dart';
 import 'package:nutrient_earth_client/core/services/blockchain/scientific_evidence_provenance_service.dart';
-import 'package:nutrient_earth_client/core/services/memory/memory_governance_service.dart';
 import 'package:nutrient_earth_client/core/services/outbox/transactional_outbox_service.dart';
 import 'package:nutrient_earth_client/core/services/ratings/multidimensional_product_rating_service.dart';
 import 'package:nutrient_earth_client/core/services/security/zero_trust_security_service.dart';
@@ -45,7 +42,6 @@ void main() {
     late DefaultScientificEvidenceProvenanceService evidenceProvenanceService;
     late DefaultMultidimensionalProductRatingService ratingService;
     late DefaultTransactionalOutboxService outboxService;
-    late DefaultMemoryGovernanceService memoryGovService;
     late DefaultZeroTrustSecurityService zeroTrustService;
 
     setUp(() {
@@ -55,7 +51,6 @@ void main() {
       evidenceProvenanceService = DefaultScientificEvidenceProvenanceService(trustService: trustService);
       ratingService = DefaultMultidimensionalProductRatingService();
       outboxService = DefaultTransactionalOutboxService(supabase: null);
-      memoryGovService = DefaultMemoryGovernanceService(supabase: null);
       zeroTrustService = DefaultZeroTrustSecurityService();
     });
 
@@ -365,9 +360,9 @@ void main() {
       };
 
       final canonical = CanonicalRecordSerializer.canonicalize(publicEvidence);
-      expect(canonical, isNot(contains('Sarah Connor')));
-      expect(canonical, isNot(contains('sarah@example.com')));
-      expect(canonical, isNot(contains('120/80')));
+      expect(canonical, isNot(contains(sensitiveUserContext['name']!)));
+      expect(canonical, isNot(contains(sensitiveUserContext['email']!)));
+      expect(canonical, isNot(contains(sensitiveUserContext['blood_pressure']!)));
     });
 
     // 14. A user can withdraw consent without the blockchain preventing the operation

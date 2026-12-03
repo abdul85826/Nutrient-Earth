@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../config/supabase_config.dart';
 import '../../domain/research/universal_research_models.dart';
 
 abstract class UniversalResearchEngine {
@@ -39,13 +38,10 @@ abstract class UniversalResearchEngine {
 }
 
 class DefaultUniversalResearchEngine implements UniversalResearchEngine {
-  final SupabaseClient? _supabase;
-
   // In-memory cache for deterministic testing and offline execution
   final Map<String, CrawledDocument> _documentCache = {};
 
-  DefaultUniversalResearchEngine({SupabaseClient? supabase})
-      : _supabase = supabase ?? (SupabaseConfig.isInitialized ? Supabase.instance.client : null);
+  DefaultUniversalResearchEngine({SupabaseClient? supabase});
 
   // SSRF Protection: Deny local hostnames, private IPs, and cloud metadata
   static final List<RegExp> _ssrfBlacklist = [

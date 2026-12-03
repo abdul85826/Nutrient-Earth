@@ -6,12 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:nutrient_earth_client/core/domain/ai_gateway/ai_gateway_diagnostics.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
-import 'package:nutrient_earth_client/core/domain/answer_contract/response_content_block.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
-import 'package:nutrient_earth_client/core/domain/evidence/scientific_evidence_contract.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
 import 'package:nutrient_earth_client/core/domain/orchestration/universal_intelligence_router.dart';
 import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
@@ -42,10 +39,8 @@ class _StubAIProvider implements AIModelProvider {
 
   _StubAIProvider({
     required this.providerId,
-    this.modelName = 'test-model',
-    this.supportsMultimodal = false,
     required Future<AIModelResponse> Function(AIModelRequest req) handler,
-  }) : _handler = handler;
+  }) : modelName = 'test-model', supportsMultimodal = false, _handler = handler;
 
   @override
   Future<AIModelResponse> generateResponse(AIModelRequest request) => _handler(request);

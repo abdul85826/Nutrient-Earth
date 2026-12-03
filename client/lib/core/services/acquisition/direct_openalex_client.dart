@@ -4,7 +4,6 @@
 // works metadata, citation graph metrics, and open-access verification.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class OpenAlexWorkRecord {
@@ -48,12 +47,11 @@ class DirectOpenAlexClient extends DirectSourceClient {
 
   DirectOpenAlexClient({
     this.mailto = 'evidence@nutrientearth.org',
-    http.Client? httpClient,
+    super.httpClient,
   }) : super(
           sourceId: 'OPENALEX',
           baseUrl: 'https://api.openalex.org/',
           maxRequestsPerSecond: 10.0,
-          httpClient: httpClient,
         );
 
   @override

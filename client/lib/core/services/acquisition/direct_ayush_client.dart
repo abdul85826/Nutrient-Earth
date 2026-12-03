@@ -61,13 +61,12 @@ class AyushSearchOutcome {
 }
 
 class DirectAyushClient extends DirectSourceClient {
-  DirectAyushClient({http.Client? httpClient})
+  DirectAyushClient({super.httpClient})
       : super(
           sourceId: 'AYUSH_RESEARCH_PORTAL',
           baseUrl: 'https://arp.ayush.gov.in/arp/',
           maxRequestsPerSecond: 2.0,
           connectTimeout: const Duration(seconds: 8),
-          httpClient: httpClient,
         );
 
   @override

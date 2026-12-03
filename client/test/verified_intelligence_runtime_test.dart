@@ -12,7 +12,6 @@
 // ==============================================================================
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nutrient_earth_client/core/domain/answer_contract/response_content_block.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
 import 'package:nutrient_earth_client/core/domain/orchestration/adaptive_execution_planner.dart';
@@ -21,7 +20,6 @@ import 'package:nutrient_earth_client/core/domain/personalization/user_profile_c
 import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
 import 'package:nutrient_earth_client/core/services/claims/claim_verification_engine.dart';
 import 'package:nutrient_earth_client/core/services/deterministic/deterministic_calculation_service.dart';
-import 'package:nutrient_earth_client/core/services/orchestration/central_intelligence_orchestrator.dart';
 import 'package:nutrient_earth_client/core/services/research_pipeline_service.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 

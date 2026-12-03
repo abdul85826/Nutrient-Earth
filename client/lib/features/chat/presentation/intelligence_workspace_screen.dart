@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../../core/services/auth_service.dart';
 import '../domain/chat_message.dart';
@@ -360,12 +359,12 @@ class _IntelligenceWorkspaceScreenState
     String? email,
     ChatState chatState,
   ) {
-    final hasCustomTitle = chatState.activeConversationTitle != null &&
-        chatState.activeConversationTitle!.trim().isNotEmpty &&
-        chatState.messages.isNotEmpty;
+    final hasCustomTitle =
+        chatState.activeConversationTitle.trim().isNotEmpty &&
+            chatState.messages.isNotEmpty;
     final isCompact = MediaQuery.of(context).size.width < 520;
     final headerTitle = hasCustomTitle
-        ? chatState.activeConversationTitle!
+        ? chatState.activeConversationTitle
         : (isCompact ? 'Workspace' : 'Personal Intelligence Workspace');
 
     return Container(

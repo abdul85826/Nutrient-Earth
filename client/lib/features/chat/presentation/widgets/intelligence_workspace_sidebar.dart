@@ -704,7 +704,7 @@ class _IntelligenceWorkspaceSidebarState
     final primaryCategory = conv.categories.isNotEmpty
         ? conv.categories.first
         : WorkspaceCategory.general;
-    final dateText = _formatRelativeDate(conv.lastActivityAt ?? conv.updatedAt);
+    final dateText = _formatRelativeDate(conv.lastActivityAt);
 
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),

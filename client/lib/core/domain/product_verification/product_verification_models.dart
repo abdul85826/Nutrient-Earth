@@ -3,7 +3,6 @@
 // Models: Company, Brand, Product, Variant, Formulation, Ingredients, and Candidates
 // ==============================================================================
 
-import 'package:uuid/uuid.dart';
 
 enum ProductCategory {
   food,

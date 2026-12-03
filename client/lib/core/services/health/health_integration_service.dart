@@ -83,7 +83,7 @@ class HealthIntegrationService {
     _prefsLoaded = true;
     try {
       final prefs = await SharedPreferences.getInstance();
-      final prefix = 'ne_health_${activePlatformName}';
+      final prefix = 'ne_health_$activePlatformName';
       _syncEnabled = prefs.getBool('${prefix}_enabled') ?? true;
       _isDisconnected = prefs.getBool('${prefix}_disconnected') ?? false;
       _iosAuthRequestedOnce = prefs.getBool('${prefix}_ios_req') ?? false;

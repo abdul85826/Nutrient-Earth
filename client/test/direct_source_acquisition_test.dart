@@ -43,10 +43,11 @@ void main() {
 
       final client = DirectPubmedClient(httpClient: mockClient);
 
-      expect(
+      await expectLater(
         () => client.executeGet('test'),
         throwsA(isA<DirectSourceException>().having((e) => e.code, 'code', SourceErrorCode.rateLimited)),
       );
+      expect(requestCount, greaterThan(0));
     });
 
     test('Throws notFound exception on HTTP 404', () async {

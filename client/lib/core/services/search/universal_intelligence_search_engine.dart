@@ -215,12 +215,9 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
 
     // 0B. Deterministic Calculation Intercept (Only for pure calculation requests, not code generation)
     final lowerPayload = inputDescriptor.rawPayload.toLowerCase();
-    final isCodeRequest = lowerPayload.contains('code') ||
-        lowerPayload.contains('function') ||
-        lowerPayload.contains('python') ||
-        lowerPayload.contains('script') ||
-        lowerPayload.contains('javascript') ||
-        lowerPayload.contains('dart');
+    final isCodeRequest = RegExp(
+      r'\b(code|python|script|javascript|typescript|dart|sql|regex)\b',
+    ).hasMatch(lowerPayload);
 
     final calcParsed = !isCodeRequest
         ? DeterministicCalculationService.tryParseAndCalculate(inputDescriptor.rawPayload)
@@ -2724,9 +2721,13 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       final isRiff = bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46;
       final isId3 = bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33;
       final isOgg = bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53;
-      if (isRiff) containerFormat = 'WAV (RIFF/PCM)';
-      else if (isId3) containerFormat = 'MP3 (ID3)';
-      else if (isOgg) containerFormat = 'OGG';
+      if (isRiff) {
+        containerFormat = 'WAV (RIFF/PCM)';
+      } else if (isId3) {
+        containerFormat = 'MP3 (ID3)';
+      } else if (isOgg) {
+        containerFormat = 'OGG';
+      }
     }
 
     final sizeKb = hasFile ? (bytes.length / 1024).toStringAsFixed(1) : '0';

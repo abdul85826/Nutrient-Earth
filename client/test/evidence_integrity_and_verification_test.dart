@@ -28,7 +28,6 @@ import 'package:nutrient_earth_client/core/services/evidence/methodological_evid
 import 'package:nutrient_earth_client/core/services/evidence/research_integrity_verification_engine.dart';
 import 'package:nutrient_earth_client/core/services/evidence/source_authentication_service.dart';
 import 'package:nutrient_earth_client/core/services/publishing/publishing_gate_service.dart';
-import 'package:nutrient_earth_client/core/services/publishing/scientific_editorial_service.dart';
 
 void main() {
   group('Universal 25-Domain Research Taxonomy Tests (Section 11)', () {

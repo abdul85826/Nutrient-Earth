@@ -62,7 +62,7 @@ class SupabaseDailyResearchService implements DailyResearchService {
 
     if (_supabase != null) {
       try {
-        final editionData = await _supabase!
+        final editionData = await _supabase
             .from('daily_research_editions')
             .select('*, daily_research_articles(*)')
             .eq('user_id', userId)
@@ -114,7 +114,7 @@ class SupabaseDailyResearchService implements DailyResearchService {
 
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('article_reading_sessions')
             .select()
             .eq('user_id', userId)
@@ -154,7 +154,7 @@ class SupabaseDailyResearchService implements DailyResearchService {
 
     if (_supabase != null) {
       try {
-        final res = await _supabase!.rpc('record_reading_telemetry', params: {
+        final res = await _supabase.rpc('record_reading_telemetry', params: {
           'p_user_id': userId,
           'p_article_id': articleId,
           'p_dwell_delta_seconds': dwellDeltaSeconds,

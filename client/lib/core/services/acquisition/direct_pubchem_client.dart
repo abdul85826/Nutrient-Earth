@@ -4,7 +4,6 @@
 // molecular physics parameters, IUPAC naming, and toxicological identifiers.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class PubChemCompoundRecord {
@@ -35,12 +34,11 @@ class PubChemCompoundRecord {
 }
 
 class DirectPubchemClient extends DirectSourceClient {
-  DirectPubchemClient({http.Client? httpClient})
+  DirectPubchemClient({super.httpClient})
       : super(
           sourceId: 'NCBI_PUBCHEM',
           baseUrl: 'https://pubchem.ncbi.nlm.nih.gov/rest/pug/',
           maxRequestsPerSecond: 5.0,
-          httpClient: httpClient,
         );
 
   @override

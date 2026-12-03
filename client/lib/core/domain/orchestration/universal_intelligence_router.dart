@@ -382,11 +382,6 @@ class UniversalIntelligenceRouter {
     'should i eat', 'muscle goals',
   ];
 
-  static const List<String> _guidanceKeywords = [
-    'what should i eat', 'what to eat', 'meal ideas', 'healthy breakfast',
-    'foods rich in', 'foods high in', 'snack ideas', 'nutrition advice',
-  ];
-
   static const List<String> _lifestyleKeywords = [
     'routine', 'daily plan', 'habit', 'morning light', 'sunlight', 'hydration',
     'water intake', 'circadian', 'lifestyle', 'wake up', 'evening routine',
@@ -468,15 +463,14 @@ class UniversalIntelligenceRouter {
       );
     }
 
-    // 4. Code & Software Engineering (Pure computation/logic, zero medical synthesis)
-    bool hasWholeWord(String text, String word) =>
-        RegExp('\\b${RegExp.escape(word)}\\b').hasMatch(text);
-    const codeVerbsOrDomains = [
-      'write', 'create', 'function', 'api', 'script', 'code',
-      'sql', 'backend', 'database', 'bmi', 'bmr',
-    ];
-    if (_codeKeywords.any((kw) => hasWholeWord(lower, kw)) &&
-        codeVerbsOrDomains.any((kw) => hasWholeWord(lower, kw))) {
+    // 4. Code & Software Engineering (Word-boundary gated so medical terms like "mitochondrial dysfunction" never match)
+    bool hasCodeWordBoundary(String kw) => RegExp(r'\b' + RegExp.escape(kw) + r'\b').hasMatch(lower);
+    if (_codeKeywords.any(hasCodeWordBoundary) &&
+        (hasCodeWordBoundary('write') || hasCodeWordBoundary('create') || hasCodeWordBoundary('code') ||
+         hasCodeWordBoundary('script') || hasCodeWordBoundary('sql') || hasCodeWordBoundary('python') ||
+         hasCodeWordBoundary('javascript') || hasCodeWordBoundary('typescript') || hasCodeWordBoundary('dart') ||
+         hasCodeWordBoundary('algorithm') || hasCodeWordBoundary('regex') || hasCodeWordBoundary('compile') ||
+         (hasCodeWordBoundary('function') && (hasCodeWordBoundary('write') || hasCodeWordBoundary('implement'))))) {
       return IntentRoutingDecision(
         intent: UniversalIntent.codeGeneration,
         ragDecision: RagRetrievalDecision.none,
@@ -699,21 +693,14 @@ class UniversalIntelligenceRouter {
         return UniversalIntent.productSafetyResearch;
       case IntelligenceCategory.traditionalAndAncestralPractices:
         return UniversalIntent.traditionalPractices;
+      case IntelligenceCategory.foodPreparationAndCookingScience:
       case IntelligenceCategory.ingredientAndNutrientAnalysis:
         return UniversalIntent.ingredientAnalysis;
       case IntelligenceCategory.researchPaperAndStudyEvaluation:
         return UniversalIntent.scientificResearch;
       case IntelligenceCategory.personalizedMealAndRoutinePlanning:
         return UniversalIntent.planningAndRoutine;
-      case IntelligenceCategory.foodPreparationAndCookingScience:
-      case IntelligenceCategory.movementTrainingAndRecovery:
-      case IntelligenceCategory.sleepAndCircadianBiology:
-      case IntelligenceCategory.environmentalAndToxinExposure:
-      case IntelligenceCategory.mythVsFactInvestigation:
-      case IntelligenceCategory.dailyRoutineAndLifestyle:
-      case IntelligenceCategory.crossDomainCompoundQuery:
-        return UniversalIntent.ambiguousOrUnknown;
-      case IntelligenceCategory.generalScientificInquiry:
+      default:
         return UniversalIntent.generalKnowledge;
     }
   }

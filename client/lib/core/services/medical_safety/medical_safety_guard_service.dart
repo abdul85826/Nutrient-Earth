@@ -174,7 +174,7 @@ Scientifically, cancer is a diverse family of over 200 distinct cellular disease
 - **Radiation Therapy**: Targeted ionizing radiation (IMRT, SBRT, Proton therapy) for localized tumor disruption.
 - **Systemic Chemotherapy**: Cytotoxic agents disrupting rapid DNA synthesis and mitotic cell division.
 - **Targeted Therapies**: Small-molecule kinase inhibitors and monoclonal antibodies engineered against specific genetic mutations (e.g. Osimertinib for EGFR-mutant lung cancer, Trastuzumab for HER2+ breast cancer).
-- **Immunotherapy (Immune Checkpoint Inhibitors)**: Monoclonal antibodies (e.g. Pembrolizumab, Nivolumab) that block PD-1/PD-L1 or CTLA-4, releasing the body\'s own T-cells to identify and eliminate cancer cells.
+- **Immunotherapy (Immune Checkpoint Inhibitors)**: Monoclonal antibodies (e.g. Pembrolizumab, Nivolumab) that block PD-1/PD-L1 or CTLA-4, releasing the body's own T-cells to identify and eliminate cancer cells.
 - **Hormone (Endocrine) Therapy**: Blocker agents for hormone-dependent malignancies (e.g. Tamoxifen, Aromatase inhibitors, Androgen deprivation therapy).
 
 To explore evidence for a specific situation, knowing the exact cancer type, stage, and biomarker report is essential. Below are high-priority questions to review with your oncologist.''';

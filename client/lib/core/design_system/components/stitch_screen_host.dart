@@ -1354,7 +1354,7 @@ class _StitchScreenHostWidgetState
       context,
       mode: MultimodalIntakeMode.mediaOrDocument,
     );
-    if (payload == null || !mounted) return;
+    if (payload == null || !context.mounted) return;
     await _submitMultimodalPayload(context, payload);
   }
 
@@ -1363,7 +1363,7 @@ class _StitchScreenHostWidgetState
       context,
       mode: MultimodalIntakeMode.audioOrVoice,
     );
-    if (payload == null || !mounted) return;
+    if (payload == null || !context.mounted) return;
     await _submitMultimodalPayload(context, payload);
   }
 
@@ -1403,7 +1403,7 @@ class _StitchScreenHostWidgetState
 
     await notifier.submitUniversalInquiry(descriptor);
 
-    if (!mounted) return;
+    if (!context.mounted) return;
     final currentState = ref.read(todayStateProvider);
     if (currentState.activeAnswer != null) {
       ResearchResultModal.show(
@@ -1543,7 +1543,7 @@ class _StitchScreenHostWidgetState
 
     await notifier.submitResearch(text);
 
-    if (!mounted) return;
+    if (!context.mounted) return;
     final currentState = ref.read(todayStateProvider);
     if (currentState.activeAnswer != null) {
       ResearchResultModal.show(

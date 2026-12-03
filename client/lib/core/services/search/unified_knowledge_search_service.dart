@@ -68,7 +68,6 @@ class DefaultUnifiedKnowledgeSearchService implements UnifiedKnowledgeSearchServ
   final FoodHazardsAndCancerService _hazardsService;
   final PracticalHabitsService _habitsService;
   final BitemporalMemoryService _memoryService;
-  final DailyResearchService _dailyResearchService;
 
   DefaultUnifiedKnowledgeSearchService({
     required UniversalResearchEngine researchEngine,
@@ -83,8 +82,7 @@ class DefaultUnifiedKnowledgeSearchService implements UnifiedKnowledgeSearchServ
         _utensilService = utensilService,
         _hazardsService = hazardsService,
         _habitsService = habitsService,
-        _memoryService = memoryService,
-        _dailyResearchService = dailyResearchService;
+        _memoryService = memoryService;
 
   @override
   Future<UnifiedSearchResult> searchAllKnowledge({

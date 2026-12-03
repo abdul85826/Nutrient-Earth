@@ -4,7 +4,6 @@
 // SHA-256 integrity hashing, and citation extraction.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class PubmedArticleMetadata {
@@ -48,12 +47,11 @@ class DirectPubmedClient extends DirectSourceClient {
 
   DirectPubmedClient({
     this.apiKey,
-    http.Client? httpClient,
+    super.httpClient,
   }) : super(
           sourceId: 'NCBI_PUBMED',
           baseUrl: 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/',
           maxRequestsPerSecond: apiKey != null ? 10.0 : 3.0,
-          httpClient: httpClient,
         );
 
   @override

@@ -4,11 +4,9 @@
 // animation interruption arbitration, and state restoration after app suspension.
 // ==============================================================================
 
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../domain/entities/avatar_scene_state.dart';
 import '../../domain/entities/world_state.dart';
-import '../../domain/entities/astronomical_state.dart';
 
 class AvatarTransitionManager {
   AvatarSceneState _currentScene;

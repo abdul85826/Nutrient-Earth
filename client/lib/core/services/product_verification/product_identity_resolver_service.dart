@@ -5,12 +5,9 @@
 // Enforces explicit confidence thresholds (>0.85) or prompts for clearer image/barcode.
 // ==============================================================================
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:uuid/uuid.dart';
 
-import '../../config/supabase_config.dart';
 import '../../domain/product_verification/product_verification_models.dart';
 
 abstract class ProductIdentityResolverService {
@@ -27,13 +24,10 @@ abstract class ProductIdentityResolverService {
 }
 
 class DefaultProductIdentityResolverService implements ProductIdentityResolverService {
-  final SupabaseClient? _supabase;
-
   // Curated database of verified products, variants, and formulations
   final List<ProductIdentityCandidate> _candidateCatalog = [];
 
-  DefaultProductIdentityResolverService({SupabaseClient? supabase})
-      : _supabase = supabase ?? (SupabaseConfig.isInitialized ? Supabase.instance.client : null) {
+  DefaultProductIdentityResolverService({SupabaseClient? supabase}) {
     _initializeSeedCatalog();
   }
 
@@ -221,7 +215,11 @@ class DefaultProductIdentityResolverService implements ProductIdentityResolverSe
       int evenSum = 0;
       for (int i = 0; i < 11; i++) {
         final d = int.parse(sanitized[i]);
-        if (i % 2 == 0) oddSum += d; else evenSum += d;
+        if (i % 2 == 0) {
+          oddSum += d;
+        } else {
+          evenSum += d;
+        }
       }
       final total = (oddSum * 3) + evenSum;
       final check = (10 - (total % 10)) % 10;

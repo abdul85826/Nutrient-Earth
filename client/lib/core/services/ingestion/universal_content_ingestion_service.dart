@@ -5,7 +5,6 @@
 // ==============================================================================
 
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -86,7 +85,7 @@ class DefaultUniversalContentIngestionService implements UniversalContentIngesti
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('content_ingestion_records').insert(record.toJson());
+        await _supabase.from('content_ingestion_records').insert(record.toJson());
       } catch (e) {
         debugPrint('[UniversalContentIngestionService] Supabase insert error: $e');
       }
@@ -103,7 +102,7 @@ class DefaultUniversalContentIngestionService implements UniversalContentIngesti
 
     if (_supabase != null) {
       try {
-        final data = await _supabase!
+        final data = await _supabase
             .from('content_ingestion_records')
             .select()
             .eq('id', id)

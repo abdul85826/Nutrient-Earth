@@ -5,7 +5,6 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/communication/communication_models.dart';
-import '../../domain/lifecycle/installation_models.dart';
 import 'installation_lifecycle_service.dart';
 import '../communication/central_communication_engine.dart';
 

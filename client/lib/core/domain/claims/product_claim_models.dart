@@ -4,7 +4,6 @@
 // independent lab tests, and peer-reviewed scientific studies.
 // ==============================================================================
 
-import 'package:uuid/uuid.dart';
 
 enum ClaimStatementType {
   packagingStatement,

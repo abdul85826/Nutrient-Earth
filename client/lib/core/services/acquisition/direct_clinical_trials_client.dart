@@ -4,7 +4,6 @@
 // study design appraisal, phase verification, and primary endpoint analysis.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class ClinicalTrialRecord {
@@ -50,12 +49,11 @@ class ClinicalTrialRecord {
 }
 
 class DirectClinicalTrialsClient extends DirectSourceClient {
-  DirectClinicalTrialsClient({http.Client? httpClient})
+  DirectClinicalTrialsClient({super.httpClient})
       : super(
           sourceId: 'CLINICAL_TRIALS_GOV',
           baseUrl: 'https://clinicaltrials.gov/api/v2/',
           maxRequestsPerSecond: 5.0,
-          httpClient: httpClient,
         );
 
   @override

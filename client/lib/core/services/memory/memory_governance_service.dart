@@ -126,7 +126,7 @@ class DefaultMemoryGovernanceService implements MemoryGovernanceService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('memory_dependencies').upsert(record.toJson());
+        await _supabase.from('memory_dependencies').upsert(record.toJson());
       } catch (e) {
         debugPrint('[MemoryGovernanceService] Supabase register dependency error: $e');
       }
@@ -158,7 +158,7 @@ class DefaultMemoryGovernanceService implements MemoryGovernanceService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('memory_lifecycle_events').insert(event);
+        await _supabase.from('memory_lifecycle_events').insert(event);
       } catch (e) {
         debugPrint('[MemoryGovernanceService] Supabase insert lifecycle event error: $e');
       }
@@ -220,7 +220,7 @@ class DefaultMemoryGovernanceService implements MemoryGovernanceService {
 
     if (_supabase != null) {
       try {
-        await _supabase!
+        await _supabase
             .from('memory_dependencies')
             .update({
               'recomputation_status': 'recomputed',
@@ -248,10 +248,10 @@ class DefaultMemoryGovernanceService implements MemoryGovernanceService {
     if (_supabase != null) {
       try {
         // Cascade deletion through PostgreSQL tables
-        await _supabase!.from('bitemporal_personal_facts').delete().eq('user_id', userId);
-        await _supabase!.from('personal_observations').delete().eq('user_id', userId);
-        await _supabase!.from('decision_records').delete().eq('user_id', userId);
-        await _supabase!.from('memory_dependencies').delete().eq('user_id', userId);
+        await _supabase.from('bitemporal_personal_facts').delete().eq('user_id', userId);
+        await _supabase.from('personal_observations').delete().eq('user_id', userId);
+        await _supabase.from('decision_records').delete().eq('user_id', userId);
+        await _supabase.from('memory_dependencies').delete().eq('user_id', userId);
       } catch (e) {
         debugPrint('[MemoryGovernanceService] Supabase deletion cascade error: $e');
       }

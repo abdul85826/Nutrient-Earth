@@ -4,7 +4,6 @@
 // Food, Supplements, Medicines, Ayurveda, Exercise, Lifestyle, and Consumer Products.
 // ==============================================================================
 
-import 'package:uuid/uuid.dart';
 
 enum RecommendationDomain {
   food,

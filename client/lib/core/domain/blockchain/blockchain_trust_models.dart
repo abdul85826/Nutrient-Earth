@@ -6,7 +6,6 @@
 // - Structured Independent Verification Results
 // ==============================================================================
 
-import 'package:uuid/uuid.dart';
 
 enum BlockchainTransactionStatus {
   created,

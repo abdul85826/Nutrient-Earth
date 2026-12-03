@@ -5,7 +5,6 @@
 // ==============================================================================
 
 import 'dart:async';
-import 'dart:typed_data';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
@@ -161,9 +160,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
   }
 
   UniversalIntelligenceSearchEngine get _effectiveSearchEngine {
-    if (_searchEngine != null) return _searchEngine!;
-    if (_ref != null) {
-      return _ref!.read(universalIntelligenceSearchEngineProvider);
+    final searchEngine = _searchEngine;
+    if (searchEngine != null) return searchEngine;
+    final ref = _ref;
+    if (ref != null) {
+      return ref.read(universalIntelligenceSearchEngineProvider);
     }
     return DefaultUniversalIntelligenceSearchEngine(modelRouter: _modelRouter);
   }
@@ -472,7 +473,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       );
     }
 
-    final combinedTopicText = '${nextTitle}\n$trimmed';
+    final combinedTopicText = '$nextTitle\n$trimmed';
     final nextCategories = state.isCategoryManual
         ? state.activeCategories
         : ConversationIntelligenceService.classifyCategories(
@@ -786,8 +787,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       }
 
       // 4. Central Intelligence Orchestrator (8 Bounded Specialists + Twin Authorities)
-      if (_orchestrator != null) {
-        final orchestrated = await _orchestrator!.executeQuery(
+      final orchestrator = _orchestrator;
+      if (orchestrator != null) {
+        final orchestrated = await orchestrator.executeQuery(
           query: trimmed,
           userId: state.userProfile?.userId,
           conversationHistory: boundedHistory,

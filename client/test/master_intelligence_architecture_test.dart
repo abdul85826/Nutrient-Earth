@@ -38,7 +38,7 @@ void main() {
         habitsService: DefaultPracticalHabitsService(),
         traditionalService: DefaultTraditionalLivingIntelligenceService(),
         medicalSafetyGuard: DefaultMedicalSafetyGuardService(),
-        movementService: SupabaseMovementEngineService(client: null),
+        movementService: SupabaseMovementEngineService(supabase: null),
         memoryService: SupabaseBitemporalMemoryService(supabase: null),
         personalDataFoundation: SupabasePersonalDataFoundationService(client: null),
         usdaProvider: UsdaFoodDataCentralProvider(),
@@ -89,7 +89,7 @@ void main() {
       memoryService = SupabaseBitemporalMemoryService(supabase: null);
       decisionEngine = DefaultPersonalHealthDecisionEngine(
         memoryService: memoryService,
-        movementService: SupabaseMovementEngineService(client: null),
+        movementService: SupabaseMovementEngineService(supabase: null),
         personalDataFoundation: SupabasePersonalDataFoundationService(client: null),
       );
     });

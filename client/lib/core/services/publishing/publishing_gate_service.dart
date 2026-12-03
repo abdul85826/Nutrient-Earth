@@ -36,14 +36,12 @@ class GateEvaluationOutcome {
 }
 
 class PublishingGateService {
-  final SourceAuthenticationService _sourceAuth;
   final HumanEvidenceSeparationGuard _safetyGuard;
 
   const PublishingGateService({
     SourceAuthenticationService? sourceAuth,
     HumanEvidenceSeparationGuard? safetyGuard,
-  })  : _sourceAuth = sourceAuth ?? const SourceAuthenticationService(),
-        _safetyGuard = safetyGuard ?? const HumanEvidenceSeparationGuard();
+  }) : _safetyGuard = safetyGuard ?? const HumanEvidenceSeparationGuard();
 
   /// Evaluates whether a candidate claim passes through the complete publishing gate
   GateEvaluationOutcome evaluateClaimForPublication({

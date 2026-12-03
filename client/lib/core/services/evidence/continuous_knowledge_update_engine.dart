@@ -90,8 +90,6 @@ class IngestionCheckpoint {
 }
 
 class ContinuousKnowledgeUpdateEngine {
-  final SourceAuthenticationService _sourceAuth;
-
   // In-memory ledger for change propagation tracking and emergency kill switch
   final Map<String, IngestionCheckpoint> _checkpoints = {};
   final List<KnowledgeChangeEvent> _changeEventLedger = [];
@@ -100,7 +98,7 @@ class ContinuousKnowledgeUpdateEngine {
 
   ContinuousKnowledgeUpdateEngine({
     SourceAuthenticationService? sourceAuth,
-  }) : _sourceAuth = sourceAuth ?? const SourceAuthenticationService();
+  });
 
   List<KnowledgeChangeEvent> get changeEvents => List.unmodifiable(_changeEventLedger);
   Set<String> get activeKilledRecommendations => Set.unmodifiable(_killedRecommendationIds);

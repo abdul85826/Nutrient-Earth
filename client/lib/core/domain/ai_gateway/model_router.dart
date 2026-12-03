@@ -13,7 +13,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
-import 'ai_gateway_diagnostics.dart';
 import 'model_provider.dart';
 
 class CachedModelEntry {

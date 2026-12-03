@@ -139,7 +139,7 @@ class DefaultGovernedRecommendationEngine implements GovernedRecommendationEngin
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('recommendation_decisions').insert(result.toJson());
+        await _supabase.from('recommendation_decisions').insert(result.toJson());
       } catch (e) {
         debugPrint('[GovernedRecommendationEngine] Supabase insert error: $e');
       }

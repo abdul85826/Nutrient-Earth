@@ -13,13 +13,18 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:nutrient_earth_client/core/design_system/components/stitch_screen_host.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
+import 'package:nutrient_earth_client/core/domain/orchestration/universal_intelligence_router.dart';
+import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
 import 'package:nutrient_earth_client/core/domain/personalization/user_profile_context.dart';
+import 'package:nutrient_earth_client/core/domain/streak/qualifying_activity_models.dart';
+import 'package:nutrient_earth_client/core/domain/streak/streak_calculator.dart';
 import 'package:nutrient_earth_client/core/services/auth_service.dart';
 import 'package:nutrient_earth_client/core/services/memory/personal_health_memory_service.dart';
 import 'package:nutrient_earth_client/core/services/multimodal/image_quality_service.dart';
 import 'package:nutrient_earth_client/core/services/profile_repository.dart';
 import 'package:nutrient_earth_client/core/services/research_persistence_service.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
+import 'package:nutrient_earth_client/core/services/streak/streak_engine_service.dart';
 import 'package:nutrient_earth_client/core/services/summary/doctor_summary_service.dart';
 import 'package:nutrient_earth_client/core/services/task_repository.dart';
 import 'package:nutrient_earth_client/features/chat/domain/chat_message.dart';
@@ -657,6 +662,77 @@ void main() {
 
       tester.view.resetPhysicalSize();
       tester.view.resetDevicePixelRatio();
+    });
+  });
+
+  group('Goal-Aligned Recommendations, Biomedical Routing, & Streak Engine', () {
+    test('GoalAlignmentEvaluator adapts aligned vs glycemic warning responses to user Diabetes goal', () {
+      const diabetesProfile = UserProfileContext(
+        userId: 'usr_goal_test',
+        displayName: 'Aarav',
+        age: 34,
+        biologicalSex: 'male',
+        primaryGoals: ['Diabetes & Blood Sugar Control'],
+        activityLevel: 'Moderate Exercise',
+        dietaryPreference: 'Balanced',
+        budgetConstraint: 'Moderate',
+        willingnessToChange: 'High',
+        knownConditions: ['Concern: Blood Sugar Stability', 'Diabetes Context: Type 2 Diabetes'],
+        activeSupplements: [],
+        allergies: [],
+      );
+
+      final aligned = GoalAlignmentEvaluator.evaluate(
+        query: 'How does dietary fiber help post-meal glucose?',
+        userProfile: diabetesProfile,
+      );
+      expect(aligned.status, GoalAlignmentStatus.aligned);
+      expect(aligned.matchedGoals, contains('Diabetes & Blood Sugar Control'));
+
+      final misaligned = GoalAlignmentEvaluator.evaluate(
+        query: 'Should I drink sugary soda and eat white bread daily?',
+        userProfile: diabetesProfile,
+      );
+      expect(misaligned.status, GoalAlignmentStatus.misaligned);
+      expect(misaligned.contraindicationsOrWarnings.any((w) => w.contains('Glycemic Precaution')), isTrue);
+    });
+
+    test('Medical terms like "mitochondrial dysfunction" do NOT falsely route to software codeSolution', () {
+      final decision = UniversalIntelligenceRouter.classify('Explain mitochondrial dysfunction.');
+      expect(decision.intent, isNot(UniversalIntent.codeGeneration));
+
+      final codeDecision = UniversalIntelligenceRouter.classify('Write a Python function to compute BMR.');
+      expect(codeDecision.intent, UniversalIntent.codeGeneration);
+    });
+
+    test('StreakEngine increments on qualifying activity, preserves yesterday, and resets on >1 day gap', () async {
+      final streakService = InMemoryStreakEngineService();
+      final before = await streakService.getStreakSummary(userId: 'usr_streak_1');
+      expect(before.currentStreak, 0);
+
+      final afterFirst = await streakService.recordActivity(
+        userId: 'usr_streak_1',
+        activityType: QualifyingActivityType.dailyTaskCompleted,
+        sourceRecordReference: 'task-diabetes-1',
+      );
+      expect(afterFirst.currentStreak, 1);
+      expect(afterFirst.isTodayQualified, isTrue);
+
+      final consecutive = StreakCalculator.calculateFromHistory(
+        userId: 'usr_streak_1',
+        qualifyingLocalDates: ['2026-12-01', '2026-12-02', '2026-12-03'],
+        currentLocalDate: '2026-12-03',
+      );
+      expect(consecutive.currentStreak, 3);
+      expect(consecutive.longestStreak, 3);
+
+      final broken = StreakCalculator.calculateFromHistory(
+        userId: 'usr_streak_1',
+        qualifyingLocalDates: ['2026-11-29', '2026-11-30'],
+        currentLocalDate: '2026-12-03',
+      );
+      expect(broken.currentStreak, 0);
+      expect(broken.longestStreak, 2);
     });
   });
 }

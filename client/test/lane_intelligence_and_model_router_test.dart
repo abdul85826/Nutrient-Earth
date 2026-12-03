@@ -13,7 +13,6 @@ import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
-import 'package:nutrient_earth_client/core/domain/orchestration/universal_intelligence_router.dart';
 import 'package:nutrient_earth_client/core/services/deterministic/deterministic_calculation_service.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 
@@ -57,7 +56,7 @@ class MockSuccessProvider implements AIModelProvider {
 
   @override
   Future<AIModelResponse> generateResponse(AIModelRequest request) async {
-    final text = _responseBuilder != null ? _responseBuilder!(request) : _reply;
+    final text = _responseBuilder != null ? _responseBuilder(request) : _reply;
     return AIModelResponse(
       answerText: text,
       providerId: _id,

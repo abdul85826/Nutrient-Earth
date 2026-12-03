@@ -89,7 +89,7 @@ class DefaultKnowledgeLineageService implements KnowledgeLineageService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('knowledge_lineage_nodes').upsert(node.toJson());
+        await _supabase.from('knowledge_lineage_nodes').upsert(node.toJson());
       } catch (e) {
         debugPrint('[KnowledgeLineageService] Supabase upsert node error: $e');
       }
@@ -130,7 +130,7 @@ class DefaultKnowledgeLineageService implements KnowledgeLineageService {
 
     if (_supabase != null) {
       try {
-        await _supabase!.from('knowledge_lineage_edges').upsert(edge.toJson());
+        await _supabase.from('knowledge_lineage_edges').upsert(edge.toJson());
       } catch (e) {
         debugPrint('[KnowledgeLineageService] Supabase upsert edge error: $e');
       }
@@ -180,7 +180,7 @@ class DefaultKnowledgeLineageService implements KnowledgeLineageService {
 
     if (_supabase != null && results.isEmpty) {
       try {
-        final res = await _supabase!.rpc('get_downstream_impact', params: {
+        final res = await _supabase.rpc('get_downstream_impact', params: {
           'p_root_node_id': rootNodeId,
           'p_max_depth': maxDepth,
         });

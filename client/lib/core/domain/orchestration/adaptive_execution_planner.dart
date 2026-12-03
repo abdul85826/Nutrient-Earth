@@ -239,7 +239,19 @@ class AdaptiveExecutionPlanner {
     bool reqTable = false;
     bool reqPersonal = false;
 
-    if (_codeKeywords.any((kw) => lower.contains(kw))) {
+    bool hasWord(String kw) => RegExp(r'\b' + RegExp.escape(kw) + r'\b').hasMatch(lower);
+    final explicitCodeIntent = _codeKeywords.any(hasWord) &&
+        (hasWord('python') ||
+            hasWord('javascript') ||
+            hasWord('typescript') ||
+            hasWord('dart') ||
+            hasWord('sql') ||
+            hasWord('regex') ||
+            hasWord('code') ||
+            hasWord('script') ||
+            hasWord('compile') ||
+            ((hasWord('write') || hasWord('create')) && hasWord('function')));
+    if (explicitCodeIntent) {
       domain = SubjectDomain.softwareAndCode;
       reqCode = true;
     } else if (_cookwareKeywords.any((kw) => lower.contains(kw))) {

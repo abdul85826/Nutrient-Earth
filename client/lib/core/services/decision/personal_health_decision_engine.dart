@@ -16,7 +16,6 @@ import '../memory/bitemporal_memory_service.dart';
 import '../movement/movement_engine_service.dart';
 import '../personal_state/personal_data_foundation_service.dart';
 import '../personal_state/personal_state_engine.dart';
-import '../../domain/memory/bitemporal_memory_models.dart';
 
 enum CircadianDecisionWindow {
   morningWaking,   // 06:00 - 09:30: Sunlight, hydration, morning movement
@@ -59,16 +58,12 @@ abstract class PersonalHealthDecisionEngine {
 
 class DefaultPersonalHealthDecisionEngine implements PersonalHealthDecisionEngine {
   final BitemporalMemoryService _memoryService;
-  final MovementEngineService _movementService;
-  final PersonalDataFoundationService _personalDataFoundation;
 
   DefaultPersonalHealthDecisionEngine({
     required BitemporalMemoryService memoryService,
     required MovementEngineService movementService,
     required PersonalDataFoundationService personalDataFoundation,
-  })  : _memoryService = memoryService,
-        _movementService = movementService,
-        _personalDataFoundation = personalDataFoundation;
+  }) : _memoryService = memoryService;
 
   @override
   CircadianDecisionWindow resolveWindow(DateTime time) {

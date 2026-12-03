@@ -1,9 +1,4 @@
-import 'dart:convert';
-import 'package:http/http.dart' as http;
-import 'package:nutrient_earth_client/core/config/app_config.dart';
-import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
-import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 

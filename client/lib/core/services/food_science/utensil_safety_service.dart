@@ -199,7 +199,6 @@ class DefaultUtensilSafetyService implements UtensilSafetyService {
       case UtensilMaterialType.borosilicateGlass:
       case UtensilMaterialType.siliconeFoodGrade:
       case UtensilMaterialType.ceramicGlazed:
-      default:
         return const UtensilSafetyProfile(
           material: UtensilMaterialType.borosilicateGlass,
           maxSafeTemperatureC: 300.0,

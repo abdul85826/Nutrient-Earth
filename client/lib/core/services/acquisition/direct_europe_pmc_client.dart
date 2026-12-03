@@ -4,7 +4,6 @@
 // SHA-256 integrity hashing, citation count extraction, and retraction checks.
 // ==============================================================================
 
-import 'package:http/http.dart' as http;
 import 'direct_source_client.dart';
 
 class EuropePmcArticleRecord {
@@ -56,12 +55,11 @@ class EuropePmcArticleRecord {
 }
 
 class DirectEuropePmcClient extends DirectSourceClient {
-  DirectEuropePmcClient({http.Client? httpClient})
+  DirectEuropePmcClient({super.httpClient})
       : super(
           sourceId: 'EUROPE_PMC',
           baseUrl: 'https://www.ebi.ac.uk/europepmc/webservices/rest/',
           maxRequestsPerSecond: 5.0,
-          httpClient: httpClient,
         );
 
   @override

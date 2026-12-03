@@ -20,7 +20,6 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/evidence/canonical_claim_models.dart';
-import '../../domain/taxonomy/universal_research_taxonomy_registry.dart';
 import '../evidence/human_evidence_separation_guard.dart';
 import 'publishing_gate_service.dart';
 
@@ -39,14 +38,10 @@ class EditorialValidationResult {
 }
 
 class ScientificEditorialService {
-  final PublishingGateService _gateService;
-  final HumanEvidenceSeparationGuard _safetyGuard;
-
   const ScientificEditorialService({
     PublishingGateService? gateService,
     HumanEvidenceSeparationGuard? safetyGuard,
-  })  : _gateService = gateService ?? const PublishingGateService(),
-        _safetyGuard = safetyGuard ?? const HumanEvidenceSeparationGuard();
+  });
 
   /// Composes and validates an 11-part scientific editorial article from a verified claim
   EditorialValidationResult composeAndValidateArticle({

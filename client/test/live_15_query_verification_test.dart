@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nutrient_earth_client/core/domain/ai_gateway/ai_gateway_diagnostics.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';

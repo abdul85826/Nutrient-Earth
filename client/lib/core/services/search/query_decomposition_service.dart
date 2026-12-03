@@ -6,7 +6,6 @@
 // atomic sub-queries, resolves context continuity, and classifies ambiguity.
 // ==============================================================================
 
-import '../../domain/input_gateway/universal_input_descriptor.dart';
 import '../../domain/orchestration/adaptive_execution_planner.dart';
 import '../../domain/orchestration/universal_intelligence_router.dart';
 
@@ -90,7 +89,6 @@ class QueryDecompositionService {
   QueryDecompositionService._();
 
   static final RegExp _multiQuestionMarks = RegExp(r'\?+');
-  static final RegExp _listDelimiter = RegExp(r'[,;]|\band\b', caseSensitive: false);
 
   /// Decomposes an incoming query into atomic sub-questions with context resolution
   static DecompositionResult decompose({

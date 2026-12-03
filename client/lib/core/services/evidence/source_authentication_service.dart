@@ -11,7 +11,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/evidence/canonical_claim_models.dart';
 import '../../domain/evidence/citation_validator.dart';
-import '../../domain/evidence/scientific_evidence_contract.dart';
 
 /// Detailed authentication record for a verified scientific publication
 class AuthenticatedSourceRecord {

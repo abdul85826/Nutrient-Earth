@@ -12,7 +12,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nutrient_earth_client/core/domain/personalization/user_profile_context.dart';
 import 'package:nutrient_earth_client/core/services/profile_repository.dart';
 import 'package:nutrient_earth_client/features/profile/presentation/widgets/avatar_state_switcher.dart';
-import 'package:nutrient_earth_client/features/today/state/today_state.dart';
 
 class MockProfileRepository implements ProfileRepository {
   UserProfileContext? _profile;

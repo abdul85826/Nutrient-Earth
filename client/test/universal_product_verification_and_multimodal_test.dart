@@ -33,7 +33,6 @@ import 'package:nutrient_earth_client/core/domain/claims/product_claim_models.da
 import 'package:nutrient_earth_client/core/domain/governance/governance_version_models.dart';
 import 'package:nutrient_earth_client/core/domain/ingestion/universal_ingestion_models.dart';
 import 'package:nutrient_earth_client/core/domain/product_verification/product_verification_models.dart';
-import 'package:nutrient_earth_client/core/domain/recommendation/governed_recommendation_models.dart';
 import 'package:nutrient_earth_client/core/domain/video/video_intelligence_models.dart';
 import 'package:nutrient_earth_client/core/services/claims/product_claim_validation_service.dart';
 import 'package:nutrient_earth_client/core/services/governance/reproducible_execution_service.dart';
@@ -43,7 +42,6 @@ import 'package:nutrient_earth_client/core/services/multilingual/native_language
 import 'package:nutrient_earth_client/core/services/outbox/transactional_outbox_service.dart';
 import 'package:nutrient_earth_client/core/services/product_verification/product_identity_resolver_service.dart';
 import 'package:nutrient_earth_client/core/services/ratings/multidimensional_product_rating_service.dart';
-import 'package:nutrient_earth_client/core/services/recommendation/governed_recommendation_engine.dart';
 import 'package:nutrient_earth_client/core/services/research/universal_research_engine.dart';
 import 'package:nutrient_earth_client/core/services/security/zero_trust_security_service.dart';
 import 'package:nutrient_earth_client/core/services/video/video_intelligence_service.dart';
@@ -56,7 +54,6 @@ void main() {
     late DefaultUniversalContentIngestionService ingestionService;
     late DefaultVideoIntelligenceService videoService;
     late DefaultNativeLanguageIntelligenceService languageService;
-    late DefaultGovernedRecommendationEngine recommendationEngine;
     late DefaultUniversalResearchEngine researchEngine;
     late DefaultZeroTrustSecurityService zeroTrustService;
     late DefaultReproducibleExecutionService executionService;
@@ -70,7 +67,6 @@ void main() {
       ingestionService = DefaultUniversalContentIngestionService(supabase: null);
       videoService = DefaultVideoIntelligenceService();
       languageService = DefaultNativeLanguageIntelligenceService();
-      recommendationEngine = DefaultGovernedRecommendationEngine(supabase: null);
       researchEngine = DefaultUniversalResearchEngine(supabase: null);
       zeroTrustService = DefaultZeroTrustSecurityService();
       executionService = DefaultReproducibleExecutionService(supabase: null);

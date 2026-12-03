@@ -4,7 +4,6 @@
 // Eliminates black-box composite scores; clearly isolates quality, safety, and suitability.
 // ==============================================================================
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
