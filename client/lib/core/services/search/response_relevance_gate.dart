@@ -20,13 +20,48 @@ class ResponseRelevanceGate {
   }) {
     UniversalIntelligenceAnswer sanitized = rawAnswer;
 
+    // 0. Error State Guard: Never duplicate error text and never inject suggested
+    // questions directly below an error as if they were search results.
+    if (rawAnswer.responseType == UniversalResponseType.error) {
+      final errText = rawAnswer.heroAnswer.trim().isNotEmpty
+          ? rawAnswer.heroAnswer.trim()
+          : (rawAnswer.detailedExplanation.trim().isNotEmpty
+              ? rawAnswer.detailedExplanation.trim()
+              : 'The AI service is temporarily unavailable.');
+
+      final errorBlocks = <ResponseContentBlock>[
+        TextBlock(content: errText, calloutType: TextCalloutType.warning),
+      ];
+
+      return rawAnswer.copyWith(
+        responseType: UniversalResponseType.error,
+        depthStrategy: AnswerDepthStrategy.minimal,
+        heroAnswer: errText,
+        detailedExplanation: '',
+        blocks: errorBlocks,
+        evidence: const EvidenceProvenanceContainer.empty(),
+        practicalSteps: const [],
+        uncertaintyDisclaimer: '',
+        legacyEvidenceBadge: null,
+      );
+    }
+
     // 1. Social & Conversational Dialogues (Strict zero-RAG, zero-citation, zero-disclaimer policy)
     if (routing.intent.isConversational) {
-      final textContent = rawAnswer.heroAnswer.isNotEmpty
-          ? (rawAnswer.detailedExplanation.isNotEmpty
-              ? '${rawAnswer.heroAnswer}\n\n${rawAnswer.detailedExplanation}'
-              : rawAnswer.heroAnswer)
-          : rawAnswer.detailedExplanation;
+      final heroClean = rawAnswer.heroAnswer.trim();
+      final detailClean = rawAnswer.detailedExplanation.trim();
+      final String textContent;
+      if (heroClean.isEmpty) {
+        textContent = detailClean;
+      } else if (detailClean.isEmpty ||
+          heroClean == detailClean ||
+          detailClean.startsWith(heroClean)) {
+        textContent = detailClean.isNotEmpty ? detailClean : heroClean;
+      } else if (heroClean.startsWith(detailClean)) {
+        textContent = heroClean;
+      } else {
+        textContent = '$heroClean\n\n$detailClean';
+      }
 
       final convBlocks = <ResponseContentBlock>[
         TextBlock(content: textContent, calloutType: TextCalloutType.leadSummary),
@@ -95,14 +130,10 @@ class ResponseRelevanceGate {
           ? rawAnswer.evidence
           : const EvidenceProvenanceContainer.empty();
 
-      // Ensure blocks match concept explanation
+      // Ensure blocks match concept explanation without duplicating hero & detailed explanation
       List<ResponseContentBlock> blocks = rawAnswer.blocks;
       if (blocks.isEmpty) {
-        blocks = [
-          TextBlock(content: rawAnswer.heroAnswer, calloutType: TextCalloutType.leadSummary),
-          if (rawAnswer.detailedExplanation.isNotEmpty)
-            TextBlock(content: rawAnswer.detailedExplanation),
-        ];
+        blocks = _deduplicatedTextBlocks(rawAnswer.heroAnswer, rawAnswer.detailedExplanation);
       } else {
         // Strip any unrequested citation or disclaimer blocks
         if (!shouldKeepCitations) {
@@ -214,9 +245,7 @@ class ResponseRelevanceGate {
     // Ensure blocks are populated if empty
     if (sanitized.blocks.isEmpty) {
       final blocks = <ResponseContentBlock>[
-        TextBlock(content: sanitized.heroAnswer, calloutType: TextCalloutType.leadSummary),
-        if (sanitized.detailedExplanation.isNotEmpty)
-          TextBlock(content: sanitized.detailedExplanation),
+        ..._deduplicatedTextBlocks(sanitized.heroAnswer, sanitized.detailedExplanation),
         if (sanitized.practicalSteps.isNotEmpty)
           ActionPlanBlock(
             title: 'Actionable Steps',
@@ -233,6 +262,25 @@ class ResponseRelevanceGate {
     }
 
     return sanitized;
+  }
+
+  static List<ResponseContentBlock> _deduplicatedTextBlocks(String hero, String detail) {
+    final h = hero.trim();
+    final d = detail.trim();
+    if (h.isEmpty && d.isEmpty) return const [];
+    if (d.isEmpty || h == d) {
+      return [TextBlock(content: h.isNotEmpty ? h : d, calloutType: TextCalloutType.leadSummary)];
+    }
+    if (d.startsWith(h)) {
+      return [TextBlock(content: d, calloutType: TextCalloutType.leadSummary)];
+    }
+    if (h.startsWith(d)) {
+      return [TextBlock(content: h, calloutType: TextCalloutType.leadSummary)];
+    }
+    return [
+      TextBlock(content: h, calloutType: TextCalloutType.leadSummary),
+      TextBlock(content: d),
+    ];
   }
 
   /// Checks whether attached citations actually correlate with the user inquiry topic

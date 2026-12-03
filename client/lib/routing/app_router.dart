@@ -73,7 +73,7 @@ String? appRouterRedirect(
   final path = state.uri.path;
 
   // 1. Always allow OAuth callback processing
-  if (path == '/auth/callback') {
+  if (path == '/auth/callback' || path == '/login-callback') {
     return null;
   }
 
@@ -89,7 +89,9 @@ String? appRouterRedirect(
           Uri.base.fragment.contains('type=signup') ||
           Uri.base.fragment.contains('error='));
 
-  if (path != '/auth/callback' && (hasCode || hasError || hasHashToken)) {
+  if (path != '/auth/callback' &&
+      path != '/login-callback' &&
+      (hasCode || hasError || hasHashToken)) {
     final query = state.uri.query.isNotEmpty
         ? state.uri.query
         : (kIsWeb ? Uri.base.query : '');
@@ -233,6 +235,15 @@ GoRouter createAppRouter({
       ),
       GoRoute(
         path: '/auth/callback',
+        builder: (context, state) => AuthCallbackScreen(
+          code: state.uri.queryParameters['code'],
+          error: state.uri.queryParameters['error'],
+          errorDescription: state.uri.queryParameters['error_description'],
+          returnTo: state.uri.queryParameters['returnTo'],
+        ),
+      ),
+      GoRoute(
+        path: '/login-callback',
         builder: (context, state) => AuthCallbackScreen(
           code: state.uri.queryParameters['code'],
           error: state.uri.queryParameters['error'],

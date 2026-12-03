@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/design_system/tokens/ne_tokens.dart';
+import '../../../core/domain/ai_gateway/model_provider.dart';
 import '../../../core/domain/answer_contract/universal_intelligence_answer.dart';
 import '../../../core/domain/input_gateway/input_classification_gateway.dart';
 import '../../../core/domain/input_gateway/universal_input_descriptor.dart';
@@ -298,6 +299,8 @@ class TodayNotifier extends StateNotifier<TodayState> {
     UniversalInputDescriptor descriptor, {
     UserProfileContext? userProfile,
   }) async {
+    if (state.isResearchLoading) return;
+
     state = state.copyWith(
       isResearchLoading: true,
       researchError: null,
@@ -348,9 +351,10 @@ class TodayNotifier extends StateNotifier<TodayState> {
         researchError: null,
       );
     } catch (e) {
+      final classified = AIProviderException.classify(e);
       state = state.copyWith(
         isResearchLoading: false,
-        researchError: e.toString(),
+        researchError: classified.category.userFriendlyMessage,
       );
     }
   }

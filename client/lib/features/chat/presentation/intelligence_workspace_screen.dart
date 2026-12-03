@@ -12,10 +12,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
+import '../../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../../core/services/auth_service.dart';
+import '../domain/chat_message.dart';
 import '../state/chat_stream_notifier.dart';
 import 'widgets/chat_message_tile.dart';
 import 'widgets/intelligence_workspace_sidebar.dart';
+import 'widgets/multimodal_intake_sheet.dart';
 import 'widgets/unified_chat_composer.dart';
 
 class IntelligenceWorkspaceScreen extends ConsumerStatefulWidget {
@@ -28,6 +31,7 @@ class IntelligenceWorkspaceScreen extends ConsumerStatefulWidget {
 
 class _IntelligenceWorkspaceScreenState
     extends ConsumerState<IntelligenceWorkspaceScreen> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final ScrollController _scrollController = ScrollController();
   bool _isSidebarCollapsed = false;
 
@@ -63,7 +67,22 @@ class _IntelligenceWorkspaceScreenState
     final screenWidth = MediaQuery.of(context).size.width;
     final isDesktop = screenWidth >= 900;
 
-    return Scaffold(
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        if (!isDesktop && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
+          _scaffoldKey.currentState?.closeDrawer();
+          return;
+        }
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/today');
+        }
+      },
+      child: Scaffold(
+      key: _scaffoldKey,
       backgroundColor: const Color(0xFFFAF8F5), // Canonical Warm Cream
       drawer: isDesktop
           ? null
@@ -86,35 +105,11 @@ class _IntelligenceWorkspaceScreenState
             child: Column(
               children: [
                 // Top Workspace Navigation Bar
-                _buildTopBar(context, isDesktop, user?.email),
+                _buildTopBar(context, isDesktop, user?.email, chatState),
 
                 // Conversation Message Stream
                 Expanded(
-                  child: chatState.messages.isEmpty
-                      ? _buildEmptyState()
-                      : ListView.builder(
-                          controller: _scrollController,
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 16,
-                          ),
-                          itemCount: chatState.messages.length,
-                          itemBuilder: (context, index) {
-                            final msg = chatState.messages[index];
-                            return ChatMessageTile(
-                              message: msg,
-                              onActionItemToggled: (actionId) {
-                                // Toggle action item state
-                              },
-                              onAcceptAllActions: () {
-                                // Add action plan to daily tasks
-                              },
-                              onRetry: () {
-                                // Retry last failed inquiry
-                              },
-                            );
-                          },
-                        ),
+                  child: _buildConversationStream(chatState),
                 ),
 
                 // Docked Chat Composer
@@ -136,19 +131,29 @@ class _IntelligenceWorkspaceScreenState
                       constraints: const BoxConstraints(maxWidth: 820),
                       child: UnifiedChatComposer(
                         isGenerating: chatState.isGenerating,
+                        onStopTap: () {
+                          ref.read(chatStreamProvider.notifier).stopGeneration();
+                        },
                         onSubmitted: (text) {
                           ref
                               .read(chatStreamProvider.notifier)
                               .sendMessage(text);
                         },
-                        onCameraTap: () {
-                          // Prompt camera or lab PDF capture
-                        },
-                        onVoiceTap: () {
-                          // Voice intelligence modal
-                        },
+                        onCameraTap: () => _handleMultimodalPicker(
+                          context,
+                          mode: MultimodalIntakeMode.mediaOrDocument,
+                        ),
+                        onVoiceTap: () => _handleMultimodalPicker(
+                          context,
+                          mode: MultimodalIntakeMode.audioOrVoice,
+                        ),
                         onUrlTap: () {
-                          // PubMed URL / DOI reference input
+                          _showTextPromptDialog(
+                            context,
+                            title: 'Analyze Article, PubMed URL, or DOI',
+                            hint: 'https://pubmed.ncbi.nlm.nih.gov/...',
+                            submitLabel: 'Fetch & Analyze',
+                          );
                         },
                       ),
                     ),
@@ -159,6 +164,193 @@ class _IntelligenceWorkspaceScreenState
           ),
         ],
       ),
+      ),
+    );
+  }
+
+  Future<void> _showTextPromptDialog(
+    BuildContext context, {
+    required String title,
+    required String hint,
+    required String submitLabel,
+  }) async {
+    final controller = TextEditingController();
+    final submitted = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 1,
+          decoration: InputDecoration(
+            hintText: hint,
+            border: const OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
+            child: Text(submitLabel),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (submitted != null && submitted.isNotEmpty && mounted) {
+      ref.read(chatStreamProvider.notifier).sendMessage(submitted);
+    }
+  }
+
+  Widget _buildConversationStream(ChatState chatState) {
+    if (chatState.isLoadingHistory) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(
+              strokeWidth: 2.5,
+              color: Color(0xFF00251D),
+            ),
+            SizedBox(height: 12),
+            Text(
+              'Loading conversation history...',
+              style: TextStyle(
+                fontSize: 13,
+                color: Color(0xFF38675A),
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (chatState.historyError != null && chatState.messages.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 32),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.cloud_off_outlined,
+                size: 36,
+                color: Color(0xFFBA1A1A),
+              ),
+              const SizedBox(height: 12),
+              Text(
+                chatState.historyError!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: Color(0xFF00251D),
+                ),
+              ),
+              const SizedBox(height: 14),
+              ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF00251D),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () {
+                  ref
+                      .read(chatStreamProvider.notifier)
+                      .loadExistingConversation(chatState.activeConversationId);
+                },
+                icon: const Icon(Icons.refresh, size: 16),
+                label: const Text('Retry loading'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (chatState.messages.isEmpty && chatState.isFreshEmptyConversation) {
+      return _buildEmptyState();
+    }
+
+    if (chatState.messages.isEmpty) {
+      return _buildEmptyState();
+    }
+
+    return Column(
+      children: [
+        if (chatState.historyError != null)
+          Material(
+            color: const Color(0xFFFFF4E5),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Row(
+                children: [
+                  const Icon(Icons.warning_amber_rounded,
+                      size: 16, color: Color(0xFF8A5300)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      chatState.historyError!,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF5D3A00),
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      ref
+                          .read(chatStreamProvider.notifier)
+                          .loadExistingConversation(
+                              chatState.activeConversationId);
+                    },
+                    child: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        Expanded(
+          child: ListView.builder(
+            controller: _scrollController,
+            padding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 16,
+            ),
+            itemCount: chatState.messages.length,
+            itemBuilder: (context, index) {
+              final msg = chatState.messages[index];
+              return ChatMessageTile(
+                message: msg,
+                onActionItemToggled: (actionId) {
+                  ref
+                      .read(chatStreamProvider.notifier)
+                      .toggleActionItem(msg.id, actionId);
+                },
+                onAcceptAllActions: () {
+                  ref
+                      .read(chatStreamProvider.notifier)
+                      .acceptAllActionsToDailyPlan(msg.id);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                        'Added action plan items to your Daily Plan.',
+                      ),
+                    ),
+                  );
+                },
+                onRetry: () {
+                  ref.read(chatStreamProvider.notifier).retryLastMessage();
+                },
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
@@ -166,10 +358,19 @@ class _IntelligenceWorkspaceScreenState
     BuildContext context,
     bool isDesktop,
     String? email,
+    ChatState chatState,
   ) {
+    final hasCustomTitle = chatState.activeConversationTitle != null &&
+        chatState.activeConversationTitle!.trim().isNotEmpty &&
+        chatState.messages.isNotEmpty;
+    final isCompact = MediaQuery.of(context).size.width < 520;
+    final headerTitle = hasCustomTitle
+        ? chatState.activeConversationTitle!
+        : (isCompact ? 'Workspace' : 'Personal Intelligence Workspace');
+
     return Container(
       height: 58,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
+      padding: EdgeInsets.symmetric(horizontal: isCompact ? 10 : 16),
       decoration: BoxDecoration(
         color: const Color(0xFFFAF8F5),
         border: Border(
@@ -181,87 +382,105 @@ class _IntelligenceWorkspaceScreenState
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              if (!isDesktop)
-                Builder(
-                  builder: (ctx) => IconButton(
-                    icon: const Icon(Icons.menu, color: Color(0xFF00251D)),
-                    tooltip: 'Open Workspace Menu',
-                    onPressed: () => Scaffold.of(ctx).openDrawer(),
+          Expanded(
+            child: Row(
+              children: [
+                if (!isDesktop)
+                  Builder(
+                    builder: (ctx) => IconButton(
+                      icon: const Icon(Icons.menu, color: Color(0xFF00251D)),
+                      tooltip: 'Open Workspace Menu',
+                      onPressed: () => Scaffold.of(ctx).openDrawer(),
+                    ),
+                  ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    headerTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'serif',
+                      fontSize: 16,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF00251D),
+                      letterSpacing: -0.2,
+                    ),
                   ),
                 ),
-              const SizedBox(width: 4),
-              const Text(
-                'Personal Intelligence Workspace',
-                style: TextStyle(
-                  fontFamily: 'serif',
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF00251D),
-                  letterSpacing: -0.2,
-                ),
-              ),
-            ],
+              ],
+            ),
           ),
           Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
               // Today Screen Quick Switch
               TextButton.icon(
                 style: TextButton.styleFrom(
                   foregroundColor: const Color(0xFF38675A),
+                  padding: EdgeInsets.symmetric(
+                    horizontal: isCompact ? 8 : 12,
+                    vertical: 6,
+                  ),
+                  minimumSize: const Size(0, 36),
                 ),
                 icon: const Icon(Icons.wb_sunny_outlined, size: 16),
-                label: const Text(
-                  'Today Plan',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                label: Text(
+                  isCompact ? 'Today' : 'Today Plan',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                 ),
                 onPressed: () => context.go('/today'),
               ),
-              const SizedBox(width: 8),
+              SizedBox(width: isCompact ? 4 : 8),
 
               // Control Centre / Profile Avatar Button
-              InkWell(
-                onTap: () => context.go('/profile'),
-                borderRadius: BorderRadius.circular(20),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFEAF0EC),
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(
-                      color: const Color(0xFF00251D).withOpacity(0.12),
+              Tooltip(
+                message: 'Control Centre',
+                child: InkWell(
+                  onTap: () => context.go('/profile'),
+                  borderRadius: BorderRadius.circular(20),
+                  child: Container(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isCompact ? 4 : 10,
+                      vertical: 4,
                     ),
-                  ),
-                  child: Row(
-                    children: [
-                      CircleAvatar(
-                        radius: 12,
-                        backgroundColor: const Color(0xFF00251D),
-                        child: Text(
-                          (email != null && email.isNotEmpty)
-                              ? email[0].toUpperCase()
-                              : 'E',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10,
-                            fontWeight: FontWeight.bold,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF0EC),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(
+                        color: const Color(0xFF00251D).withOpacity(0.12),
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        CircleAvatar(
+                          radius: 12,
+                          backgroundColor: const Color(0xFF00251D),
+                          child: Text(
+                            (email != null && email.isNotEmpty)
+                                ? email[0].toUpperCase()
+                                : 'E',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
-                      const SizedBox(width: 6),
-                      const Text(
-                        'Control Centre',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF00251D),
-                        ),
-                      ),
-                    ],
+                        if (!isCompact) ...[
+                          const SizedBox(width: 6),
+                          const Text(
+                            'Control Centre',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold,
+                              color: Color(0xFF00251D),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -320,5 +539,35 @@ class _IntelligenceWorkspaceScreenState
         ],
       ),
     );
+  }
+
+  Future<void> _handleMultimodalPicker(
+    BuildContext context, {
+    required MultimodalIntakeMode mode,
+  }) async {
+    final payload = await showMultimodalIntakeSheet(context, mode: mode);
+    if (payload == null || !mounted) return;
+
+    final promptText = payload.promptText.trim().isNotEmpty
+        ? payload.promptText.trim()
+        : (payload.inputType == UserInputType.barcode
+            ? payload.promptText.trim()
+            : 'Analyze attached ${payload.fileName ?? payload.inputType.name}');
+
+    final attachments = <ChatAttachment>[
+      if (payload.fileBytes != null || payload.fileName != null)
+        ChatAttachment(
+          id: 'att_${DateTime.now().millisecondsSinceEpoch}',
+          fileName: payload.fileName ?? 'upload.bin',
+          mimeType: payload.mimeType ?? 'application/octet-stream',
+          fileBytes: payload.fileBytes,
+          fileSizeBytes: payload.fileBytes?.length,
+        ),
+    ];
+
+    await ref.read(chatStreamProvider.notifier).sendMessage(
+          promptText,
+          attachments: attachments,
+        );
   }
 }

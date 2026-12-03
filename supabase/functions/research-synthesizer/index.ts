@@ -176,6 +176,22 @@ serve(async (req: Request) => {
     }
 
     // 7. Route Execution with Cascading Failover (Groq -> Gemini -> OpenRouter -> Deterministic)
+    const providerFailures: Array<{ provider: string; error: string; category: string }> = [];
+
+    const classifyErr = (msg: string): string => {
+      const m = msg.toLowerCase();
+      if (m.includes('401') || m.includes('403') || m.includes('unauthorized') || m.includes('api key')) {
+        return 'AI_PROVIDER_AUTHENTICATION_FAILED';
+      }
+      if (m.includes('429') || m.includes('rate limit')) {
+        return 'AI_PROVIDER_RATE_LIMITED';
+      }
+      if (m.includes('timeout') || m.includes('abort')) {
+        return 'AI_REQUEST_TIMEOUT';
+      }
+      return 'AI_PROVIDER_UNAVAILABLE';
+    };
+
     // Attempt Groq Primary
     if (route.providerId === 'groq' || groqAdapter.isProviderAvailable()) {
       try {
@@ -185,7 +201,9 @@ serve(async (req: Request) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       } catch (err: unknown) {
-        console.warn(`[Synthesizer] Groq provider failed (${String(err)}). Cascading to Gemini.`);
+        const msg = String(err);
+        providerFailures.push({ provider: 'groq', error: msg.substring(0, 180), category: classifyErr(msg) });
+        console.warn(`[Synthesizer] Groq provider failed (${msg}). Cascading to Gemini.`);
       }
     }
 
@@ -199,7 +217,9 @@ serve(async (req: Request) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       } catch (err: unknown) {
-        console.warn(`[Synthesizer] Gemini provider failed (${String(err)}). Cascading to OpenRouter.`);
+        const msg = String(err);
+        providerFailures.push({ provider: 'gemini', error: msg.substring(0, 180), category: classifyErr(msg) });
+        console.warn(`[Synthesizer] Gemini provider failed (${msg}). Cascading to OpenRouter.`);
       }
     }
 
@@ -212,12 +232,31 @@ serve(async (req: Request) => {
           headers: { ...corsHeaders, 'Content-Type': 'application/json' },
         });
       } catch (err: unknown) {
-        console.warn(`[Synthesizer] OpenRouter provider failed (${String(err)}). Cascading to deterministic base.`);
+        const msg = String(err);
+        providerFailures.push({ provider: 'openrouter', error: msg.substring(0, 180), category: classifyErr(msg) });
+        console.warn(`[Synthesizer] OpenRouter provider failed (${msg}). Cascading to deterministic base.`);
       }
     }
 
-    // 8. Ultimate Resilient Fallback: Verified Deterministic Clinical Knowledge Base
+    // 8. Verified Deterministic Clinical Knowledge Base OR Explicit Diagnostics when all providers fail
     const fallbackAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);
+    fallbackAnswer.diagnostics = {
+      providerFailures,
+      configuredProviders: {
+        groq: groqAdapter.isProviderAvailable(),
+        gemini: geminiAdapter.isProviderAvailable(),
+        openrouter: openrouterAdapter.isProviderAvailable(),
+      },
+    };
+    if (providerFailures.length > 0) {
+      fallbackAnswer.errorCategory = providerFailures[0].category;
+    } else if (
+      !groqAdapter.isProviderAvailable() &&
+      !geminiAdapter.isProviderAvailable() &&
+      !openrouterAdapter.isProviderAvailable()
+    ) {
+      fallbackAnswer.errorCategory = 'AI_PROVIDER_AUTHENTICATION_FAILED';
+    }
     return new Response(JSON.stringify(fallbackAnswer), {
       status: 200,
       headers: { ...corsHeaders, 'Content-Type': 'application/json' },

@@ -117,6 +117,7 @@ abstract class DirectSourceClient {
   final String baseUrl;
   final TokenBucketRateLimiter rateLimiter;
   final http.Client _httpClient;
+  http.Client get rawHttpClient => _httpClient;
   final Duration connectTimeout;
   final Duration readTimeout;
   final int maxRetries;

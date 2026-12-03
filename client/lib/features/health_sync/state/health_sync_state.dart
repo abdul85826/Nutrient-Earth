@@ -20,6 +20,14 @@ class HealthSyncStateModel {
   final Map<HealthDataType, String> metricSources;
   final bool isSupported;
   final bool isAuthenticated;
+  final bool syncEnabled;
+  final bool isDisconnected;
+  final bool partialPermissions;
+  final List<HealthDataType> grantedTypes;
+  final List<HealthDataType> missingTypes;
+  final bool? historyAuthorized;
+  final bool? backgroundAuthorized;
+  final bool isAuthorizationUndetermined;
 
   const HealthSyncStateModel({
     this.status = HealthSyncStatus.idle,
@@ -36,6 +44,14 @@ class HealthSyncStateModel {
     this.metricSources = const {},
     this.isSupported = false,
     this.isAuthenticated = false,
+    this.syncEnabled = true,
+    this.isDisconnected = false,
+    this.partialPermissions = false,
+    this.grantedTypes = const [],
+    this.missingTypes = const [],
+    this.historyAuthorized,
+    this.backgroundAuthorized,
+    this.isAuthorizationUndetermined = false,
   });
 
   HealthSyncStateModel copyWith({
@@ -45,6 +61,7 @@ class HealthSyncStateModel {
     int? totalRecordsRead,
     String? activePlatformName,
     String? errorMessage,
+    bool clearErrorMessage = false,
     Map<HealthDataType, double>? latestMetrics,
     Map<HealthDataType, int>? categoryRecordCounts,
     Map<HealthDataType, DataFreshnessStatus>? freshnessMap,
@@ -53,6 +70,14 @@ class HealthSyncStateModel {
     Map<HealthDataType, String>? metricSources,
     bool? isSupported,
     bool? isAuthenticated,
+    bool? syncEnabled,
+    bool? isDisconnected,
+    bool? partialPermissions,
+    List<HealthDataType>? grantedTypes,
+    List<HealthDataType>? missingTypes,
+    bool? historyAuthorized,
+    bool? backgroundAuthorized,
+    bool? isAuthorizationUndetermined,
   }) {
     return HealthSyncStateModel(
       status: status ?? this.status,
@@ -60,7 +85,7 @@ class HealthSyncStateModel {
       totalRecordsSynced: totalRecordsSynced ?? this.totalRecordsSynced,
       totalRecordsRead: totalRecordsRead ?? this.totalRecordsRead,
       activePlatformName: activePlatformName ?? this.activePlatformName,
-      errorMessage: errorMessage ?? this.errorMessage,
+      errorMessage: clearErrorMessage ? null : (errorMessage ?? this.errorMessage),
       latestMetrics: latestMetrics ?? this.latestMetrics,
       categoryRecordCounts: categoryRecordCounts ?? this.categoryRecordCounts,
       freshnessMap: freshnessMap ?? this.freshnessMap,
@@ -69,6 +94,15 @@ class HealthSyncStateModel {
       metricSources: metricSources ?? this.metricSources,
       isSupported: isSupported ?? this.isSupported,
       isAuthenticated: isAuthenticated ?? this.isAuthenticated,
+      syncEnabled: syncEnabled ?? this.syncEnabled,
+      isDisconnected: isDisconnected ?? this.isDisconnected,
+      partialPermissions: partialPermissions ?? this.partialPermissions,
+      grantedTypes: grantedTypes ?? this.grantedTypes,
+      missingTypes: missingTypes ?? this.missingTypes,
+      historyAuthorized: historyAuthorized ?? this.historyAuthorized,
+      backgroundAuthorized: backgroundAuthorized ?? this.backgroundAuthorized,
+      isAuthorizationUndetermined:
+          isAuthorizationUndetermined ?? this.isAuthorizationUndetermined,
     );
   }
 }
@@ -84,43 +118,107 @@ class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
 
   Future<void> initialize() async {
     final supported = await _service.isSupported();
-    state = state.copyWith(isSupported: supported);
+    final disconnected = await _service.isDisconnected();
+    final syncEnabled = await _service.isSyncEnabled();
+    final updateReq = supported ? await _service.isHealthStoreUpdateRequired() : false;
+    final historyAuth = supported ? await _service.isHistoryAuthorized() : null;
+    final bgAuth = supported ? await _service.isBackgroundAuthorized() : null;
+
+    HealthSyncStatus initialStatus;
+    if (!supported) {
+      initialStatus = HealthSyncStatus.unsupported;
+    } else if (disconnected) {
+      initialStatus = HealthSyncStatus.disconnected;
+    } else if (!syncEnabled) {
+      initialStatus = HealthSyncStatus.paused;
+    } else if (updateReq) {
+      initialStatus = HealthSyncStatus.updateRequired;
+    } else {
+      initialStatus = HealthSyncStatus.notConnected;
+    }
+
+    if (!mounted) return;
+    state = state.copyWith(
+      isSupported: supported,
+      isDisconnected: disconnected,
+      syncEnabled: syncEnabled,
+      historyAuthorized: historyAuth,
+      backgroundAuthorized: bgAuth,
+      status: initialStatus,
+    );
   }
 
-  Future<void> sync() async {
+  Future<void> sync({bool forceConnect = false}) async {
     state = state.copyWith(
       status: HealthSyncStatus.syncing,
-      errorMessage: null,
+      clearErrorMessage: true,
     );
 
     try {
-      final result = await _service.syncHealthData();
+      final result = await _service.syncHealthData(forceConnect: forceConnect);
+      if (!mounted) return;
+
       if (result.success) {
+        final nextStatus = result.partialPermissions
+            ? HealthSyncStatus.partiallyAvailable
+            : (result.isAuthorizationUndetermined && result.totalRead == 0)
+                ? HealthSyncStatus.authorizationUndetermined
+                : HealthSyncStatus.synced;
+
+        final preserveExistingSummary =
+            result.totalRead == 0 &&
+            state.lastSyncedAt != null &&
+            result.deletedRecordIds.isEmpty &&
+            result.syncCursor != null;
+
         state = state.copyWith(
-          status: HealthSyncStatus.synced,
+          status: nextStatus,
           lastSyncedAt: result.syncedAt,
           totalRecordsSynced: state.totalRecordsSynced + result.totalSynced,
-          totalRecordsRead: result.totalRead,
-          latestMetrics: result.categoryMetrics,
-          categoryRecordCounts: result.categoryCounts,
-          freshnessMap: result.freshnessMap,
-          todayMetrics: result.todayMetrics,
-          todayCounts: result.todayCounts,
-          metricSources: result.metricSources,
+          totalRecordsRead:
+              preserveExistingSummary ? state.totalRecordsRead : result.totalRead,
+          latestMetrics:
+              preserveExistingSummary ? state.latestMetrics : result.categoryMetrics,
+          categoryRecordCounts: preserveExistingSummary
+              ? state.categoryRecordCounts
+              : result.categoryCounts,
+          freshnessMap:
+              preserveExistingSummary ? state.freshnessMap : result.freshnessMap,
+          todayMetrics:
+              preserveExistingSummary ? state.todayMetrics : result.todayMetrics,
+          todayCounts:
+              preserveExistingSummary ? state.todayCounts : result.todayCounts,
+          metricSources:
+              preserveExistingSummary ? state.metricSources : result.metricSources,
           isAuthenticated: result.isAuthenticated,
+          syncEnabled: true,
+          isDisconnected: false,
+          partialPermissions: result.partialPermissions,
+          grantedTypes: result.grantedTypes,
+          missingTypes: result.missingTypes,
+          historyAuthorized: result.historyAuthorized,
+          backgroundAuthorized: result.backgroundAuthorized,
+          isAuthorizationUndetermined: result.isAuthorizationUndetermined,
+          clearErrorMessage: true,
         );
       } else {
         final status = switch (result.failureReason) {
           HealthSyncFailureReason.permissionDenied => HealthSyncStatus.permissionDenied,
           HealthSyncFailureReason.unsupportedPlatform => HealthSyncStatus.unsupported,
+          HealthSyncFailureReason.healthStoreUpdateRequired => HealthSyncStatus.updateRequired,
+          HealthSyncFailureReason.syncPaused => HealthSyncStatus.paused,
+          HealthSyncFailureReason.disconnected => HealthSyncStatus.disconnected,
+          HealthSyncFailureReason.authorizationUndetermined => HealthSyncStatus.authorizationUndetermined,
           _ => HealthSyncStatus.error,
         };
         state = state.copyWith(
           status: status,
           errorMessage: result.errorMessage,
+          missingTypes: result.missingTypes,
         );
       }
     } catch (e) {
+      if (!mounted) return;
       state = state.copyWith(
         status: HealthSyncStatus.error,
         errorMessage: e.toString(),
@@ -129,11 +227,20 @@ class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
   }
 
   Future<bool> requestPermissions() async {
-    state = state.copyWith(status: HealthSyncStatus.requestingPermissions);
+    state = state.copyWith(
+      status: HealthSyncStatus.requestingPermissions,
+      clearErrorMessage: true,
+    );
     final granted = await _service.requestCorePermissions();
+    if (!mounted) return granted;
+
     if (granted) {
-      state = state.copyWith(status: HealthSyncStatus.idle);
-      await sync();
+      state = state.copyWith(
+        status: HealthSyncStatus.idle,
+        syncEnabled: true,
+        isDisconnected: false,
+      );
+      await sync(forceConnect: true);
       return true;
     } else {
       state = state.copyWith(
@@ -142,6 +249,65 @@ class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
       );
       return false;
     }
+  }
+
+  Future<void> toggleSyncEnabled(bool enabled) async {
+    await _service.setSyncEnabled(enabled);
+    if (!mounted) return;
+    if (enabled) {
+      state = state.copyWith(
+        syncEnabled: true,
+        isDisconnected: false,
+        status: HealthSyncStatus.idle,
+        clearErrorMessage: true,
+      );
+      await sync(forceConnect: true);
+    } else {
+      state = state.copyWith(
+        syncEnabled: false,
+        status: HealthSyncStatus.paused,
+        clearErrorMessage: true,
+      );
+    }
+  }
+
+  Future<void> disconnect() async {
+    await _service.disconnect();
+    if (!mounted) return;
+    state = state.copyWith(
+      status: HealthSyncStatus.disconnected,
+      syncEnabled: false,
+      isDisconnected: true,
+      totalRecordsSynced: 0,
+      totalRecordsRead: 0,
+      latestMetrics: const {},
+      categoryRecordCounts: const {},
+      freshnessMap: const {},
+      todayMetrics: const {},
+      todayCounts: const {},
+      metricSources: const {},
+      partialPermissions: false,
+      grantedTypes: const [],
+      missingTypes: const [],
+      clearErrorMessage: true,
+    );
+  }
+
+  Future<void> installOrUpdateStore() async {
+    await _service.installHealthStore();
+    await initialize();
+  }
+
+  Future<void> requestHistoryAccess() async {
+    final granted = await _service.requestHistoryAuthorization();
+    if (!mounted) return;
+    state = state.copyWith(historyAuthorized: granted);
+  }
+
+  Future<void> requestBackgroundAccess() async {
+    final granted = await _service.requestBackgroundAuthorization();
+    if (!mounted) return;
+    state = state.copyWith(backgroundAuthorized: granted);
   }
 }
 

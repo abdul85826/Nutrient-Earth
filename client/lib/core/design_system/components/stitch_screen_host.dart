@@ -4,6 +4,7 @@
 // with bidirectional JavaScript bridge connecting to Riverpod & Supabase.
 // ==============================================================================
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -19,10 +20,13 @@ import '../../services/auth_destination_resolver.dart';
 import '../../services/auth_service.dart';
 import '../../services/profile_repository.dart';
 import '../../domain/personalization/user_profile_context.dart';
+import '../../domain/input_gateway/universal_input_descriptor.dart';
 import '../../services/profile_sync_service.dart';
 import '../../services/task_repository.dart';
 import '../../services/learn_repository.dart';
 import '../tokens/ne_tokens.dart';
+import '../../../features/chat/presentation/widgets/intelligence_workspace_sidebar.dart';
+import '../../../features/chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../../../features/today/presentation/widgets/learn_detail_modal.dart';
 import '../../../features/today/presentation/widgets/research_result_modal.dart';
 import 'stitch_view_interface.dart';
@@ -40,6 +44,51 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
     this.onAction,
   });
 
+  @visibleForTesting
+  static String previousRouteForScreen(int screenIndex, {String? returnTo}) {
+    if (returnTo != null && returnTo.isNotEmpty) {
+      return returnTo;
+    }
+    switch (screenIndex) {
+      case 2:
+        return '/';
+      case 3:
+        return '/';
+      case 4:
+        return '/welcome';
+      case 5:
+        return '/onboarding/health-goals';
+      case 6:
+        return '/onboarding/difficulties';
+      case 7:
+        return '/onboarding/daily-impact';
+      case 8:
+        return '/onboarding/food-choices';
+      case 9:
+        return '/onboarding/review-phase1';
+      case 10:
+        return '/onboarding/personal-details';
+      case 11:
+        return '/onboarding/body-measurements';
+      case 12:
+        return '/onboarding/health-concerns';
+      case 13:
+        return '/onboarding/food-restrictions';
+      case 14:
+        return '/onboarding/eating-routine';
+      case 15:
+        return '/onboarding/daily-activity';
+      case 16:
+        return '/onboarding/sleep-patterns';
+      case 17:
+        return '/onboarding/knowledge-level';
+      case 18:
+        return '/today';
+      default:
+        return '/';
+    }
+  }
+
   @override
   ConsumerState<StitchScreenHostWidget> createState() =>
       _StitchScreenHostWidgetState();
@@ -47,16 +96,72 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
 
 class _StitchScreenHostWidgetState
     extends ConsumerState<StitchScreenHostWidget> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   late final StitchViewPlatform _platformView;
   bool _isAuthenticating = false;
   String _authLoadingMessage = 'Connecting with Google...';
   late final String _initialUrl;
+  Timer? _webAuthResetTimer;
 
   @override
   void initState() {
     super.initState();
     _platformView = getPlatformStitchView();
     _initialUrl = _computeInitialUrl();
+  }
+
+  @override
+  void dispose() {
+    _webAuthResetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _navigateBackInFlow() {
+    if (!mounted) return;
+    if (widget.screenIndex == 18 && _scaffoldKey.currentState?.isDrawerOpen == true) {
+      _scaffoldKey.currentState?.closeDrawer();
+      return;
+    }
+    if (widget.screenIndex >= 2 && widget.screenIndex <= 17) {
+      context.go(
+        StitchScreenHostWidget.previousRouteForScreen(
+          widget.screenIndex,
+          returnTo: widget.returnTo,
+        ),
+      );
+      return;
+    }
+    if (context.canPop()) {
+      context.pop();
+    }
+  }
+
+  void _pushTodayStateToScreen18() {
+    if (widget.screenIndex != 18 || !mounted) return;
+    final todayState = ref.read(todayStateProvider);
+    final journey = ref.read(onboardingJourneyProvider);
+    final profileName = todayState.userProfile?.displayName.trim() ?? '';
+    final journeyName = journey.firstName.trim();
+    final resolvedName = (profileName.isNotEmpty && profileName != 'User')
+        ? profileName
+        : (journeyName.isNotEmpty ? journeyName : '');
+
+    final tasksPayload = todayState.tasks
+        .map((t) => {
+              'id': t.id,
+              'title': t.title,
+              'time': t.timeString,
+              'completed': t.isCompleted,
+              'isUpNext': t.isUpNext,
+              'note': t.note,
+            })
+        .toList();
+
+    _platformView.sendMessage({
+      'type': 'SYNC_TODAY_STATE',
+      if (resolvedName.isNotEmpty) 'name': resolvedName,
+      if (tasksPayload.isNotEmpty) 'tasks': tasksPayload,
+    });
   }
 
   String _computeInitialUrl() {
@@ -159,6 +264,9 @@ class _StitchScreenHostWidgetState
       if (journey.prioritizedConcerns.isNotEmpty) {
         params['concerns'] = journey.prioritizedConcerns.join(',');
       }
+      if (journey.healthGoals.isNotEmpty) {
+        params['goals'] = journey.healthGoals.join(',');
+      }
     } else if (widget.screenIndex == 12) {
       if (journey.strictlyNoRestrictions) {
         params['strictlyNoRestrictions'] = 'true';
@@ -240,12 +348,18 @@ class _StitchScreenHostWidgetState
       if (journey.firstName.trim().isNotEmpty) {
         params['name'] = journey.firstName.trim();
       } else {
-        final cached = ref.read(profileRepositoryProvider).getCachedProfileSync(
-            ref.read(authServiceProvider).currentUser?.id);
-        if (cached != null &&
-            cached.displayName.trim().isNotEmpty &&
-            cached.displayName != 'User') {
-          params['name'] = cached.displayName.trim();
+        final todayName =
+            ref.read(todayStateProvider).userProfile?.displayName.trim() ?? '';
+        if (todayName.isNotEmpty && todayName != 'User') {
+          params['name'] = todayName;
+        } else {
+          final cached = ref.read(profileRepositoryProvider).getCachedProfileSync(
+              ref.read(authServiceProvider).currentUser?.id);
+          if (cached != null &&
+              cached.displayName.trim().isNotEmpty &&
+              cached.displayName != 'User') {
+            params['name'] = cached.displayName.trim();
+          }
         }
       }
     }
@@ -427,10 +541,41 @@ class _StitchScreenHostWidgetState
           final success = await authService.signInWithGoogle();
 
           if (kIsWeb) {
-            // On web, signInWithOAuth initiates redirect; loading message is displayed until page navigates
+            if (!success) {
+              _webAuthResetTimer?.cancel();
+              if (mounted) {
+                setState(() {
+                  _isAuthenticating = false;
+                });
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Google sign-in could not start. Please retry or use email code.'),
+                    duration: Duration(seconds: 3),
+                    backgroundColor: Color(0xFFBA1A1A),
+                  ),
+                );
+              }
+              return;
+            }
             if (mounted) {
               setState(() {
                 _authLoadingMessage = 'Redirecting to Google...';
+              });
+              _webAuthResetTimer?.cancel();
+              _webAuthResetTimer = Timer(const Duration(seconds: 10), () {
+                if (mounted && _isAuthenticating) {
+                  setState(() {
+                    _isAuthenticating = false;
+                  });
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text(
+                          'Google redirect did not complete in this tab. Please retry or sign in with email.'),
+                      duration: Duration(seconds: 4),
+                      backgroundColor: Color(0xFF38675A),
+                    ),
+                  );
+                }
               });
             }
           } else {
@@ -829,7 +974,17 @@ class _StitchScreenHostWidgetState
         if (rawGoals is List) {
           final goalsSet = rawGoals.map((e) => e.toString()).toSet();
           notifier.setHealthGoals(goalsSet);
-          notifier.setSelectedConcernIds(goalsSet);
+          final rawGoalIds = msg['goalIds'];
+          if (rawGoalIds is List && rawGoalIds.isNotEmpty) {
+            notifier.setSelectedConcernIds(
+                rawGoalIds.map((e) => e.toString()).toSet());
+          } else {
+            notifier.setSelectedConcernIds(goalsSet);
+          }
+        }
+        final diabetesType = msg['diabetesType'] as String?;
+        if (diabetesType != null && diabetesType.trim().isNotEmpty) {
+          notifier.setQuestionAnswer('diabetesType', diabetesType.trim());
         }
         final customConcern = msg['customConcern'] as String?;
         if (customConcern != null && customConcern.trim().isNotEmpty) {
@@ -942,6 +1097,7 @@ class _StitchScreenHostWidgetState
 
       case 'CONFIRM_PHASE1':
       case 'SAVE_STEP_08':
+      case 'SAVE_AND_NAVIGATE':
         notifier.setPhase1Reviewed(true);
         await ref
             .read(onboardingStorageServiceProvider)
@@ -965,6 +1121,7 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_MEASUREMENTS':
       case 'SAVE_STEP_10':
+      case 'SAVE_BODY_MEASUREMENTS':
         final heightCm = (msg['heightCm'] as num?)?.toDouble();
         final weightKg = (msg['weightKg'] as num?)?.toDouble();
         final heightUnit = msg['heightUnit'] as String?;
@@ -986,6 +1143,7 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_CONCERNS':
       case 'SAVE_STEP_11':
+      case 'SAVE_HEALTH_CONCERNS':
         final rawConcerns = msg['concerns'] ?? msg['prioritizedConcerns'];
         if (rawConcerns is List) {
           notifier.setPrioritizedConcerns(
@@ -1000,6 +1158,7 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_RESTRICTIONS':
       case 'SAVE_STEP_12':
+      case 'SAVE_FOOD_RESTRICTIONS':
         final strictlyNoRestrictions = msg['strictlyNoRestrictions'] == true;
         if (strictlyNoRestrictions) {
           notifier.setStrictlyNoRestrictions(true);
@@ -1035,6 +1194,7 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_ACTIVITY_LEVEL':
       case 'SAVE_STEP_14':
+      case 'SAVE_DAILY_ACTIVITY':
         final level = msg['level'] as String?;
         if (level != null) notifier.setActivityLevel(level);
         await ref
@@ -1046,6 +1206,7 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_SLEEP_QUALITY':
       case 'SAVE_STEP_15':
+      case 'SAVE_SLEEP_PATTERNS':
         final quality = msg['quality'] as String?;
         if (quality != null) notifier.setSleepQuality(quality);
         await ref
@@ -1083,6 +1244,8 @@ class _StitchScreenHostWidgetState
               profileRepo: ref.read(profileRepositoryProvider),
               taskRepo: ref.read(taskRepositoryProvider),
             );
+            await ref.read(todayStateProvider.notifier).loadUserProfile();
+            await ref.read(todayStateProvider.notifier).loadDailyTasks();
             await ref
                 .read(onboardingStorageServiceProvider)
                 .clearStagedOnboarding();
@@ -1093,8 +1256,18 @@ class _StitchScreenHostWidgetState
         }
         break;
 
+      case 'GO_BACK':
+        _navigateBackInFlow();
+        break;
+
+      case 'SCREEN_READY':
+        _pushTodayStateToScreen18();
+        break;
+
       case 'OPEN_MENU':
-        _showTodayMenuModal(context);
+        if (widget.screenIndex == 18) {
+          _scaffoldKey.currentState?.openDrawer();
+        }
         break;
 
       case 'LOGO_ACTION':
@@ -1176,179 +1349,82 @@ class _StitchScreenHostWidgetState
     }
   }
 
-  void _showTodayMenuModal(BuildContext context) {
-    final state = ref.read(todayStateProvider);
-    final name = state.userProfile?.displayName ?? 'Sarah Jenkins';
-    final goal = state.userProfile?.primaryGoal ?? 'Endurance Recovery';
-
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) => Container(
-        decoration: const BoxDecoration(
-          color: NETokens.background,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-        ),
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-        child: SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: NETokens.borderDefault,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-              Row(
-                children: [
-                  const CircleAvatar(
-                    radius: 20,
-                    backgroundColor: Color(0xFFE2EDE5),
-                    child: Icon(Icons.person_rounded, color: NETokens.primary, size: 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          name,
-                          style: const TextStyle(
-                            fontFamily: 'Newsreader',
-                            fontSize: 18,
-                            fontWeight: FontWeight.w700,
-                            color: NETokens.primary,
-                          ),
-                        ),
-                        Text(
-                          'Goal: $goal',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: NETokens.textSecondary,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 16),
-              const Divider(color: NETokens.borderSubtle, height: 1),
-              const SizedBox(height: 8),
-              ListTile(
-                leading: const Icon(Icons.add_comment_outlined, color: NETokens.primary),
-                title: const Text('New Research Inquiry', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _handleChatPromptAction(context, 'Explore evidence-based nutrition protocols');
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.account_circle_outlined, color: NETokens.primary),
-                title: const Text('Personal Health Profile', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/profile');
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.hub_outlined, color: NETokens.primary),
-                title: const Text('Intelligence Workspace', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  context.go('/workspace');
-                },
-              ),
-              ListTile(
-                leading: const Icon(Icons.menu_book_outlined, color: NETokens.primary),
-                title: const Text('Browse Scientific Feed', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14)),
-                onTap: () {
-                  Navigator.pop(ctx);
-                  _showAllLearnModal(context);
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
+  Future<void> _handleCameraAction(BuildContext context) async {
+    final payload = await showMultimodalIntakeSheet(
+      context,
+      mode: MultimodalIntakeMode.mediaOrDocument,
     );
+    if (payload == null || !mounted) return;
+    await _submitMultimodalPayload(context, payload);
   }
 
-  void _handleCameraAction(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusLg)),
-        icon: const Icon(Icons.camera_alt_rounded, color: NETokens.emerald, size: 32),
-        title: const Text('Scan Meal or Food Label', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-        content: const Text(
-          'Take a photo or choose an image from gallery to analyze nutrition with research evidence.',
-          style: TextStyle(fontSize: 13.5, color: NETokens.textSecondary, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: NETokens.deepGreen,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusFull)),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _handleChatPromptAction(context, 'Analyze nutritional composition of this meal');
-            },
-            child: const Text('Select Image & Analyze'),
-          ),
-        ],
-      ),
+  Future<void> _handleMicAction(BuildContext context) async {
+    final payload = await showMultimodalIntakeSheet(
+      context,
+      mode: MultimodalIntakeMode.audioOrVoice,
     );
+    if (payload == null || !mounted) return;
+    await _submitMultimodalPayload(context, payload);
   }
 
-  void _handleMicAction(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusLg)),
-        icon: const Icon(Icons.mic_rounded, color: NETokens.emerald, size: 32),
-        title: const Text('Voice Research Input', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
-        content: const Text(
-          'Tap start to record your scientific inquiry. Speech-to-text will transcribe and verify evidence.',
-          style: TextStyle(fontSize: 13.5, color: NETokens.textSecondary, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: NETokens.deepGreen,
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusFull)),
-            ),
-            onPressed: () {
-              Navigator.pop(ctx);
-              _handleChatPromptAction(context, 'How does dietary magnesium glycinate compare for sleep quality?');
-            },
-            child: const Text('Start Recording'),
-          ),
-        ],
-      ),
+  Future<void> _submitMultimodalPayload(
+    BuildContext context,
+    MultimodalSubmissionPayload payload,
+  ) async {
+    final notifier = ref.read(todayStateProvider.notifier);
+    if (ref.read(todayStateProvider).isResearchLoading) return;
+
+    final rawContent = payload.promptText.trim().isNotEmpty
+        ? payload.promptText.trim()
+        : (payload.fileName ?? 'Uploaded media attachment');
+
+    final metadata = <String, dynamic>{
+      if (payload.fileName != null) 'fileName': payload.fileName,
+      if (payload.imageQuality != null) ...{
+        'blurScore': payload.imageQuality!.blurScore,
+        'exposureScore': payload.imageQuality!.exposureScore,
+        'isSuitableForTask': payload.imageQuality!.isSuitableForTask,
+      },
+    };
+
+    final descriptor = UniversalInputDescriptor(
+      id: DateTime.now().millisecondsSinceEpoch.toString(),
+      type: payload.inputType,
+      source: payload.sourceType,
+      rawContent: rawContent,
+      sanitizedContent: rawContent,
+      fileBytes: payload.fileBytes,
+      mimeType: payload.mimeType,
+      fileSizeBytes: payload.fileBytes?.length,
+      barcodeValue: payload.inputType == UserInputType.barcode ? rawContent : null,
+      metadata: metadata,
+      createdAt: DateTime.now(),
     );
+
+    await notifier.submitUniversalInquiry(descriptor);
+
+    if (!mounted) return;
+    final currentState = ref.read(todayStateProvider);
+    if (currentState.activeAnswer != null) {
+      ResearchResultModal.show(
+        context,
+        currentState.activeAnswer!,
+        onSuggestionTap: (prompt) => _handleChatPromptAction(context, prompt),
+        onRetry: () => _submitMultimodalPayload(context, payload),
+      );
+    } else if (currentState.researchError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(currentState.researchError!),
+          backgroundColor: NETokens.error,
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: Colors.white,
+            onPressed: () => _submitMultimodalPayload(context, payload),
+          ),
+        ),
+      );
+    }
   }
 
   void _handleViewEvidenceAction(BuildContext context, String taskId, String title) {
@@ -1461,18 +1537,31 @@ class _StitchScreenHostWidgetState
   }
 
   void _handleChatPromptAction(BuildContext context, String text) async {
+    if (text.trim().isEmpty) return;
     final notifier = ref.read(todayStateProvider.notifier);
+    if (ref.read(todayStateProvider).isResearchLoading) return;
+
     await notifier.submitResearch(text);
 
     if (!mounted) return;
     final currentState = ref.read(todayStateProvider);
     if (currentState.activeAnswer != null) {
-      ResearchResultModal.show(context, currentState.activeAnswer!);
+      ResearchResultModal.show(
+        context,
+        currentState.activeAnswer!,
+        onSuggestionTap: (prompt) => _handleChatPromptAction(context, prompt),
+        onRetry: () => _handleChatPromptAction(context, text),
+      );
     } else if (currentState.researchError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Research error: ${currentState.researchError}'),
+          content: Text(currentState.researchError!),
           backgroundColor: NETokens.error,
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: Colors.white,
+            onPressed: () => _handleChatPromptAction(context, text),
+          ),
         ),
       );
     }
@@ -1480,9 +1569,37 @@ class _StitchScreenHostWidgetState
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
+    final isResearchLoading = ref.watch(
+      todayStateProvider.select((s) => s.isResearchLoading),
+    );
+    if (widget.screenIndex == 18) {
+      ref.listen(
+        todayStateProvider.select(
+          (s) =>
+              '${s.userProfile?.displayName ?? ''}:${s.tasks.length}:${s.completedTaskCount}',
+        ),
+        (_, __) => _pushTodayStateToScreen18(),
+      );
+    }
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _navigateBackInFlow();
+      },
+      child: Scaffold(
+      key: _scaffoldKey,
       backgroundColor: const Color(0xFFFBF9F4),
       resizeToAvoidBottomInset: true,
+      drawer: widget.screenIndex == 18
+          ? const Drawer(
+              width: 312,
+              child: IntelligenceWorkspaceSidebar(
+                isDrawer: true,
+                navigateToWorkspaceOnSelect: true,
+              ),
+            )
+          : null,
       body: SafeArea(
         top: false,
         bottom: false,
@@ -1498,6 +1615,54 @@ class _StitchScreenHostWidgetState
                     onMessage: _handleStitchMessage,
                   ),
                 ),
+                if (isResearchLoading && !_isAuthenticating)
+                  Positioned.fill(
+                    child: Container(
+                      color: const Color(0x66051F20),
+                      child: Center(
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 32),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 24, vertical: 20),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFBF9F4),
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: const [
+                              BoxShadow(
+                                color: Color(0x28000000),
+                                blurRadius: 16,
+                                offset: Offset(0, 6),
+                              ),
+                            ],
+                          ),
+                          child: const Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 28,
+                                height: 28,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.5,
+                                  color: Color(0xFF38675A),
+                                ),
+                              ),
+                              SizedBox(height: 14),
+                              Text(
+                                'Querying Nutrient Earth Intelligence...',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontFamily: 'Manrope',
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF000A06),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 if (_isAuthenticating)
                   Positioned.fill(
                     child: Container(
@@ -1561,6 +1726,7 @@ class _StitchScreenHostWidgetState
             ),
           ),
         ),
+      ),
       ),
     );
   }

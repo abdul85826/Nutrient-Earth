@@ -46,8 +46,18 @@ class ProfileScreen extends ConsumerWidget {
 
     final effectiveUserId = userProfile?.userId ?? 'usr_current_user';
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFFAF8F5), // Exact #FAF8F5 cream canvas
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (context.canPop()) {
+          context.pop();
+        } else {
+          context.go('/today');
+        }
+      },
+      child: Scaffold(
+        backgroundColor: const Color(0xFFFAF8F5), // Exact #FAF8F5 cream canvas
       appBar: AppBar(
         backgroundColor: const Color(0xFFFAF8F5),
         elevation: 0,
@@ -297,6 +307,7 @@ class ProfileScreen extends ConsumerWidget {
             ],
           ),
         ),
+      ),
       ),
     );
   }

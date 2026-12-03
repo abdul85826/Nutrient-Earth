@@ -113,13 +113,6 @@
 </svg>
 </button>
 <div class="flex items-center space-x-2.5 cursor-pointer select-none" onclick="handleLogoClick()">
-<div class="w-8 h-8 rounded-full overflow-hidden border border-[#E4E9E2] shadow-xs bg-white shrink-0 p-0.5 flex items-center justify-center">
-<!-- Verified Official Nutrient Earth Monogram -->
-<img src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAklV1K_v4knjOwLbJoh_pRAANStgplLx1NeVh89hrrarAG_LmvxBvbLsJq0OOiiBNfScPEUyVBtRJ28-1q-EerVd09sBxe0P4PMYxtFAgAHz3ChcYXIQ5YqyRmWFgItrXf3Z86yufVluYXo6FoWa5JchGsjhzTNp3TbZYj93NTy-vKRx8XsA3oPYxd5-o9ZpbKfFPaIqQye8nwRxytpeRgugjeJ3Cu10Act8MCZK_HnNuKN-BBb1w"
-     alt="Nutrient Earth Logo"
-     class="w-full h-full object-cover rounded-full"
-     onerror="this.onerror=null; this.src='/assets/images/app_logo.png';">
-</div>
 <div class="flex flex-col text-left">
 <h1 class="font-serif text-[20px] font-bold tracking-tight text-[#051F20] leading-none">Nutrient Earth</h1>
 <span class="text-[9px] font-sans uppercase tracking-[0.12em] text-[#4F6359] font-bold mt-0.5">EVIDENCE COMPANION</span>
@@ -1023,6 +1016,48 @@
         }
       });
     }
+
+    // Listen for live profile/goal/task sync from Flutter host
+    window.addEventListener('message', function(event) {
+      var data = event.data;
+      if (typeof data === 'string') {
+        try {
+          data = JSON.parse(data);
+        } catch (e) {
+          return;
+        }
+      }
+      if (!data || typeof data !== 'object') return;
+      if (data.type === 'SYNC_TODAY_STATE') {
+        if (data.name && typeof data.name === 'string') {
+          var gEl = document.getElementById('hero-greeting-label');
+          if (gEl) {
+            var h = new Date().getHours();
+            var gWord = (h >= 12 && h < 17) ? 'Good afternoon' : ((h >= 17 || h < 5) ? 'Good evening' : 'Good morning');
+            gEl.textContent = gWord + ', ' + data.name + '.';
+          }
+        }
+        if (Array.isArray(data.tasks) && data.tasks.length > 0) {
+          dailyTasks = data.tasks.map(function(t, idx) {
+            return {
+              id: t.id || ('task-' + (idx + 1)),
+              title: t.title || 'Health Habit',
+              time: t.time || t.timeString || '8:00 AM',
+              completed: Boolean(t.completed || t.isCompleted),
+              isUpNext: Boolean(t.isUpNext || idx === 0),
+              note: t.note || '',
+              evidenceLink: idx === 0 || Boolean(t.isUpNext)
+            };
+          });
+          renderDailyTasks();
+        }
+      }
+    });
+
+    if (window.NEBridge) {
+      window.NEBridge.send('SCREEN_READY', { screen: 18 });
+    }
+    });
 
     // Feedback enter listener
     var feedbackInput = document.getElementById('feedback-input');

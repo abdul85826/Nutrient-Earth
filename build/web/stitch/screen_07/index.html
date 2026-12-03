@@ -172,7 +172,7 @@
       <div class="flex items-center gap-2.5">
         <button aria-label="Go back"
           class="w-10 h-10 flex items-center justify-center rounded-full text-on-surface hover:bg-secondary/10 active:scale-95 transition-all"
-          onclick="history.back()" type="button">
+          onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button">
           <span class="material-symbols-outlined text-[22px]">arrow_back</span>
         </button>
         <div class="flex items-center gap-2.5">

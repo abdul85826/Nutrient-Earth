@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
@@ -5,6 +7,18 @@ import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 
 void main() {
+  setUpAll(() {
+    HttpOverrides.global = null;
+    final certPath = Platform.environment['SSL_CERT_FILE'];
+    if (certPath != null && certPath.isNotEmpty && File(certPath).existsSync()) {
+      SecurityContext.defaultContext.setTrustedCertificates(certPath);
+    }
+    final envFile = File('.env');
+    if (envFile.existsSync()) {
+      dotenv.testLoad(fileInput: envFile.readAsStringSync());
+    }
+  });
+
   group('Live Real-API Pipeline End-to-End Tests', () {
     late DefaultUniversalIntelligenceSearchEngine engine;
 

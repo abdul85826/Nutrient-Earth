@@ -18,9 +18,14 @@ class HealthSyncCard extends ConsumerWidget {
     final notifier = ref.read(healthSyncStateProvider.notifier);
 
     final platformTitle = _formatPlatformTitle(syncState.activePlatformName);
-    final isSyncing = syncState.status == HealthSyncStatus.syncing;
+    final isSyncing = syncState.status == HealthSyncStatus.syncing ||
+        syncState.status == HealthSyncStatus.requestingPermissions;
     final isDenied = syncState.status == HealthSyncStatus.permissionDenied;
     final isError = syncState.status == HealthSyncStatus.error;
+    final isUpdateRequired = syncState.status == HealthSyncStatus.updateRequired;
+    final isUnsupported = syncState.status == HealthSyncStatus.unsupported;
+    final isUndetermined = syncState.status == HealthSyncStatus.authorizationUndetermined;
+    final isPartial = syncState.partialPermissions && syncState.missingTypes.isNotEmpty;
 
     return Container(
       decoration: BoxDecoration(
@@ -88,38 +93,51 @@ class HealthSyncCard extends ConsumerWidget {
 
           const SizedBox(height: NETokens.space16),
 
-          // Error / Warning Message if applicable
-          if (syncState.errorMessage != null && (isDenied || isError)) ...[
-            Container(
-              padding: const EdgeInsets.all(NETokens.space12),
-              margin: const EdgeInsets.only(bottom: NETokens.space12),
-              decoration: BoxDecoration(
-                color: isDenied ? const Color(0xFFFFF7ED) : const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(NETokens.radiusSm),
-                border: Border.all(
-                  color: isDenied ? const Color(0xFFFED7AA) : const Color(0xFFFECACA),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    isDenied ? Icons.lock_outline_rounded : Icons.error_outline_rounded,
-                    size: 18,
-                    color: isDenied ? const Color(0xFFC2410C) : const Color(0xFFDC2626),
-                  ),
-                  const SizedBox(width: NETokens.space8),
-                  Expanded(
-                    child: Text(
-                      syncState.errorMessage!,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDenied ? const Color(0xFF9A3412) : const Color(0xFF991B1B),
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+          // Error / Warning / Platform Guidance Banners
+          if (isUnsupported) ...[
+            _buildBanner(
+              color: const Color(0xFFF3F4F6),
+              borderColor: const Color(0xFFD1D5DB),
+              icon: Icons.devices_outlined,
+              iconColor: const Color(0xFF4B5563),
+              textColor: const Color(0xFF374151),
+              text: 'Native health & wearable sync requires Android (Health Connect) or iOS (Apple Health). Not available on this host platform.',
+            ),
+          ] else if (isUpdateRequired) ...[
+            _buildBanner(
+              color: const Color(0xFFFFF7ED),
+              borderColor: const Color(0xFFFED7AA),
+              icon: Icons.system_update_outlined,
+              iconColor: const Color(0xFFC2410C),
+              textColor: const Color(0xFF9A3412),
+              text: syncState.errorMessage ?? 'Google Health Connect requires an update before biometric sync can run.',
+            ),
+          ] else if (isUndetermined) ...[
+            _buildBanner(
+              color: const Color(0xFFEFF6FF),
+              borderColor: const Color(0xFFBFDBFE),
+              icon: Icons.privacy_tip_outlined,
+              iconColor: const Color(0xFF1D4ED8),
+              textColor: const Color(0xFF1E3A8A),
+              text: 'Apple Health keeps read permissions private. If expected wearable metrics are missing, verify sharing in Apple Health > Apps > Nutrient Earth.',
+            ),
+          ] else if (isPartial) ...[
+            _buildBanner(
+              color: const Color(0xFFFEFCE8),
+              borderColor: const Color(0xFFFEF08A),
+              icon: Icons.tune_rounded,
+              iconColor: const Color(0xFFA16207),
+              textColor: const Color(0xFF854D0E),
+              text: 'Partial access active. Missing categories: ${syncState.missingTypes.map((e) => e.displayName).join(', ')}.',
+            ),
+          ] else if (syncState.errorMessage != null && (isDenied || isError)) ...[
+            _buildBanner(
+              color: isDenied ? const Color(0xFFFFF7ED) : const Color(0xFFFEF2F2),
+              borderColor: isDenied ? const Color(0xFFFED7AA) : const Color(0xFFFECACA),
+              icon: isDenied ? Icons.lock_outline_rounded : Icons.error_outline_rounded,
+              iconColor: isDenied ? const Color(0xFFC2410C) : const Color(0xFFDC2626),
+              textColor: isDenied ? const Color(0xFF9A3412) : const Color(0xFF991B1B),
+              text: syncState.errorMessage!,
             ),
           ],
 
@@ -319,19 +337,69 @@ class HealthSyncCard extends ConsumerWidget {
             },
           ),
 
-          const SizedBox(height: NETokens.space16),
+          const SizedBox(height: NETokens.space12),
 
-          // Bottom Action: Sync Now or Grant Permissions
+          // Wearable Bridge Note & Sync Toggle
+          if (syncState.isSupported) ...[
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: NETokens.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(NETokens.radiusSm),
+              ),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Automatic Sync',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: NETokens.deepestForest,
+                          ),
+                        ),
+                        Text(
+                          'Wearables (Apple Watch, Wear OS, Samsung, Fitbit, Garmin) bridge through your OS health store.',
+                          style: TextStyle(
+                            fontSize: 10,
+                            color: NETokens.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Switch.adaptive(
+                    value: syncState.syncEnabled && !syncState.isDisconnected,
+                    activeColor: NETokens.deepestForest,
+                    onChanged: isSyncing
+                        ? null
+                        : (val) => notifier.toggleSyncEnabled(val),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: NETokens.space12),
+          ],
+
+          // Primary Action: Install Update / Grant Permissions / Resume / Sync Now
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: isSyncing
+              onPressed: (isSyncing || isUnsupported)
                   ? null
-                  : (isDenied
-                      ? () => notifier.requestPermissions()
-                      : () => notifier.sync()),
+                  : isUpdateRequired
+                      ? () => notifier.installOrUpdateStore()
+                      : (isDenied || syncState.isDisconnected)
+                          ? () => notifier.requestPermissions()
+                          : (!syncState.syncEnabled)
+                              ? () => notifier.toggleSyncEnabled(true)
+                              : () => notifier.sync(),
               style: ElevatedButton.styleFrom(
-                backgroundColor: isDenied ? NETokens.botanicalTeal : NETokens.deepestForest,
+                backgroundColor:
+                    (isDenied || isUpdateRequired) ? NETokens.botanicalTeal : NETokens.deepestForest,
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(vertical: 12),
                 shape: RoundedRectangleBorder(
@@ -349,15 +417,94 @@ class HealthSyncCard extends ConsumerWidget {
                       ),
                     )
                   : Text(
-                      isDenied
-                          ? 'Grant Health Permissions'
-                          : (syncState.totalRecordsRead > 0 ? 'Sync Latest Health Data' : 'Connect & Sync Health'),
+                      isUnsupported
+                          ? 'Unavailable on this Platform'
+                          : isUpdateRequired
+                              ? 'Install / Update Health Connect'
+                              : (isDenied || syncState.isDisconnected)
+                                  ? 'Connect & Grant Permissions'
+                                  : (!syncState.syncEnabled)
+                                      ? 'Resume & Sync Health'
+                                      : (syncState.totalRecordsRead > 0
+                                          ? 'Sync Latest Health Data'
+                                          : 'Connect & Sync Health'),
                       style: const TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w600,
                         letterSpacing: 0.2,
                       ),
                     ),
+            ),
+          ),
+
+          if (syncState.isSupported) ...[
+            const SizedBox(height: NETokens.space8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton.icon(
+                  onPressed: isSyncing ? null : () => notifier.requestPermissions(),
+                  icon: const Icon(Icons.shield_outlined, size: 15),
+                  label: const Text('Permissions', style: TextStyle(fontSize: 12)),
+                ),
+                if (syncState.activePlatformName == 'android_health_connect' &&
+                    syncState.historyAuthorized == false)
+                  TextButton.icon(
+                    onPressed: isSyncing ? null : () => notifier.requestHistoryAccess(),
+                    icon: const Icon(Icons.history_rounded, size: 15),
+                    label: const Text('30d+ History', style: TextStyle(fontSize: 12)),
+                  ),
+                if (syncState.activePlatformName == 'android_health_connect' &&
+                    syncState.backgroundAuthorized == false)
+                  TextButton.icon(
+                    onPressed: isSyncing ? null : () => notifier.requestBackgroundAccess(),
+                    icon: const Icon(Icons.sync_lock_rounded, size: 15),
+                    label: const Text('Background Sync', style: TextStyle(fontSize: 12)),
+                  ),
+                if (!syncState.isDisconnected)
+                  TextButton.icon(
+                    onPressed: isSyncing ? null : () => notifier.disconnect(),
+                    style: TextButton.styleFrom(foregroundColor: const Color(0xFF991B1B)),
+                    icon: const Icon(Icons.link_off_rounded, size: 15),
+                    label: const Text('Disconnect', style: TextStyle(fontSize: 12)),
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBanner({
+    required Color color,
+    required Color borderColor,
+    required IconData icon,
+    required Color iconColor,
+    required Color textColor,
+    required String text,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(NETokens.space12),
+      margin: const EdgeInsets.only(bottom: NETokens.space12),
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.circular(NETokens.radiusSm),
+        border: Border.all(color: borderColor),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(width: NETokens.space8),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                fontSize: 12,
+                color: textColor,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],
@@ -384,6 +531,36 @@ class HealthSyncCard extends ConsumerWidget {
         label = state.isAuthenticated ? 'Cloud Synced' : 'Connected';
         icon = Icons.check_circle_outline_rounded;
         break;
+      case HealthSyncStatus.partiallyAvailable:
+        bg = const Color(0xFFFEF9C3);
+        fg = const Color(0xFF854D0E);
+        label = 'Partial Access';
+        icon = Icons.tune_rounded;
+        break;
+      case HealthSyncStatus.paused:
+        bg = const Color(0xFFF3F4F6);
+        fg = const Color(0xFF4B5563);
+        label = 'Paused';
+        icon = Icons.pause_circle_outline_rounded;
+        break;
+      case HealthSyncStatus.disconnected:
+        bg = const Color(0xFFF3F4F6);
+        fg = const Color(0xFF6B7280);
+        label = 'Disconnected';
+        icon = Icons.link_off_rounded;
+        break;
+      case HealthSyncStatus.authorizationUndetermined:
+        bg = const Color(0xFFDBEAFE);
+        fg = const Color(0xFF1E40AF);
+        label = 'Verify Health';
+        icon = Icons.privacy_tip_outlined;
+        break;
+      case HealthSyncStatus.updateRequired:
+        bg = const Color(0xFFFEF3C7);
+        fg = const Color(0xFF92400E);
+        label = 'Update Needed';
+        icon = Icons.system_update_outlined;
+        break;
       case HealthSyncStatus.permissionDenied:
         bg = const Color(0xFFFEF3C7);
         fg = const Color(0xFF92400E);
@@ -401,6 +578,12 @@ class HealthSyncCard extends ConsumerWidget {
         fg = const Color(0xFF991B1B);
         label = 'Sync Error';
         icon = Icons.error_outline_rounded;
+        break;
+      case HealthSyncStatus.notConnected:
+        bg = NETokens.surfaceContainer;
+        fg = NETokens.onSurfaceVariant;
+        label = 'Not Connected';
+        icon = Icons.sensors_off_rounded;
         break;
       case HealthSyncStatus.idle:
       case HealthSyncStatus.checkingPermissions:

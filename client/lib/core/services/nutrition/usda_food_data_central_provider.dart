@@ -11,6 +11,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+import '../../config/app_config.dart';
 import '../../config/supabase_config.dart';
 
 class UsdaFoodItem {
@@ -82,9 +83,12 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
   static const String _baseUrl = 'https://api.nal.usda.gov/fdc/v1';
 
   UsdaFoodDataCentralProvider({
-    this.apiKey = 'DEMO_KEY',
+    String? apiKey,
     http.Client? client,
-  }) : _client = client ?? http.Client();
+  })  : apiKey = (apiKey != null && apiKey.isNotEmpty)
+            ? apiKey
+            : (AppConfig.fdcApiKey.isNotEmpty ? AppConfig.fdcApiKey : 'DEMO_KEY'),
+        _client = client ?? http.Client();
 
   @override
   Future<List<UsdaFoodItem>> searchFoods(String query, {int pageSize = 5}) async {

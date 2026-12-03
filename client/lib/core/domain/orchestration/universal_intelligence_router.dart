@@ -314,9 +314,9 @@ class UniversalIntelligenceRouter {
   ];
 
   static const List<String> _ingredientKeywords = [
-    'fiber', 'isabgol', 'psyllium', 'protein', 'amino acid', 'leucine', 'creatine',
+    'fiber', 'fibre', 'isabgol', 'psyllium', 'protein', 'amino acid', 'leucine', 'creatine',
     'omega-3', 'epa', 'dha', 'magnesium', 'glycinate', 'citrate', 'zinc', 'iron',
-    'vitamin d', 'vitamin b12', 'folate', 'potassium', 'calcium', 'curcumin', 'ashwagandha',
+    'vitamin d', 'vitamin b12', 'folate', 'potassium', 'calcium', 'curcumin', 'turmeric', 'ashwagandha',
     'sodium benzoate', 'bht', 'sweetener', 'sucralose', 'aspartame', 'msg',
   ];
 
@@ -334,9 +334,9 @@ class UniversalIntelligenceRouter {
   ];
 
   static const List<String> _traditionalKeywords = [
-    'ayurveda', 'ayurvedic', 'dinacharya', 'ritucharya', 'millet', 'ragi',
+    'ayush', 'ayurveda', 'ayurvedic', 'dinacharya', 'ritucharya', 'millet', 'ragi',
     'jowar', 'bajra', 'foxtail', 'kodo', 'triphala', 'clay pot', 'traditional',
-    'ancestral', 'cast iron seasoning', 'fermented rice', 'buttermilk', 'agni',
+    'ancestral', 'cast iron seasoning', 'fermented rice', 'buttermilk', 'agni', 'turmeric', 'ashwagandha',
   ];
 
   static const List<String> _sleepKeywords = [
@@ -365,6 +365,7 @@ class UniversalIntelligenceRouter {
     'pubmed', 'doi', 'pmid', 'sample size', 'p-value', 'bias', 'funding', 'critique',
     'find research', 'search research', 'what does this paper say', 'cancer research',
     'sample size and bias', 'evaluate this clinical trial', 'clinical trial paper',
+    'scientific evidence', 'current evidence', 'research the', 'literature', 'clinical evidence',
   ];
 
   static const List<String> _mythKeywords = [
@@ -456,7 +457,8 @@ class UniversalIntelligenceRouter {
       );
     }
 
-    if (_casualPhrases.any((p) => lower == p || lower.startsWith('$p ') || lower.endsWith(' $p'))) {
+    final cleanLower = lower.replaceAll(RegExp(r'[?!.,\s]+$'), '');
+    if (_casualPhrases.any((p) => cleanLower == p || cleanLower.startsWith('$p ') || cleanLower.endsWith(' $p'))) {
       return IntentRoutingDecision(
         intent: UniversalIntent.casualConversation,
         ragDecision: RagRetrievalDecision.none,
@@ -467,11 +469,14 @@ class UniversalIntelligenceRouter {
     }
 
     // 4. Code & Software Engineering (Pure computation/logic, zero medical synthesis)
-    if (_codeKeywords.any((kw) => lower.contains(kw)) &&
-        (lower.contains('write') || lower.contains('create') || lower.contains('function') ||
-         lower.contains('api') || lower.contains('script') || lower.contains('code') ||
-         lower.contains('sql') || lower.contains('backend') || lower.contains('database') ||
-         lower.contains('bmi') || lower.contains('bmr'))) {
+    bool hasWholeWord(String text, String word) =>
+        RegExp('\\b${RegExp.escape(word)}\\b').hasMatch(text);
+    const codeVerbsOrDomains = [
+      'write', 'create', 'function', 'api', 'script', 'code',
+      'sql', 'backend', 'database', 'bmi', 'bmr',
+    ];
+    if (_codeKeywords.any((kw) => hasWholeWord(lower, kw)) &&
+        codeVerbsOrDomains.any((kw) => hasWholeWord(lower, kw))) {
       return IntentRoutingDecision(
         intent: UniversalIntent.codeGeneration,
         ragDecision: RagRetrievalDecision.none,
@@ -509,6 +514,27 @@ class UniversalIntelligenceRouter {
         requiresMedicalDisclaimer: true,
         requiresPracticalSteps: true,
         confidence: 0.95,
+      );
+    }
+
+    // 5B. AYUSH / Scientific Literature Research Override
+    if (lower.contains('ayush') ||
+        lower.contains('scientific evidence') ||
+        lower.contains('current evidence') ||
+        lower.contains('research the ')) {
+      final isAyush = lower.contains('ayush');
+      return IntentRoutingDecision(
+        intent: isAyush ? UniversalIntent.traditionalPractices : UniversalIntent.scientificResearch,
+        ragDecision: RagRetrievalDecision.scientificEvidenceFetch,
+        primaryCategory: isAyush
+            ? IntelligenceCategory.traditionalAndAncestralPractices
+            : IntelligenceCategory.researchPaperAndStudyEvaluation,
+        rawQuery: query,
+        extractedEntities: extracted,
+        requiresEvidenceCitations: true,
+        requiresMedicalDisclaimer: true,
+        requiresPracticalSteps: true,
+        confidence: 0.96,
       );
     }
 
@@ -673,14 +699,21 @@ class UniversalIntelligenceRouter {
         return UniversalIntent.productSafetyResearch;
       case IntelligenceCategory.traditionalAndAncestralPractices:
         return UniversalIntent.traditionalPractices;
-      case IntelligenceCategory.foodPreparationAndCookingScience:
       case IntelligenceCategory.ingredientAndNutrientAnalysis:
         return UniversalIntent.ingredientAnalysis;
       case IntelligenceCategory.researchPaperAndStudyEvaluation:
         return UniversalIntent.scientificResearch;
       case IntelligenceCategory.personalizedMealAndRoutinePlanning:
         return UniversalIntent.planningAndRoutine;
-      default:
+      case IntelligenceCategory.foodPreparationAndCookingScience:
+      case IntelligenceCategory.movementTrainingAndRecovery:
+      case IntelligenceCategory.sleepAndCircadianBiology:
+      case IntelligenceCategory.environmentalAndToxinExposure:
+      case IntelligenceCategory.mythVsFactInvestigation:
+      case IntelligenceCategory.dailyRoutineAndLifestyle:
+      case IntelligenceCategory.crossDomainCompoundQuery:
+        return UniversalIntent.ambiguousOrUnknown;
+      case IntelligenceCategory.generalScientificInquiry:
         return UniversalIntent.generalKnowledge;
     }
   }

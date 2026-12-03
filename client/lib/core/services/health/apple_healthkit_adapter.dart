@@ -8,7 +8,8 @@ import '../../domain/health/health_unit_converter.dart';
 
 /// iOS Apple HealthKit infrastructure adapter.
 /// Integrates with HealthKit via package:health.
-class AppleHealthKitAdapter implements HealthPlatformAdapter {
+class AppleHealthKitAdapter
+    implements HealthPlatformAdapter, AdvancedHealthPlatformCapabilities {
   final pkh.Health _health;
   final Uuid _uuid;
 
@@ -36,6 +37,74 @@ class AppleHealthKitAdapter implements HealthPlatformAdapter {
   }
 
   @override
+  Future<bool> isHealthStoreUpdateRequired() async => false;
+
+  @override
+  Future<void> installHealthStore() async {}
+
+  @override
+  Future<List<HealthDataType>> checkGrantedTypes(List<HealthDataType> types) async {
+    if (!await isPlatformSupported()) return const [];
+    try {
+      await _health.configure();
+      final pkhTypes = _mapDomainTypesToPlatform(types);
+      if (pkhTypes.isEmpty) return types;
+      final hasPerm = await _health.hasPermissions(pkhTypes);
+      // On iOS, hasPermissions returns null for read-only types because Apple
+      // intentionally conceals read denial from client apps.
+      if (hasPerm == false) return const [];
+      return types;
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  @override
+  Future<bool> isAuthorizationUndetermined(List<HealthDataType> types) async {
+    if (!await isPlatformSupported()) return false;
+    try {
+      await _health.configure();
+      final pkhTypes = _mapDomainTypesToPlatform(types);
+      if (pkhTypes.isEmpty) return false;
+      final hasPerm = await _health.hasPermissions(pkhTypes);
+      return hasPerm == null;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  @override
+  Future<bool?> isHistoryAuthorized() async => true;
+
+  @override
+  Future<bool> requestHistoryAuthorization() async => true;
+
+  @override
+  Future<bool?> isBackgroundAuthorized() async => true;
+
+  @override
+  Future<bool> requestBackgroundAuthorization() async => true;
+
+  @override
+  Future<HealthIncrementalReadResult> readIncrementalChanges({
+    required List<HealthDataType> types,
+    required DateTime fallbackStartTime,
+    required DateTime endTime,
+    String? syncCursor,
+  }) async {
+    final records = await readRecords(
+      types: types,
+      startTime: fallbackStartTime,
+      endTime: endTime,
+      syncCursor: syncCursor,
+    );
+    return HealthIncrementalReadResult(
+      records: records,
+      nextSyncCursor: DateTime.now().toUtc().toIso8601String(),
+    );
+  }
+
+  @override
   Future<bool> checkPermissions(List<HealthDataType> types) async {
     if (!await isPlatformSupported()) return false;
     try {
@@ -43,8 +112,7 @@ class AppleHealthKitAdapter implements HealthPlatformAdapter {
       final pkhTypes = _mapDomainTypesToPlatform(types);
       if (pkhTypes.isEmpty) return true;
       final hasPerm = await _health.hasPermissions(pkhTypes);
-      // Return false if null or false to trigger authorization flow
-      return hasPerm ?? false;
+      return hasPerm == true;
     } catch (_) {
       return false;
     }
@@ -146,11 +214,18 @@ class AppleHealthKitAdapter implements HealthPlatformAdapter {
       return HealthDataSourceType.userEntered;
     }
     final nameLower = dp.sourceName.toLowerCase();
-    if (nameLower.contains('watch') ||
-        nameLower.contains('apple watch') ||
-        nameLower.contains('garmin') ||
-        nameLower.contains('oura') ||
-        nameLower.contains('whoop')) {
+    final idLower = dp.sourceId.toLowerCase();
+    final combined = '$nameLower $idLower';
+    if (combined.contains('watch') ||
+        combined.contains('apple watch') ||
+        combined.contains('garmin') ||
+        combined.contains('fitbit') ||
+        combined.contains('oura') ||
+        combined.contains('whoop') ||
+        combined.contains('polar') ||
+        combined.contains('coros') ||
+        combined.contains('suunto') ||
+        combined.contains('withings')) {
       return HealthDataSourceType.wearable;
     }
     return HealthDataSourceType.deviceMeasured;

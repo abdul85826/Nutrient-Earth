@@ -17,6 +17,10 @@ enum HealthSyncFailureReason {
   permissionDenied,
   unsupportedPlatform,
   healthStoreUnavailable,
+  healthStoreUpdateRequired,
+  syncPaused,
+  disconnected,
+  authorizationUndetermined,
   adapterReadError,
   persistenceError,
   networkError,
@@ -137,11 +141,17 @@ enum HealthDataSourceType {
 /// State of the health sync pipeline.
 enum HealthSyncStatus {
   idle,
+  notConnected,
   checkingPermissions,
   requestingPermissions,
   syncing,
   synced,
+  partiallyAvailable,
+  paused,
+  disconnected,
   permissionDenied,
+  authorizationUndetermined,
+  updateRequired,
   unsupported,
   error;
 
@@ -149,6 +159,8 @@ enum HealthSyncStatus {
     switch (this) {
       case HealthSyncStatus.idle:
         return 'Health sync ready';
+      case HealthSyncStatus.notConnected:
+        return 'No health provider connected yet';
       case HealthSyncStatus.checkingPermissions:
         return 'Checking health permissions...';
       case HealthSyncStatus.requestingPermissions:
@@ -157,14 +169,39 @@ enum HealthSyncStatus {
         return 'Syncing biometrics with health provider...';
       case HealthSyncStatus.synced:
         return 'Health data synchronized';
+      case HealthSyncStatus.partiallyAvailable:
+        return 'Partially connected (some health permissions omitted)';
+      case HealthSyncStatus.paused:
+        return 'Health synchronization paused';
+      case HealthSyncStatus.disconnected:
+        return 'Health provider disconnected';
       case HealthSyncStatus.permissionDenied:
         return 'Health permissions were not granted';
+      case HealthSyncStatus.authorizationUndetermined:
+        return 'Apple Health read access is obscured by iOS privacy settings';
+      case HealthSyncStatus.updateRequired:
+        return 'Health Connect update required';
       case HealthSyncStatus.unsupported:
         return 'Health platform not available on this device';
       case HealthSyncStatus.error:
         return 'An error occurred during health sync';
     }
   }
+}
+
+/// Incremental delta read result with cursor and deletion tombstones.
+class HealthIncrementalReadResult {
+  final List<HealthRecord> records;
+  final List<String> deletedRecordIds;
+  final String? nextSyncCursor;
+  final bool cursorExpiredFallbackUsed;
+
+  const HealthIncrementalReadResult({
+    this.records = const [],
+    this.deletedRecordIds = const [],
+    this.nextSyncCursor,
+    this.cursorExpiredFallbackUsed = false,
+  });
 }
 
 /// Data freshness status for time-aware health measurements.
@@ -322,6 +359,14 @@ class HealthSyncResult {
   final Map<HealthDataType, int> todayCounts;
   final Map<HealthDataType, String> metricSources;
   final bool isAuthenticated;
+  final bool partialPermissions;
+  final List<HealthDataType> grantedTypes;
+  final List<HealthDataType> missingTypes;
+  final List<String> deletedRecordIds;
+  final bool? historyAuthorized;
+  final bool? backgroundAuthorized;
+  final bool cursorExpiredFallbackUsed;
+  final bool isAuthorizationUndetermined;
 
   const HealthSyncResult({
     required this.success,
@@ -339,6 +384,14 @@ class HealthSyncResult {
     this.todayCounts = const {},
     this.metricSources = const {},
     this.isAuthenticated = false,
+    this.partialPermissions = false,
+    this.grantedTypes = const [],
+    this.missingTypes = const [],
+    this.deletedRecordIds = const [],
+    this.historyAuthorized,
+    this.backgroundAuthorized,
+    this.cursorExpiredFallbackUsed = false,
+    this.isAuthorizationUndetermined = false,
   });
 
   factory HealthSyncResult.empty() => HealthSyncResult(
@@ -360,6 +413,8 @@ class HealthSyncResult {
   factory HealthSyncResult.failure(
     String message, {
     HealthSyncFailureReason reason = HealthSyncFailureReason.unknown,
+    List<HealthDataType> grantedTypes = const [],
+    List<HealthDataType> missingTypes = const [],
   }) => HealthSyncResult(
     success: false,
     errorMessage: message,
@@ -369,5 +424,7 @@ class HealthSyncResult {
     categoryCounts: const {},
     freshnessMap: const {},
     isAuthenticated: false,
+    grantedTypes: grantedTypes,
+    missingTypes: missingTypes,
   );
 }

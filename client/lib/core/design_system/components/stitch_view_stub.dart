@@ -87,7 +87,7 @@ class _NativeScreenFallbackWidget extends StatelessWidget {
           icon: const Icon(Icons.arrow_back_ios_new_rounded,
               size: 20, color: NETokens.darkEvergreen),
           onPressed: () {
-            onMessage({'type': 'NAVIGATE', 'route': '/welcome'});
+            onMessage({'type': 'GO_BACK'});
           },
         ),
         title: Text(

@@ -43,6 +43,11 @@ export interface MultimodalImagePayload {
   sizeBytes?: number;
 }
 
+export interface ConversationTurnPayload {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
 export interface SynthesizerRequest {
   query: string;
   taskType?: TaskType;
@@ -52,6 +57,7 @@ export interface SynthesizerRequest {
   preferredModel?: string;
   referenceId?: string;
   userContext?: AnonymizedUserProfileContext;
+  conversationHistory?: ConversationTurnPayload[];
   image?: MultimodalImagePayload;
 }
 
@@ -178,6 +184,8 @@ export interface ResearchAnswerPayload {
   provider: string;
   modelUsed?: string;
   latencyMs?: number;
+  errorCategory?: string;
+  diagnostics?: Record<string, unknown>;
   generatedAt: string;
 }
 

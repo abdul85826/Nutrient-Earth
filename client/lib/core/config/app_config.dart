@@ -288,4 +288,52 @@ class AppConfig {
 
     return '';
   }
+
+  /// NCBI PubMed E-utilities API Key
+  static String get ncbiApiKey {
+    const fromEnv = String.fromEnvironment('NCBI_API_KEY');
+    if (fromEnv.isNotEmpty) return fromEnv;
+
+    if (dotenv.isInitialized) {
+      final val = dotenv.env['NCBI_API_KEY'];
+      if (val != null && val.isNotEmpty) return val;
+    }
+
+    final fromConfig = _configMap['NCBI_API_KEY']?.toString();
+    if (fromConfig != null && fromConfig.isNotEmpty) return fromConfig;
+
+    return '';
+  }
+
+  /// USDA FoodData Central API Key
+  static String get fdcApiKey {
+    const fromEnv = String.fromEnvironment('FDC_API_KEY');
+    if (fromEnv.isNotEmpty) return fromEnv;
+
+    if (dotenv.isInitialized) {
+      final val = dotenv.env['FDC_API_KEY'];
+      if (val != null && val.isNotEmpty) return val;
+    }
+
+    final fromConfig = _configMap['FDC_API_KEY']?.toString();
+    if (fromConfig != null && fromConfig.isNotEmpty) return fromConfig;
+
+    return '';
+  }
+
+  /// OpenAlex polite pool contact email
+  static String get openAlexEmail {
+    const fromEnv = String.fromEnvironment('OPENALEX_EMAIL');
+    if (fromEnv.isNotEmpty) return fromEnv;
+
+    if (dotenv.isInitialized) {
+      final val = dotenv.env['OPENALEX_EMAIL'];
+      if (val != null && val.isNotEmpty) return val;
+    }
+
+    final fromConfig = _configMap['OPENALEX_EMAIL']?.toString();
+    if (fromConfig != null && fromConfig.isNotEmpty) return fromConfig;
+
+    return '';
+  }
 }

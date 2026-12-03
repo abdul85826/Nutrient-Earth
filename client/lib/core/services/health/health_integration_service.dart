@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../domain/health/health_data_types.dart';
@@ -10,11 +11,19 @@ import 'unsupported_platform_adapter.dart';
 
 /// Central domain orchestration service for mobile health tracking.
 /// Detects host platform via Flutter APIs, requests permissions,
+/// handles incremental changes tokens & iOS undetermined read status,
 /// normalizes metrics, deduplicates content, and syncs to Supabase.
 class HealthIntegrationService {
   final HealthPlatformAdapter _adapter;
   final HealthDeduplicationEngine _deduplicator;
   final SupabaseClient? _supabaseClient;
+
+  Future<HealthSyncResult>? _inFlightSync;
+  bool _syncEnabled = true;
+  bool _isDisconnected = false;
+  bool _prefsLoaded = false;
+  bool _iosAuthRequestedOnce = false;
+  String? _syncCursor;
 
   HealthIntegrationService({
     HealthPlatformAdapter? adapter,
@@ -52,6 +61,133 @@ class HealthIntegrationService {
     return _adapter.isHealthStoreAvailable();
   }
 
+  /// True when Android Health Connect is installed but requires a Play update.
+  Future<bool> isHealthStoreUpdateRequired() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      return (_adapter as AdvancedHealthPlatformCapabilities)
+          .isHealthStoreUpdateRequired();
+    }
+    return false;
+  }
+
+  /// Open Play Store / OS prompt to install or update Health Connect.
+  Future<void> installHealthStore() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      await (_adapter as AdvancedHealthPlatformCapabilities)
+          .installHealthStore();
+    }
+  }
+
+  Future<void> _ensurePrefsLoaded() async {
+    if (_prefsLoaded) return;
+    _prefsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final prefix = 'ne_health_${activePlatformName}';
+      _syncEnabled = prefs.getBool('${prefix}_enabled') ?? true;
+      _isDisconnected = prefs.getBool('${prefix}_disconnected') ?? false;
+      _iosAuthRequestedOnce = prefs.getBool('${prefix}_ios_req') ?? false;
+      _syncCursor = prefs.getString('${prefix}_cursor');
+    } catch (_) {}
+  }
+
+  Future<void> _saveBoolPref(String suffix, bool value) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('ne_health_${activePlatformName}_$suffix', value);
+    } catch (_) {}
+  }
+
+  Future<void> _saveCursorPref(String? cursor) async {
+    _syncCursor = cursor;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'ne_health_${activePlatformName}_cursor';
+      if (cursor == null || cursor.isEmpty) {
+        await prefs.remove(key);
+      } else {
+        await prefs.setString(key, cursor);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> isSyncEnabled() async {
+    await _ensurePrefsLoaded();
+    return _syncEnabled;
+  }
+
+  Future<bool> isDisconnected() async {
+    await _ensurePrefsLoaded();
+    return _isDisconnected;
+  }
+
+  Future<void> setSyncEnabled(bool enabled) async {
+    await _ensurePrefsLoaded();
+    _syncEnabled = enabled;
+    if (enabled) _isDisconnected = false;
+    await _saveBoolPref('enabled', enabled);
+    if (enabled) await _saveBoolPref('disconnected', false);
+    await _updateSyncState(
+      status: enabled ? 'idle' : 'paused',
+      totalSynced: 0,
+      types: coreCategories,
+      syncEnabled: enabled,
+    );
+  }
+
+  Future<void> disconnect() async {
+    await _ensurePrefsLoaded();
+    _syncEnabled = false;
+    _isDisconnected = true;
+    _iosAuthRequestedOnce = false;
+    await _saveBoolPref('enabled', false);
+    await _saveBoolPref('disconnected', true);
+    await _saveBoolPref('ios_req', false);
+    await _saveCursorPref(null);
+    try {
+      await _adapter.revokePermissions();
+    } catch (_) {}
+    await _updateSyncState(
+      status: 'disconnected',
+      totalSynced: 0,
+      types: coreCategories,
+      syncEnabled: false,
+      syncCursor: null,
+    );
+  }
+
+  Future<bool?> isHistoryAuthorized() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      return (_adapter as AdvancedHealthPlatformCapabilities)
+          .isHistoryAuthorized();
+    }
+    return null;
+  }
+
+  Future<bool> requestHistoryAuthorization() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      return (_adapter as AdvancedHealthPlatformCapabilities)
+          .requestHistoryAuthorization();
+    }
+    return false;
+  }
+
+  Future<bool?> isBackgroundAuthorized() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      return (_adapter as AdvancedHealthPlatformCapabilities)
+          .isBackgroundAuthorized();
+    }
+    return null;
+  }
+
+  Future<bool> requestBackgroundAuthorization() async {
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      return (_adapter as AdvancedHealthPlatformCapabilities)
+          .requestBackgroundAuthorization();
+    }
+    return false;
+  }
+
   /// Check whether permissions are currently granted for the core categories.
   Future<bool> checkCorePermissions() async {
     return _adapter.checkPermissions(coreCategories);
@@ -59,7 +195,26 @@ class HealthIntegrationService {
 
   /// Request permissions for core categories.
   Future<bool> requestCorePermissions() async {
-    return _adapter.requestPermissions(coreCategories);
+    await _ensurePrefsLoaded();
+    _isDisconnected = false;
+    _syncEnabled = true;
+    await _saveBoolPref('disconnected', false);
+    await _saveBoolPref('enabled', true);
+
+    final granted = await _adapter.requestPermissions(coreCategories);
+    if (granted) return true;
+
+    if (_adapter is AdvancedHealthPlatformCapabilities) {
+      final cap = _adapter as AdvancedHealthPlatformCapabilities;
+      if (await cap.isAuthorizationUndetermined(coreCategories)) {
+        _iosAuthRequestedOnce = true;
+        await _saveBoolPref('ios_req', true);
+        return true;
+      }
+      final partial = await cap.checkGrantedTypes(coreCategories);
+      return partial.isNotEmpty;
+    }
+    return false;
   }
 
   /// Core data categories supported by default in Nutrient Earth:
@@ -77,14 +232,46 @@ class HealthIntegrationService {
   ];
 
   /// Synchronize health biometrics for the authenticated user.
-  /// Deduplicates records, normalizes units, enforces clinical provenance,
-  /// and persists state to Supabase.
+  /// Single-flight guarded: concurrent callers await the active sync run.
   Future<HealthSyncResult> syncHealthData({
     List<HealthDataType> types = coreCategories,
     DateTime? startTime,
     DateTime? endTime,
+    bool forceConnect = false,
+  }) {
+    if (_inFlightSync != null) {
+      return _inFlightSync!;
+    }
+    final future = _executeSyncHealthData(
+      types: types,
+      startTime: startTime,
+      endTime: endTime,
+      forceConnect: forceConnect,
+    );
+    _inFlightSync = future;
+    return future.whenComplete(() {
+      if (identical(_inFlightSync, future)) {
+        _inFlightSync = null;
+      }
+    });
+  }
+
+  Future<HealthSyncResult> _executeSyncHealthData({
+    List<HealthDataType> types = coreCategories,
+    DateTime? startTime,
+    DateTime? endTime,
+    bool forceConnect = false,
   }) async {
+    await _ensurePrefsLoaded();
+    if (forceConnect) {
+      _isDisconnected = false;
+      _syncEnabled = true;
+      await _saveBoolPref('disconnected', false);
+      await _saveBoolPref('enabled', true);
+    }
+
     final now = DateTime.now();
+    final isIncrementalDefaultWindow = startTime == null && endTime == null;
     final start = startTime ?? now.subtract(const Duration(days: 7));
     final end = endTime ?? now;
 
@@ -96,7 +283,27 @@ class HealthIntegrationService {
       );
     }
 
-    // 2. Verify health store availability
+    // 1b. Respect explicit user pause/disconnect states
+    if (_isDisconnected) {
+      return HealthSyncResult.failure(
+        'Health provider is disconnected. Tap Connect to re-authorize.',
+        reason: HealthSyncFailureReason.disconnected,
+      );
+    }
+    if (!_syncEnabled) {
+      return HealthSyncResult.failure(
+        'Health synchronization is paused. Enable sync to pull latest biometrics.',
+        reason: HealthSyncFailureReason.syncPaused,
+      );
+    }
+
+    // 2. Verify health store availability (including Android update required)
+    if (await isHealthStoreUpdateRequired()) {
+      return HealthSyncResult.failure(
+        'Google Health Connect requires an update from Google Play before syncing.',
+        reason: HealthSyncFailureReason.healthStoreUpdateRequired,
+      );
+    }
     if (!await isHealthStoreAvailable()) {
       return HealthSyncResult.failure(
         'Health platform store is not available or requires update on this device.',
@@ -104,31 +311,95 @@ class HealthIntegrationService {
       );
     }
 
-    // 3. Ensure permissions are authorized
+    // 3. Ensure permissions are authorized (handling Android partial grants + iOS privacy)
+    List<HealthDataType> effectiveTypes = List<HealthDataType>.from(types);
+    bool partialPermissions = false;
+    List<HealthDataType> grantedTypes = List<HealthDataType>.from(types);
+    List<HealthDataType> missingTypes = const [];
+    bool authorizationUndetermined = false;
+
     final hasPerm = await _adapter.checkPermissions(types);
     if (!hasPerm) {
-      final requested = await _adapter.requestPermissions(types);
-      if (!requested) {
-        return HealthSyncResult.failure(
-          'User denied required health permissions.',
-          reason: HealthSyncFailureReason.permissionDenied,
-        );
+      if (_adapter is AdvancedHealthPlatformCapabilities) {
+        final cap = _adapter as AdvancedHealthPlatformCapabilities;
+        final isUndetermined = await cap.isAuthorizationUndetermined(types);
+        if (isUndetermined) {
+          authorizationUndetermined = true;
+          if (!_iosAuthRequestedOnce) {
+            await _adapter.requestPermissions(types);
+            _iosAuthRequestedOnce = true;
+            await _saveBoolPref('ios_req', true);
+          }
+        } else {
+          final requested = await _adapter.requestPermissions(types);
+          final subset = await cap.checkGrantedTypes(types);
+          if (subset.isNotEmpty && subset.length < types.length) {
+            partialPermissions = true;
+            grantedTypes = subset;
+            missingTypes =
+                types.where((t) => !subset.contains(t)).toList(growable: false);
+            effectiveTypes = subset;
+          } else if (!requested && subset.isEmpty) {
+            await _updateSyncState(
+              status: 'permission_denied',
+              totalSynced: 0,
+              types: types,
+              errorMessage: 'User denied required health permissions.',
+            );
+            return HealthSyncResult.failure(
+              'User denied required health permissions.',
+              reason: HealthSyncFailureReason.permissionDenied,
+              missingTypes: types,
+            );
+          } else if (subset.isNotEmpty) {
+            grantedTypes = subset;
+          }
+        }
+      } else {
+        final requested = await _adapter.requestPermissions(types);
+        if (!requested) {
+          return HealthSyncResult.failure(
+            'User denied required health permissions.',
+            reason: HealthSyncFailureReason.permissionDenied,
+            missingTypes: types,
+          );
+        }
       }
     }
 
-    // 4. Read raw records from the native platform
+    // 4. Read raw records (incremental changes token when supported & default window)
     List<HealthRecord> rawRecords;
+    List<String> deletedRecordIds = const [];
+    String? nextCursor = _syncCursor;
+    bool cursorExpiredFallbackUsed = false;
+
     try {
-      rawRecords = await _adapter.readRecords(
-        types: types,
-        startTime: start,
-        endTime: end,
-      );
+      if (isIncrementalDefaultWindow &&
+          _adapter is AdvancedHealthPlatformCapabilities) {
+        final cap = _adapter as AdvancedHealthPlatformCapabilities;
+        final incremental = await cap.readIncrementalChanges(
+          types: effectiveTypes,
+          fallbackStartTime: start,
+          endTime: end,
+          syncCursor: _syncCursor,
+        );
+        rawRecords = incremental.records;
+        deletedRecordIds = incremental.deletedRecordIds;
+        nextCursor = incremental.nextSyncCursor;
+        cursorExpiredFallbackUsed = incremental.cursorExpiredFallbackUsed;
+      } else {
+        rawRecords = await _adapter.readRecords(
+          types: effectiveTypes,
+          startTime: start,
+          endTime: end,
+          syncCursor: _syncCursor,
+        );
+      }
     } on HealthAdapterException catch (e) {
       await _updateSyncState(
         status: 'error',
         totalSynced: 0,
-        types: types,
+        types: effectiveTypes,
         errorMessage: e.message,
       );
       return HealthSyncResult.failure(
@@ -140,7 +411,7 @@ class HealthIntegrationService {
       await _updateSyncState(
         status: 'error',
         totalSynced: 0,
-        types: types,
+        types: effectiveTypes,
         errorMessage: msg,
       );
       return HealthSyncResult.failure(
@@ -148,6 +419,25 @@ class HealthIntegrationService {
         reason: HealthSyncFailureReason.adapterReadError,
       );
     }
+
+    if (nextCursor != null && nextCursor.isNotEmpty) {
+      await _saveCursorPref(nextCursor);
+    }
+
+    // Apply upstream deletion tombstones cleanly in Supabase
+    if (deletedRecordIds.isNotEmpty) {
+      await _deleteRemovedRecordsFromSupabase(deletedRecordIds);
+    }
+
+    final bool? historyAuthorized = _adapter is AdvancedHealthPlatformCapabilities
+        ? await (_adapter as AdvancedHealthPlatformCapabilities)
+            .isHistoryAuthorized()
+        : null;
+    final bool? backgroundAuthorized =
+        _adapter is AdvancedHealthPlatformCapabilities
+            ? await (_adapter as AdvancedHealthPlatformCapabilities)
+                .isBackgroundAuthorized()
+            : null;
 
     // 5. Aggregate category metrics and record counts
     final categoryMetrics = <HealthDataType, double>{};
@@ -184,8 +474,18 @@ class HealthIntegrationService {
           r.sourcePlatform;
       String friendlySource = 'Sensor';
       final lower = rawSourceName.toLowerCase();
-      if (lower.contains('fit') && !lower.contains('fitness')) {
+      if (lower.contains('fit') && !lower.contains('fitness') && !lower.contains('fitbit')) {
         friendlySource = 'Google Fit';
+      } else if (lower.contains('fitbit')) {
+        friendlySource = 'Fitbit (via Health Connect)';
+      } else if (lower.contains('garmin')) {
+        friendlySource = 'Garmin Connect';
+      } else if (lower.contains('oura')) {
+        friendlySource = 'Oura Ring';
+      } else if (lower.contains('whoop')) {
+        friendlySource = 'WHOOP';
+      } else if (lower.contains('apple watch')) {
+        friendlySource = 'Apple Watch';
       } else if (lower.contains('fitness') || lower.contains('mi fitness')) {
         friendlySource = 'Mi Fitness';
       } else if (lower.contains('samsung') || lower.contains('shealth')) {
@@ -250,15 +550,18 @@ class HealthIntegrationService {
 
     if (rawRecords.isEmpty) {
       await _updateSyncState(
-        status: 'synced',
+        status: partialPermissions ? 'partial' : 'synced',
         totalSynced: 0,
-        types: types,
+        types: effectiveTypes,
+        syncCursor: nextCursor,
+        syncEnabled: _syncEnabled,
       );
       return HealthSyncResult(
         success: true,
         totalRead: 0,
         totalSynced: 0,
         duplicatesSkipped: 0,
+        syncCursor: nextCursor,
         syncedAt: now,
         categoryMetrics: categoryMetrics,
         categoryCounts: categoryCounts,
@@ -267,6 +570,14 @@ class HealthIntegrationService {
         todayCounts: todayCounts,
         metricSources: metricSources,
         isAuthenticated: isAuthenticated,
+        partialPermissions: partialPermissions,
+        grantedTypes: grantedTypes,
+        missingTypes: missingTypes,
+        deletedRecordIds: deletedRecordIds,
+        historyAuthorized: historyAuthorized,
+        backgroundAuthorized: backgroundAuthorized,
+        cursorExpiredFallbackUsed: cursorExpiredFallbackUsed,
+        isAuthorizationUndetermined: authorizationUndetermined,
       );
     }
 
@@ -307,9 +618,11 @@ class HealthIntegrationService {
 
     // 9. Update sync state cursor
     await _updateSyncState(
-      status: 'synced',
+      status: partialPermissions ? 'partial' : 'synced',
       totalSynced: persistedCount,
-      types: types,
+      types: effectiveTypes,
+      syncCursor: nextCursor,
+      syncEnabled: _syncEnabled,
     );
 
     return HealthSyncResult(
@@ -317,6 +630,7 @@ class HealthIntegrationService {
       totalRead: rawRecords.length,
       totalSynced: persistedCount,
       duplicatesSkipped: duplicatesCount,
+      syncCursor: nextCursor,
       syncedAt: now,
       categoryMetrics: categoryMetrics,
       categoryCounts: categoryCounts,
@@ -325,6 +639,14 @@ class HealthIntegrationService {
       todayCounts: todayCounts,
       metricSources: metricSources,
       isAuthenticated: isAuthenticated,
+      partialPermissions: partialPermissions,
+      grantedTypes: grantedTypes,
+      missingTypes: missingTypes,
+      deletedRecordIds: deletedRecordIds,
+      historyAuthorized: historyAuthorized,
+      backgroundAuthorized: backgroundAuthorized,
+      cursorExpiredFallbackUsed: cursorExpiredFallbackUsed,
+      isAuthorizationUndetermined: false,
     );
   }
 
@@ -458,26 +780,52 @@ class HealthIntegrationService {
     }
   }
 
+  /// Delete health records removed in Health Connect from Supabase.
+  Future<void> _deleteRemovedRecordsFromSupabase(List<String> externalIds) async {
+    if (_supabaseClient == null || externalIds.isEmpty) return;
+    final user = _supabaseClient.auth.currentUser;
+    if (user == null) return;
+    try {
+      await _supabaseClient
+          .from('health_measurements')
+          .delete()
+          .eq('user_id', user.id)
+          .eq('source_platform', activePlatformName)
+          .inFilter('external_record_id', externalIds);
+    } catch (_) {}
+  }
+
   /// Update cursor and sync state in `health_sync_state`.
   Future<void> _updateSyncState({
     required String status,
     required int totalSynced,
     required List<HealthDataType> types,
     String? errorMessage,
+    String? syncCursor,
+    bool? syncEnabled,
   }) async {
     if (_supabaseClient == null) return;
     final user = _supabaseClient.auth.currentUser;
     if (user == null) return;
 
     try {
-      await _supabaseClient.from('health_sync_state').upsert({
+      final payload = <String, dynamic>{
         'user_id': user.id,
         'platform': activePlatformName,
         'last_synced_at': DateTime.now().toUtc().toIso8601String(),
         'metrics_synced': types.map((e) => e.name).toList(),
         'status': status,
         'error_message': errorMessage,
-      }, onConflict: 'user_id, platform');
+      };
+      if (syncCursor != null) {
+        payload['sync_cursor'] = syncCursor;
+      }
+      if (syncEnabled != null) {
+        payload['sync_enabled'] = syncEnabled;
+      }
+      await _supabaseClient
+          .from('health_sync_state')
+          .upsert(payload, onConflict: 'user_id, platform');
     } catch (_) {}
   }
 

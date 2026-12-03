@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/supabase_config.dart';
+import '../domain/workspace/workspace_models.dart';
 import 'research_pipeline_service.dart';
 
 class ResearchPersistenceService {
@@ -24,11 +25,14 @@ class ResearchPersistenceService {
 
   SupabaseClient? get _client => _customClient ?? SupabaseConfig.client;
 
-  /// Creates a new conversation or retrieves the active conversation ID.
-  /// If unauthenticated or offline, gracefully returns null without crashing.
+  /// Creates or ensures a conversation row exists in public.ai_conversations.
+  /// Crucially, when [conversationId] is supplied (e.g. client-generated UUID),
+  /// verifies/upserts the row with ignoreDuplicates so subsequent message inserts
+  /// never fail foreign-key constraints and existing titles/pins are preserved.
   Future<String?> getOrCreateConversation({
     String? conversationId,
     required String title,
+    List<String> categories = const [WorkspaceCategory.general],
   }) async {
     final client = _client;
     if (client == null) return null;
@@ -36,19 +40,135 @@ class ResearchPersistenceService {
     final user = client.auth.currentUser;
     if (user == null) return null;
 
+    final safeTitle = title.length > 80 ? '${title.substring(0, 77)}...' : title;
+
     try {
       if (conversationId != null && conversationId.trim().isNotEmpty) {
-        return conversationId;
+        final trimmedId = conversationId.trim();
+        await client.from('ai_conversations').upsert(
+          {
+            'id': trimmedId,
+            'user_id': user.id,
+            'title': safeTitle,
+            'categories': categories.isEmpty ? const [WorkspaceCategory.general] : categories,
+          },
+          onConflict: 'id',
+          ignoreDuplicates: true,
+        );
+        return trimmedId;
       }
 
-      final insertResponse = await client.from('ai_conversations').insert({
-        'user_id': user.id,
-        'title': title.length > 80 ? '${title.substring(0, 77)}...' : title,
-      }).select('id').single();
+      final insertResponse = await client
+          .from('ai_conversations')
+          .insert({
+            'user_id': user.id,
+            'title': safeTitle,
+            'categories': categories.isEmpty ? const [WorkspaceCategory.general] : categories,
+          })
+          .select('id')
+          .single();
 
       return insertResponse['id'] as String?;
     } catch (_) {
       // Gracefully handle persistence errors (e.g. offline, network disconnect)
+      return null;
+    }
+  }
+
+  /// Persists a single user message idempotently immediately on submission so
+  /// failed or interrupted AI generations never lose the user's message.
+  Future<bool> persistUserMessage({
+    required String conversationId,
+    required String messageId,
+    required String query,
+    DateTime? createdAt,
+    Map<String, dynamic> metadata = const {},
+  }) async {
+    final client = _client;
+    if (client == null) return false;
+    final user = client.auth.currentUser;
+    if (user == null) return false;
+
+    try {
+      await getOrCreateConversation(conversationId: conversationId, title: query);
+      await client.from('ai_messages').upsert(
+        {
+          'id': messageId,
+          'conversation_id': conversationId,
+          'user_id': user.id,
+          'is_user': true,
+          'content': query,
+          'metadata': metadata,
+          if (createdAt != null) 'created_at': createdAt.toUtc().toIso8601String(),
+        },
+        onConflict: 'id',
+        ignoreDuplicates: true,
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Persists a single assistant message idempotently with citations & metadata.
+  Future<bool> persistAssistantMessage({
+    required String conversationId,
+    required String messageId,
+    required String content,
+    DateTime? createdAt,
+    List<ResearchCitation> citations = const [],
+    String? evidenceBadge,
+    String? uncertaintyDisclaimer,
+    List<String> practicalSteps = const [],
+    String? evidenceGap,
+    Map<String, dynamic> metadata = const {},
+  }) async {
+    final client = _client;
+    if (client == null) return false;
+    final user = client.auth.currentUser;
+    if (user == null) return false;
+
+    try {
+      final sourcesJson = citations.map((c) => c.toJson()).toList();
+      await client.from('ai_messages').upsert(
+        {
+          'id': messageId,
+          'conversation_id': conversationId,
+          'user_id': user.id,
+          'is_user': false,
+          'content': content,
+          'sources': sourcesJson,
+          'evidence_quality': evidenceBadge,
+          'uncertainty': uncertaintyDisclaimer,
+          'practical_next_steps': practicalSteps,
+          'missing_information_questions': evidenceGap != null ? [evidenceGap] : const [],
+          'metadata': metadata,
+          if (createdAt != null) 'created_at': createdAt.toUtc().toIso8601String(),
+        },
+        onConflict: 'id',
+      );
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Loads metadata for a single conversation owned by the authenticated user.
+  Future<Map<String, dynamic>?> loadConversationMetadata(String conversationId) async {
+    final client = _client;
+    if (client == null) return null;
+    final user = client.auth.currentUser;
+    if (user == null) return null;
+
+    try {
+      final data = await client
+          .from('ai_conversations')
+          .select()
+          .eq('id', conversationId)
+          .eq('user_id', user.id)
+          .maybeSingle();
+      return data;
+    } catch (_) {
       return null;
     }
   }
@@ -97,7 +217,10 @@ class ResearchPersistenceService {
   }
 
   /// Loads recent research conversation summaries for the authenticated user.
-  Future<List<Map<String, dynamic>>> loadRecentConversations({int limit = 15}) async {
+  Future<List<Map<String, dynamic>>> loadRecentConversations({
+    int limit = 25,
+    bool includeArchived = false,
+  }) async {
     final client = _client;
     if (client == null) return const [];
 
@@ -105,11 +228,18 @@ class ResearchPersistenceService {
     if (user == null) return const [];
 
     try {
-      final data = await client
+      var q = client
           .from('ai_conversations')
-          .select('id, title, created_at')
-          .eq('user_id', user.id)
-          .order('created_at', ascending: false)
+          .select('id, title, categories, is_pinned, is_archived, updated_at, last_message_preview, created_at')
+          .eq('user_id', user.id);
+
+      if (!includeArchived) {
+        q = q.eq('is_archived', false);
+      }
+
+      final data = await q
+          .order('is_pinned', ascending: false)
+          .order('updated_at', ascending: false)
           .limit(limit);
 
       return List<Map<String, dynamic>>.from(data);

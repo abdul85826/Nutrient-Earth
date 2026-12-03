@@ -107,6 +107,8 @@ class OrchestratedResponse {
   final String? traceId;
   final String? decisionRecordId;
   final String? aiExecutionId;
+  final bool hasError;
+  final AIErrorCategory errorCategory;
 
   const OrchestratedResponse({
     required this.directAnswer,
@@ -121,6 +123,8 @@ class OrchestratedResponse {
     this.traceId,
     this.decisionRecordId,
     this.aiExecutionId,
+    this.hasError = false,
+    this.errorCategory = AIErrorCategory.none,
   });
 }
 
@@ -130,6 +134,7 @@ abstract class CentralIntelligenceOrchestrator {
   Future<OrchestratedResponse> executeQuery({
     required String query,
     String? userId,
+    List<Map<String, String>> conversationHistory = const [],
   });
 }
 
@@ -333,6 +338,7 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
   Future<OrchestratedResponse> executeQuery({
     required String query,
     String? userId,
+    List<Map<String, String>> conversationHistory = const [],
   }) async {
     final effectiveUserId = userId ?? 'guest_user';
 
@@ -372,6 +378,8 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
     String evidenceConfidence = 'Tier 1 Peer-Reviewed Literature';
     String uncertaintyDisclosure = 'Evidence should be interpreted within study population limitations.';
     Map<String, dynamic>? clinicalTriageNotice;
+    bool hasProviderError = false;
+    AIErrorCategory errorCategory = AIErrorCategory.none;
 
     // Case 0: Conversational & Greeting Dialogue (Zero RAG, Zero fake citations, Zero clinical disclaimers)
     if (plan.selectedSpecialists.contains(SpecialistCapability.conversational)) {
@@ -383,10 +391,13 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
           AIModelRequest(
             query: query,
             taskType: ModelTaskType.generalScientificResearch,
+            conversationHistory: conversationHistory,
             systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely.',
           ),
           userId: userId,
         );
+        hasProviderError = aiRes.hasProviderError;
+        errorCategory = aiRes.errorCategory;
         directAnswer = aiRes.answerText.trim();
       }
       practicalExplanation = '';
@@ -416,9 +427,12 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         AIModelRequest(
           query: query,
           taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
         ),
         userId: userId,
       );
+      hasProviderError = aiRes.hasProviderError;
+      errorCategory = aiRes.errorCategory;
       directAnswer = aiRes.answerText.trim();
       practicalExplanation = '';
       actionableProtocols = const [];
@@ -511,9 +525,12 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
           AIModelRequest(
             query: query,
             taskType: ModelTaskType.generalScientificResearch,
+            conversationHistory: conversationHistory,
           ),
           userId: userId,
         );
+        hasProviderError = aiRes.hasProviderError;
+        errorCategory = aiRes.errorCategory;
         directAnswer = aiRes.answerText.trim();
         practicalExplanation = '';
         actionableProtocols = const [];
@@ -614,6 +631,8 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       traceId: trace.traceId,
       decisionRecordId: decisionRecord.id,
       aiExecutionId: execRecord.id,
+      hasError: hasProviderError,
+      errorCategory: errorCategory,
     );
   }
 }

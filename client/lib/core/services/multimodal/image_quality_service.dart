@@ -5,10 +5,127 @@
 // ==============================================================================
 
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import '../../domain/answer_contract/universal_intelligence_answer.dart';
 
 class ImageQualityService {
   const ImageQualityService();
+
+  /// Decodes real encoded PNG/JPEG/WebP/GIF images via dart:ui and evaluates
+  /// spatial edge-gradient sharpness across decoded RGBA pixels.
+  /// Falls back to [assessImageQuality] for unencoded raw byte payloads.
+  static Future<ImageQualityAssessment> assessDecodedImageQuality(
+    Uint8List imageBytes,
+  ) async {
+    if (imageBytes.length < 64) {
+      return assessImageQuality(imageBytes);
+    }
+
+    try {
+      final codec = await ui.instantiateImageCodec(imageBytes);
+      final frame = await codec.getNextFrame();
+      final decoded = frame.image;
+      final byteData = await decoded.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      final width = decoded.width;
+      final height = decoded.height;
+      decoded.dispose();
+      codec.dispose();
+
+      if (byteData == null || width < 2 || height < 2) {
+        return assessImageQuality(imageBytes);
+      }
+
+      final rgba = byteData.buffer.asUint8List();
+      final stepX = width > 64 ? width ~/ 64 : 1;
+      final stepY = height > 64 ? height ~/ 64 : 1;
+
+      double totalLuma = 0;
+      double totalGradient = 0;
+      int samples = 0;
+      int lowLuma = 0;
+      int highLuma = 0;
+
+      double lumaAt(int x, int y) {
+        final idx = (y * width + x) * 4;
+        return (0.299 * rgba[idx] +
+                0.587 * rgba[idx + 1] +
+                0.114 * rgba[idx + 2]) /
+            255.0;
+      }
+
+      for (int y = 0; y < height - stepY; y += stepY) {
+        for (int x = 0; x < width - stepX; x += stepX) {
+          final l = lumaAt(x, y);
+          final lx = lumaAt(x + stepX, y);
+          final ly = lumaAt(x, y + stepY);
+          final grad = ((l - lx).abs() + (l - ly).abs()) * 0.5;
+          totalLuma += l;
+          totalGradient += grad;
+          if (l < 0.10) lowLuma++;
+          if (l > 0.90) highLuma++;
+          samples++;
+        }
+      }
+
+      if (samples == 0) {
+        return assessImageQuality(imageBytes);
+      }
+
+      final avgLuma = (totalLuma / samples).clamp(0.0, 1.0);
+      final avgGradient = totalGradient / samples;
+
+      double blurScore;
+      if (avgGradient > 0.05) {
+        blurScore = (1.0 - (avgGradient * 4.0)).clamp(0.0, 0.45);
+      } else if (avgGradient > 0.018) {
+        blurScore = (0.45 + (0.05 - avgGradient) * 9.0).clamp(0.45, 0.78);
+      } else {
+        blurScore = 0.94;
+      }
+
+      final exposureScore = avgLuma;
+      final isUnderexposed = exposureScore < 0.16;
+      final isOverexposed = exposureScore > 0.88;
+      final isSharplyFocused = blurScore < 0.60;
+      final subjectIdentified =
+          avgGradient > 0.035 ||
+              (avgGradient > 0.012 && (lowLuma + highLuma) < samples * 0.96);
+      final textLegible =
+          isSharplyFocused && !isUnderexposed && !isOverexposed;
+      final isSuitableForTask = textLegible && subjectIdentified;
+
+      String notes;
+      if (!subjectIdentified) {
+        notes =
+            'No recognizable subject or sharp edges detected across decoded pixels (blur/flatness score: ${blurScore.toStringAsFixed(2)}). Please capture a clear, high-contrast photo.';
+      } else if (blurScore >= 0.70) {
+        notes =
+            'Decoded pixels indicate heavy blur (score: ${blurScore.toStringAsFixed(2)}). Ingredient names and nutrition values cannot be read reliably. Hold camera steady with sharp focus.';
+      } else if (isUnderexposed) {
+        notes =
+            'Image appears dark or underexposed. Text recognition confidence is reduced.';
+      } else if (isOverexposed) {
+        notes =
+            'Image has high glare or overexposure. Reflective label surfaces may obscure nutrition facts.';
+      } else {
+        notes =
+            'Image is sharp, well-lit, and suitable for food identification and label text extraction.';
+      }
+
+      return ImageQualityAssessment(
+        blurScore: double.parse(blurScore.toStringAsFixed(2)),
+        exposureScore: double.parse(exposureScore.toStringAsFixed(2)),
+        textLegible: textLegible,
+        subjectIdentified: subjectIdentified,
+        isSuitableForTask: isSuitableForTask,
+        diagnosticNotes: notes,
+      );
+    } catch (_) {
+      return assessImageQuality(imageBytes);
+    }
+  }
 
   /// Evaluates the visual quality and task suitability of image bytes.
   /// Uses deterministic luminance and adjacent pixel gradient variance.

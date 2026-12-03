@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
+import '../../../../core/domain/ai_gateway/ai_gateway_diagnostics.dart';
 import '../../../../core/domain/answer_contract/universal_intelligence_answer.dart';
 import '../../../../core/services/research_pipeline_service.dart';
 import 'dynamic_block_renderers.dart';
@@ -15,17 +16,20 @@ import 'dynamic_block_renderers.dart';
 class ResearchResultModal extends StatelessWidget {
   final ResearchAnswer answer;
   final ValueChanged<String>? onSuggestionTap;
+  final VoidCallback? onRetry;
 
   const ResearchResultModal({
     super.key,
     required this.answer,
     this.onSuggestionTap,
+    this.onRetry,
   });
 
   static Future<void> show(
     BuildContext context,
     ResearchAnswer answer, {
     ValueChanged<String>? onSuggestionTap,
+    VoidCallback? onRetry,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -34,6 +38,30 @@ class ResearchResultModal extends StatelessWidget {
       builder: (context) => ResearchResultModal(
         answer: answer,
         onSuggestionTap: onSuggestionTap,
+        onRetry: onRetry,
+      ),
+    );
+  }
+
+  void _showDiagnosticsDialog(BuildContext context, RequestDiagnosticTrace? trace) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Developer Request Diagnostics'),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            trace != null
+                ? trace.toFormattedSummary()
+                : 'No provider execution trace was recorded for this response.\nProvider: ${answer.provider}\nReference: ${answer.referenceId}',
+            style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+        ],
       ),
     );
   }
@@ -43,6 +71,8 @@ class ResearchResultModal extends StatelessWidget {
     final universal = answer.universalAnswer;
     final hasDynamicBlocks = universal != null && universal.blocks.isNotEmpty;
     final isConversational = universal?.responseType == UniversalResponseType.conversation;
+    final isError = universal?.responseType == UniversalResponseType.error;
+    final latestTrace = AIDiagnosticsRecorder.instance.latestTrace;
 
     return Container(
       decoration: const BoxDecoration(
@@ -75,16 +105,34 @@ class ResearchResultModal extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Dynamic Header
-                    Text(
-                      isConversational ? 'Nutrient Earth Intelligence' : answer.query,
-                      style: GoogleFonts.newsreader(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w700,
-                        color: NETokens.primary,
-                        height: 1.2,
-                        letterSpacing: -0.4,
-                      ),
+                    // Dynamic Header + Optional Diagnostics Trigger
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Text(
+                            isConversational
+                                ? 'Nutrient Earth Intelligence'
+                                : (isError ? 'Service Notice' : answer.query),
+                            style: GoogleFonts.newsreader(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              color: isError ? NETokens.error : NETokens.primary,
+                              height: 1.2,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Request diagnostics',
+                          icon: const Icon(
+                            Icons.info_outline_rounded,
+                            size: 20,
+                            color: NETokens.textSecondary,
+                          ),
+                          onPressed: () => _showDiagnosticsDialog(context, latestTrace),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: 14),
 
@@ -100,6 +148,20 @@ class ResearchResultModal extends StatelessWidget {
                             }
                           },
                         ),
+                      if (isError && onRetry != null) ...[
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            onPressed: () {
+                              Navigator.pop(context);
+                              onRetry!();
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 18),
+                            label: const Text('Retry Inquiry'),
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 16),
                     ] else ...[
                       // Fallback Legacy Rendering (When no blocks are present)

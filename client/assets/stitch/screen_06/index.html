@@ -62,7 +62,7 @@
     <div class="h-16 px-4 flex items-center justify-between gap-2 max-w-md mx-auto w-full">
       <div class="flex items-center gap-2 min-w-0 flex-1"><button aria-label="Go back"
           class="w-10 h-10 flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container active:scale-95 transition-transform flex-shrink-0"
-          onclick="history.back()"><span class="material-symbols-outlined text-[22px]">arrow_back</span></button>
+          onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}"><span class="material-symbols-outlined text-[22px]">arrow_back</span></button>
         <div class="flex items-center gap-2 flex-shrink-0">
           <div class="w-8 h-8 rounded-full overflow-hidden bg-white flex items-center justify-center shadow-sm border border-[#E4E9E2]">
             <img src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAklV1K_v4knjOwLbJoh_pRAANStgplLx1NeVh89hrrarAG_LmvxBvbLsJq0OOiiBNfScPEUyVBtRJ28-1q-EerVd09sBxe0P4PMYxtFAgAHz3ChcYXIQ5YqyRmWFgItrXf3Z86yufVluYXo6FoWa5JchGsjhzTNp3TbZYj93NTy-vKRx8XsA3oPYxd5-o9ZpbKfFPaIqQye8nwRxytpeRgugjeJ3Cu10Act8MCZK_HnNuKN-BBb1w"
@@ -267,7 +267,7 @@
             class="material-symbols-outlined text-[18px]">arrow_forward</span></button>
         <div class="flex items-center justify-center gap-6 pt-1 font-body"><button
             class="text-[14px] font-semibold text-on-surface-variant hover:text-on-surface transition-colors py-2 px-3"
-            onclick="history.back()" type="button">Back</button><span
+            onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button">Back</button><span
             class="text-outline-variant text-[12px]">•</span><button
             class="text-[14px] font-semibold text-secondary hover:text-primary transition-colors py-2 px-3"
             type="button">Skip impact ratings for now</button></div>

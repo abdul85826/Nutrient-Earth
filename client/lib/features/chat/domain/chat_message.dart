@@ -4,6 +4,7 @@
 // Supports adaptive capabilities (markdown, Atwater tables, citations, action checklists).
 // ==============================================================================
 
+import 'dart:typed_data';
 import 'package:uuid/uuid.dart';
 import '../../../../core/domain/nutrition/nutrition_computation_engine.dart';
 import '../../../../core/services/nutrition/usda_food_data_central_provider.dart';
@@ -53,6 +54,7 @@ class ChatAttachment {
   final String fileName;
   final String mimeType;
   final String? localPath;
+  final Uint8List? fileBytes;
   final int? fileSizeBytes;
 
   const ChatAttachment({
@@ -60,12 +62,14 @@ class ChatAttachment {
     required this.fileName,
     required this.mimeType,
     this.localPath,
+    this.fileBytes,
     this.fileSizeBytes,
   });
 
   bool get isImage => mimeType.startsWith('image/');
   bool get isPdf => mimeType == 'application/pdf';
   bool get isAudio => mimeType.startsWith('audio/');
+  bool get isVideo => mimeType.startsWith('video/');
 }
 
 class ChatActionItem {

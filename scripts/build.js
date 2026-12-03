@@ -66,9 +66,14 @@ if (fs.existsSync(clientBuildWebDir) && fs.existsSync(path.join(clientBuildWebDi
   copyDirectorySync(clientBuildWebDir, buildWebDir);
 }
 
-// 3. Sync authentic Stitch screens (including Screen 18) into build/web/stitch
+// 3. Sync canonical Stitch screens (from client/assets/stitch) into client/web/stitch & build/web/stitch
+const canonicalStitchDir = path.join(clientDir, 'assets', 'stitch');
 const clientStitchDir = path.join(clientDir, 'web', 'stitch');
 const buildStitchDir = path.join(buildWebDir, 'stitch');
+if (fs.existsSync(canonicalStitchDir)) {
+  console.log('Syncing canonical Stitch artboards (client/assets/stitch -> client/web/stitch)...');
+  copyDirectorySync(canonicalStitchDir, clientStitchDir);
+}
 if (fs.existsSync(clientStitchDir)) {
   console.log('Syncing Stitch artboards into build/web/stitch...');
   copyDirectorySync(clientStitchDir, buildStitchDir);

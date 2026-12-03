@@ -55,13 +55,13 @@ export class GroqProviderAdapter {
   ) {
     this.apiKey = envOverrides?.apiKey ?? Deno.env.get('GROQ_API_KEY') ?? '';
     this.baseUrl = 'https://api.groq.com/openai/v1/chat/completions';
-    this.defaultModel = envOverrides?.defaultModel ?? Deno.env.get('GROQ_MODEL_ID') ?? 'llama-3.3-70b-versatile';
+    this.defaultModel = envOverrides?.defaultModel ?? Deno.env.get('GROQ_MODEL_ID') ?? 'qwen/qwen3.8-27b';
 
     this.config = {
       failureThreshold: customConfig?.failureThreshold ?? 3,
       cooldownPeriodMs: customConfig?.cooldownPeriodMs ?? 45000, // 45s cooldown
       timeoutMs: customConfig?.timeoutMs ?? 12000,               // 12s timeout
-      maxRetries: customConfig?.maxRetries ?? 2,                // 2 transient retries
+      maxRetries: customConfig?.maxRetries ?? 1,                // max 1 bounded transient retry
     };
   }
 
@@ -194,10 +194,18 @@ Only include citations if the user asked for clinical studies or research papers
     const userMessageContent = `User Question: "${request.query}"${request.userContext?.primary_goals ? `\nTarget Goals: ${request.userContext.primary_goals.join(', ')}` : ''
       }${request.userContext?.dietary_preference ? `\nDietary Preference: ${request.userContext.dietary_preference}` : ''}`;
 
+    const historyMessages = Array.isArray(request.conversationHistory)
+      ? request.conversationHistory
+          .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
+          .slice(-6)
+          .map((t) => ({ role: t.role, content: t.content.trim() }))
+      : [];
+
     const requestBody = {
       model: modelToUse,
       messages: [
         { role: 'system', content: systemPrompt },
+        ...historyMessages,
         { role: 'user', content: userMessageContent },
       ],
       response_format: { type: 'json_object' },
@@ -240,7 +248,11 @@ Only include citations if the user asked for clinical studies or research papers
 
         if (!response.ok) {
           const errorText = await response.text().catch(() => '');
-          throw new Error(`Groq HTTP ${response.status}: ${errorText.substring(0, 200)}`);
+          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
+          const err = new Error(`Groq HTTP ${response.status}: ${errorText.substring(0, 200)}`);
+          (err as any).nonRetriable = nonRetriable;
+          (err as any).httpStatus = response.status;
+          throw err;
         }
 
         const data = await response.json();
@@ -257,6 +269,9 @@ Only include citations if the user asked for clinical studies or research papers
       } catch (err: unknown) {
         clearTimeout(timeoutId);
         lastError = err instanceof Error ? err : new Error(String(err));
+        if ((err as any)?.nonRetriable === true) {
+          break;
+        }
 
         // Retry transient network or 503 errors
         if (attempts <= this.config.maxRetries) {

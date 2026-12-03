@@ -111,6 +111,7 @@ class ResearchAnswer {
   bool get isRemoteLiveSynthesis =>
       provider.toLowerCase().contains('groq') ||
       provider.toLowerCase().contains('gemini') ||
+      provider.toLowerCase().contains('openrouter') ||
       provider.toLowerCase().contains('deepseek');
 
   bool get isDeterministicLocalArchive => !isRemoteLiveSynthesis;
@@ -759,6 +760,33 @@ class ResearchPipelineService {
               ),
               userId: userProfile?.userId,
             );
+            if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+              final errMsg = aiRes.answerText.trim().isNotEmpty
+                  ? aiRes.answerText.trim()
+                  : aiRes.errorCategory.userFriendlyMessage;
+              return UniversalIntelligenceAnswer(
+                referenceId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+                detectedInputType: descriptor.inputType,
+                responseType: UniversalResponseType.error,
+                depthStrategy: AnswerDepthStrategy.minimal,
+                query: cleanQuery,
+                heroAnswer: errMsg,
+                recommendation: 'Please retry or check configuration diagnostics.',
+                detailedExplanation: '',
+                goalMatch: const GoalMatchIndicator(
+                  status: GoalAlignmentStatus.insufficientInformation,
+                  matchLabel: 'Service Notice',
+                  rationale: 'Request could not be completed by upstream providers.',
+                ),
+                evidence: const EvidenceProvenanceContainer.empty(),
+                practicalSteps: const [],
+                uncertaintyDisclaimer: '',
+                providerUsed: aiRes.providerId,
+                blocks: [
+                  TextBlock(content: errMsg, calloutType: TextCalloutType.warning),
+                ],
+              );
+            }
             final rawText = aiRes.answerText.trim();
             final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
             final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
@@ -776,11 +804,37 @@ class ResearchPipelineService {
               evidence: const EvidenceProvenanceContainer.empty(),
               practicalSteps: const [],
               uncertaintyDisclaimer: '',
+              providerUsed: aiRes.providerId,
               blocks: [
                 TextBlock(content: rawText, calloutType: TextCalloutType.leadSummary),
               ],
             );
-          } catch (_) {}
+          } catch (e) {
+            final classified = AIProviderException.classify(e);
+            final errMsg = classified.category.userFriendlyMessage;
+            return UniversalIntelligenceAnswer(
+              referenceId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+              detectedInputType: descriptor.inputType,
+              responseType: UniversalResponseType.error,
+              depthStrategy: AnswerDepthStrategy.minimal,
+              query: cleanQuery,
+              heroAnswer: errMsg,
+              recommendation: 'Please retry or check configuration diagnostics.',
+              detailedExplanation: '',
+              goalMatch: const GoalMatchIndicator(
+                status: GoalAlignmentStatus.insufficientInformation,
+                matchLabel: 'Service Notice',
+                rationale: 'Request could not be completed by upstream providers.',
+              ),
+              evidence: const EvidenceProvenanceContainer.empty(),
+              practicalSteps: const [],
+              uncertaintyDisclaimer: '',
+              providerUsed: classified.providerId,
+              blocks: [
+                TextBlock(content: errMsg, calloutType: TextCalloutType.warning),
+              ],
+            );
+          }
         }
 
         final hasSources = structured.sources.isNotEmpty;
@@ -907,6 +961,34 @@ class ResearchPipelineService {
           ),
           userId: userProfile?.userId,
         );
+        if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+          final errMsg = aiRes.answerText.trim().isNotEmpty
+              ? aiRes.answerText.trim()
+              : aiRes.errorCategory.userFriendlyMessage;
+          final errUniversal = UniversalIntelligenceAnswer(
+            referenceId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+            detectedInputType: UserInputType.text,
+            responseType: UniversalResponseType.error,
+            depthStrategy: AnswerDepthStrategy.minimal,
+            query: cleanQuery,
+            heroAnswer: errMsg,
+            recommendation: 'Please retry or check configuration diagnostics.',
+            detailedExplanation: '',
+            goalMatch: const GoalMatchIndicator(
+              status: GoalAlignmentStatus.insufficientInformation,
+              matchLabel: 'Service Notice',
+              rationale: 'Request could not be completed by upstream providers.',
+            ),
+            evidence: const EvidenceProvenanceContainer.empty(),
+            practicalSteps: const [],
+            uncertaintyDisclaimer: '',
+            providerUsed: aiRes.providerId,
+            blocks: [
+              TextBlock(content: errMsg, calloutType: TextCalloutType.warning),
+            ],
+          );
+          return ResearchAnswer.fromUniversalAnswer(errUniversal);
+        }
         final rawText = aiRes.answerText.trim();
         final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
         final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
@@ -930,7 +1012,33 @@ class ResearchPipelineService {
         );
 
         return ResearchAnswer.fromUniversalAnswer(universal);
-      } catch (_) {}
+      } catch (e) {
+        final classified = AIProviderException.classify(e);
+        final errMsg = classified.category.userFriendlyMessage;
+        final errUniversal = UniversalIntelligenceAnswer(
+          referenceId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+          detectedInputType: UserInputType.text,
+          responseType: UniversalResponseType.error,
+          depthStrategy: AnswerDepthStrategy.minimal,
+          query: cleanQuery,
+          heroAnswer: errMsg,
+          recommendation: 'Please retry or check configuration diagnostics.',
+          detailedExplanation: '',
+          goalMatch: const GoalMatchIndicator(
+            status: GoalAlignmentStatus.insufficientInformation,
+            matchLabel: 'Service Notice',
+            rationale: 'Request could not be completed by upstream providers.',
+          ),
+          evidence: const EvidenceProvenanceContainer.empty(),
+          practicalSteps: const [],
+          uncertaintyDisclaimer: '',
+          providerUsed: classified.providerId,
+          blocks: [
+            TextBlock(content: errMsg, calloutType: TextCalloutType.warning),
+          ],
+        );
+        return ResearchAnswer.fromUniversalAnswer(errUniversal);
+      }
     }
 
     final hasSources = structured.sources.isNotEmpty;

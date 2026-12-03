@@ -68,7 +68,7 @@ export class OpenRouterProviderAdapter {
       failureThreshold: customConfig?.failureThreshold ?? 3,
       cooldownPeriodMs: customConfig?.cooldownPeriodMs ?? 45000,
       timeoutMs: customConfig?.timeoutMs ?? 12000,
-      maxRetries: customConfig?.maxRetries ?? 2,
+      maxRetries: customConfig?.maxRetries ?? 1,
     };
   }
 
@@ -165,10 +165,18 @@ Respond ONLY with a valid JSON object matching this schema:
   "uncertaintyDisclaimer": ""
 }`;
 
+    const historyMessages = Array.isArray(request.conversationHistory)
+      ? request.conversationHistory
+          .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
+          .slice(-6)
+          .map((t) => ({ role: t.role, content: t.content.trim() }))
+      : [];
+
     const requestBody = {
       model: modelToUse,
       messages: [
         { role: 'system', content: systemPrompt },
+        ...historyMessages,
         { role: 'user', content: request.query },
       ],
       response_format: { type: 'json_object' },
@@ -208,8 +216,12 @@ Respond ONLY with a valid JSON object matching this schema:
 
         if (!response.ok) {
           const errorText = await response.text();
+          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
           this.recordFailure();
-          throw new Error(`OpenRouter HTTP ${response.status}: ${errorText}`);
+          const err = new Error(`OpenRouter HTTP ${response.status}: ${errorText}`);
+          (err as any).nonRetriable = nonRetriable;
+          (err as any).httpStatus = response.status;
+          throw err;
         }
 
         const data = await response.json();
@@ -245,6 +257,9 @@ Respond ONLY with a valid JSON object matching this schema:
       } catch (e: any) {
         clearTimeout(timeoutId);
         lastError = e;
+        if (e?.nonRetriable === true) {
+          break;
+        }
         if (e.name === 'AbortError') {
           this.recordFailure();
           lastError = new Error(`OpenRouter timeout exceeded (${this.config.timeoutMs}ms)`);

@@ -31,3 +31,41 @@ abstract class HealthPlatformAdapter {
   Future<void> revokePermissions();
 }
 
+/// Optional platform capabilities (Android Health Connect changes tokens,
+/// history/background access, partial permission introspection, and store updates;
+/// iOS HealthKit undetermined read-permission handling).
+abstract class AdvancedHealthPlatformCapabilities {
+  /// True when Health Connect exists on Android but requires an APK/Play update.
+  Future<bool> isHealthStoreUpdateRequired();
+
+  /// Open Play Store / system screen to install or update Health Connect.
+  Future<void> installHealthStore();
+
+  /// Returns the subset of [types] currently permitted, where determinable.
+  Future<List<HealthDataType>> checkGrantedTypes(List<HealthDataType> types);
+
+  /// True when the OS intentionally obscures read permission denial (iOS HealthKit).
+  Future<bool> isAuthorizationUndetermined(List<HealthDataType> types);
+
+  /// Whether >30 day historical read permission is authorized (Android Health Connect).
+  Future<bool?> isHistoryAuthorized();
+
+  /// Request >30 day historical read permission where supported.
+  Future<bool> requestHistoryAuthorization();
+
+  /// Whether background health sync permission is authorized (Android Health Connect).
+  Future<bool?> isBackgroundAuthorized();
+
+  /// Request background health sync permission where supported.
+  Future<bool> requestBackgroundAuthorization();
+
+  /// Read incremental changes since [syncCursor], falling back safely to [fallbackStartTime]..[endTime]
+  /// if no cursor exists or the cursor expired.
+  Future<HealthIncrementalReadResult> readIncrementalChanges({
+    required List<HealthDataType> types,
+    required DateTime fallbackStartTime,
+    required DateTime endTime,
+    String? syncCursor,
+  });
+}
+

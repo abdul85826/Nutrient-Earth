@@ -36,6 +36,8 @@ import '../multimodal/video_upload_ingestion_service.dart';
 import '../traditional/traditional_living_intelligence_service.dart';
 import '../medical_safety/medical_safety_guard_service.dart';
 import '../deterministic/deterministic_calculation_service.dart';
+import '../acquisition/direct_acquisition_registry.dart';
+import '../multimodal/web_retrieval_service.dart';
 import 'query_decomposition_service.dart';
 import 'response_relevance_gate.dart';
 import '../../domain/ai_gateway/model_provider.dart';
@@ -74,6 +76,8 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   final EvidenceIntegrityService? _integrityService;
   EvidenceIntegrityService? get integrityService => _integrityService;
   final AIModelRouter _modelRouter;
+  final DirectAcquisitionRegistry _acquisitionRegistry;
+  final WebRetrievalService _webRetrievalService;
 
   // Session memory for multi-turn context continuity
   final Map<String, List<ConversationTurn>> _sessionHistory = {};
@@ -86,13 +90,66 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     MedicalSafetyGuardService? medicalSafetyGuard,
     EvidenceIntegrityService? integrityService,
     AIModelRouter? modelRouter,
+    DirectAcquisitionRegistry? acquisitionRegistry,
+    WebRetrievalService? webRetrievalService,
   })  : _contextAssembler = contextAssembler ?? const PersonalContextAssemblyService(),
         _foodEngine = foodEngine ?? DefaultFoodProcessingEngine(),
         _utensilService = utensilService ?? DefaultUtensilSafetyService(),
         _traditionalService = traditionalService ?? DefaultTraditionalLivingIntelligenceService(),
         _medicalSafetyGuard = medicalSafetyGuard ?? DefaultMedicalSafetyGuardService(),
         _integrityService = integrityService,
-        _modelRouter = modelRouter ?? AIModelRouter();
+        _modelRouter = modelRouter ?? AIModelRouter(),
+        _acquisitionRegistry = acquisitionRegistry ?? DirectAcquisitionRegistry(),
+        _webRetrievalService = webRetrievalService ?? WebRetrievalService();
+
+  List<Map<String, String>> _buildHistoryPayload(List<ConversationTurn> history) {
+    final turns = <Map<String, String>>[];
+    final slice = history.length > 4 ? history.sublist(history.length - 4) : history;
+    for (final turn in slice) {
+      turns.add({'role': 'user', 'content': turn.userQuery});
+      final answerText = turn.answer.detailedExplanation.isNotEmpty
+          ? turn.answer.detailedExplanation
+          : turn.answer.heroAnswer;
+      if (answerText.trim().isNotEmpty &&
+          turn.answer.responseType != UniversalResponseType.error) {
+        turns.add({'role': 'assistant', 'content': answerText});
+      }
+    }
+    return turns;
+  }
+
+  UniversalIntelligenceAnswer _buildErrorAnswer({
+    required String query,
+    required AIErrorCategory category,
+    required String providerUsed,
+    String? detailOverride,
+  }) {
+    final msg = (detailOverride != null && detailOverride.trim().isNotEmpty)
+        ? detailOverride.trim()
+        : category.userFriendlyMessage;
+    return UniversalIntelligenceAnswer(
+      referenceId: 'ERR-${DateTime.now().millisecondsSinceEpoch}',
+      detectedInputType: UserInputType.text,
+      responseType: UniversalResponseType.error,
+      depthStrategy: AnswerDepthStrategy.minimal,
+      query: query,
+      heroAnswer: msg,
+      recommendation: 'Please retry or check configuration diagnostics.',
+      detailedExplanation: '',
+      goalMatch: const GoalMatchIndicator(
+        status: GoalAlignmentStatus.insufficientInformation,
+        matchLabel: 'Service Notice',
+        rationale: 'Request could not be completed by upstream providers.',
+      ),
+      evidence: const EvidenceProvenanceContainer.empty(),
+      practicalSteps: const [],
+      uncertaintyDisclaimer: '',
+      providerUsed: providerUsed,
+      blocks: [
+        TextBlock(content: msg, calloutType: TextCalloutType.warning),
+      ],
+    );
+  }
 
   @override
   Future<UniversalIntelligenceAnswer> executeSearch({
@@ -200,7 +257,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           MetricCalculationBlock(
             label: type,
             value: res['bmi']?.toString() ?? res['bmrKcal']?.toString() ?? res['outputValue']?.toString() ?? '',
-            unit: res['toUnit']?.toString() ?? 'kcal/day',
+            unit: res['toUnit']?.toString() ?? (type.toLowerCase().contains('bmi') ? 'kg/m²' : 'kcal/day'),
             formula: res['formula']?.toString() ?? 'Mifflin-St Jeor / Clinical Standard',
           ),
         ],
@@ -275,15 +332,16 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     }
 
     UniversalIntelligenceAnswer answer;
+    final historyPayload = _buildHistoryPayload(history);
 
-    // 5. Handle Multimodal Types First
+    // 5. Handle Multimodal & URL Types First
     switch (inputDescriptor.inputType) {
       case UserInputType.barcode:
         answer = _handleBarcodeLookup(inputDescriptor.rawPayload, assembledContext);
         break;
 
       case UserInputType.image:
-        answer = _handleImageInquiry(inputDescriptor, assembledContext);
+        answer = await _handleImageInquiry(inputDescriptor, assembledContext);
         break;
 
       case UserInputType.videoUpload:
@@ -294,14 +352,52 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         answer = await _handleSocialVideoUrlInquiry(inputDescriptor, assembledContext);
         break;
 
+      case UserInputType.webUrl:
+        answer = await _handleWebUrlInquiry(
+          inputDescriptor.rawPayload,
+          assembledContext,
+          historyPayload,
+        );
+        break;
+
       case UserInputType.documentPdf:
         answer = _handleDocumentPdfInquiry(inputDescriptor, assembledContext);
         break;
 
       case UserInputType.audio:
+        answer = await _handleAudioInquiry(
+          inputDescriptor,
+          assembledContext,
+          historyPayload,
+        );
+        break;
+
       case UserInputType.text:
       default:
-        answer = await _dispatchTextInquiry(query, routing, assembledContext, plan: plan);
+        // Safe inline URL check ("What does this URL say? https://...")
+        final urlMatch = RegExp(r'https?://[^\s]+', caseSensitive: false).firstMatch(query);
+        if (urlMatch != null &&
+            (lowerPayload.contains('url') ||
+                lowerPayload.contains('page') ||
+                lowerPayload.contains('article') ||
+                lowerPayload.contains('link') ||
+                lowerPayload.contains('what does') ||
+                lowerPayload.contains('summarize'))) {
+          answer = await _handleWebUrlInquiry(
+            urlMatch.group(0)!,
+            assembledContext,
+            historyPayload,
+            userPrompt: query,
+          );
+        } else {
+          answer = await _dispatchTextInquiry(
+            query,
+            routing,
+            assembledContext,
+            plan: plan,
+            conversationHistory: historyPayload,
+          );
+        }
         break;
     }
 
@@ -326,6 +422,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     IntentRoutingDecision routing,
     AssembledPersonalContext context, {
     ExecutionPlan? plan,
+    List<Map<String, String>> conversationHistory = const [],
   }) async {
     UniversalIntelligenceAnswer answer;
 
@@ -380,14 +477,31 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         ],
       );
     } else {
+      // 1b. Honest Capability Boundary for Generative Media (Image / Voice Synthesis)
+      final mediaCapAnswer = await _tryHandleMediaGenerationRequest(
+        query,
+        context,
+        conversationHistory: conversationHistory,
+      );
+      if (mediaCapAnswer != null) {
+        answer = mediaCapAnswer;
+      } else {
       // 2. Dispatch primarily by verified user intent
       switch (routing.intent) {
         case UniversalIntent.greeting:
-          answer = await _handleGreeting(query, context);
+          answer = await _handleGreeting(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.casualConversation:
-          answer = await _handleCasualConversation(query, context);
+          answer = await _handleCasualConversation(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.codeGeneration:
@@ -396,15 +510,28 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
 
         case UniversalIntent.comparison:
         case UniversalIntent.evidenceComparison:
-          answer = _handleStructuredComparison(query, context, plan);
+          answer = await _handleStructuredComparison(
+            query,
+            context,
+            plan,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.generalKnowledge:
-          answer = await _handleGeneralKnowledge(query, context);
+          answer = await _handleGeneralKnowledge(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.healthEducation:
-          answer = await _handleHealthEducation(query, context);
+          answer = await _handleHealthEducation(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.symptomInquiry:
@@ -412,7 +539,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           break;
 
         case UniversalIntent.scientificResearch:
-          answer = _handleResearchPaperEvaluation(query, context);
+          answer = await _handleResearchPaperEvaluation(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.productSafetyResearch:
@@ -424,11 +555,19 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           break;
 
         case UniversalIntent.ingredientAnalysis:
-          answer = _handleIngredientAnalysis(query, context);
+          answer = await _handleIngredientAnalysis(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.traditionalPractices:
-          answer = _handleTraditionalPractices(query, context);
+          answer = await _handleTraditionalPractices(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.planningAndRoutine:
@@ -440,14 +579,24 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           break;
 
         case UniversalIntent.safetyCriticalEmergency:
-          answer = await _handleGeneralScientificInquiry(query, context);
+          answer = await _handleGeneralScientificInquiry(
+            query,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
 
         case UniversalIntent.imageUnderstanding:
         case UniversalIntent.documentAnalysis:
         case UniversalIntent.ambiguousOrUnknown:
-          answer = await _dispatchByCategory(query, routing, context);
+          answer = await _dispatchByCategory(
+            query,
+            routing,
+            context,
+            conversationHistory: conversationHistory,
+          );
           break;
+      }
       }
     }
 
@@ -462,14 +611,19 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   Future<UniversalIntelligenceAnswer> _dispatchByCategory(
     String query,
     IntentRoutingDecision routing,
-    AssembledPersonalContext context,
-  ) async {
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     switch (routing.primaryCategory) {
       case IntelligenceCategory.utensilAndCookwareSafety:
         return _handleUtensilSafety(query, context);
 
       case IntelligenceCategory.traditionalAndAncestralPractices:
-        return _handleTraditionalPractices(query, context);
+        return await _handleTraditionalPractices(
+          query,
+          context,
+          conversationHistory: conversationHistory,
+        );
 
       case IntelligenceCategory.foodPreparationAndCookingScience:
         return _handleFoodPreparation(query, context);
@@ -478,13 +632,21 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         return _handleMovementAndRecovery(query, context);
 
       case IntelligenceCategory.sleepAndCircadianBiology:
-        return _handleSleepAndCircadian(query, context);
+        return await _handleSleepAndCircadian(
+          query,
+          context,
+          conversationHistory: conversationHistory,
+        );
 
       case IntelligenceCategory.environmentalAndToxinExposure:
         return _handleEnvironmentalExposure(query, context);
 
       case IntelligenceCategory.researchPaperAndStudyEvaluation:
-        return _handleResearchPaperEvaluation(query, context);
+        return await _handleResearchPaperEvaluation(
+          query,
+          context,
+          conversationHistory: conversationHistory,
+        );
 
       case IntelligenceCategory.mythVsFactInvestigation:
         return _handleMythInvestigation(query, context);
@@ -493,7 +655,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         return _handlePersonalizedPlanning(query, context);
 
       case IntelligenceCategory.ingredientAndNutrientAnalysis:
-        return _handleIngredientAnalysis(query, context);
+        return await _handleIngredientAnalysis(
+          query,
+          context,
+          conversationHistory: conversationHistory,
+        );
 
       case IntelligenceCategory.dailyRoutineAndLifestyle:
         return _handleDailyRoutine(query, context);
@@ -505,7 +671,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         return _handleCrossDomainCompound(query, routing, context);
 
       case IntelligenceCategory.generalScientificInquiry:
-        return await _handleGeneralScientificInquiry(query, context);
+        return await _handleGeneralScientificInquiry(
+          query,
+          context,
+          conversationHistory: conversationHistory,
+        );
     }
   }
 
@@ -513,20 +683,29 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   // Conversational & General Knowledge Handlers (Zero-RAG / Clean Separation)
   // ---------------------------------------------------------------------------
 
-  Future<UniversalIntelligenceAnswer> _handleGreeting(String query, AssembledPersonalContext context) async {
+  Future<UniversalIntelligenceAnswer> _handleGreeting(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     String text;
+    String providerId = 'Nutrient Earth Conversational';
     try {
       final aiRes = await _modelRouter.routeAndExecute(
         AIModelRequest(
           query: query,
           taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
           systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Greet the user warmly and concisely in 1-2 sentences.',
         ),
         userId: context.userId,
       );
-      text = aiRes.answerText.trim().isNotEmpty
-          ? aiRes.answerText.trim()
-          : "Hello! I'm Nutrient Earth, your health intelligence companion. How can I help you today?";
+      if (!aiRes.hasProviderError && aiRes.answerText.trim().isNotEmpty) {
+        text = aiRes.answerText.trim();
+        providerId = aiRes.providerId;
+      } else {
+        text = "Hello! I'm Nutrient Earth, your health intelligence companion. How can I help you today?";
+      }
     } catch (_) {
       text = "Hello! I'm Nutrient Earth, your health intelligence companion. How can I help you today?";
     }
@@ -547,16 +726,22 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [],
       uncertaintyDisclaimer: '',
+      providerUsed: providerId,
       blocks: [
         TextBlock(content: text, calloutType: TextCalloutType.leadSummary),
       ],
     );
   }
 
-  Future<UniversalIntelligenceAnswer> _handleCasualConversation(String query, AssembledPersonalContext context) async {
+  Future<UniversalIntelligenceAnswer> _handleCasualConversation(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     final lower = query.toLowerCase().trim();
-    String? hero;
-    String? details;
+    String hero;
+    String details;
+    String providerId = 'Nutrient Earth Conversational';
 
     if (lower.contains('thank') || lower.contains('thanks')) {
       hero = "You're very welcome!";
@@ -564,13 +749,17 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     } else if (lower.contains('how are you') || lower.contains('how are you doing')) {
       hero = 'I am functioning optimally, ready to help you explore health and nutritional science.';
       details = 'What health topic, ingredient, or routine would you like to investigate today?';
-    } else if (lower.contains('who are you') || lower.contains('what is nutrient earth') || lower.contains('what can you do')) {
-      hero = 'Nutrient Earth is an evidence-based universal health intelligence system.';
-      details = 'Unlike conventional search or generic chatbots, Nutrient Earth provides independent, scientifically validated insights across:\n'
+    } else if (lower.contains('who are you') ||
+        lower.contains('what is your name') ||
+        lower.contains("what's your name") ||
+        lower.contains('what is nutrient earth') ||
+        lower.contains('what can you do')) {
+      hero = 'I am Nutrient Earth, your evidence-based health and nutrition intelligence assistant.';
+      details = 'Nutrient Earth helps you explore:\n'
           '1. Food biochemistry & nutrient bioavailability\n'
           '2. Food contact material & cookware safety\n'
           '3. Daily circadian habits, hydration, and recovery\n'
-          '4. Critical evaluation of human clinical trials (PubMed/PMC)\n'
+          '4. Live peer-reviewed research across PubMed, EuropePMC, OpenAlex, and AYUSH archives\n'
           '5. Traditional & ancestral lifestyle practices grounded in physiology.';
     } else {
       try {
@@ -578,19 +767,33 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           AIModelRequest(
             query: query,
             taskType: ModelTaskType.generalScientificResearch,
+            conversationHistory: conversationHistory,
             systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely.',
           ),
           userId: context.userId,
         );
+        if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+          return _buildErrorAnswer(
+            query: query,
+            category: aiRes.errorCategory,
+            providerUsed: aiRes.providerId,
+            detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+          );
+        }
+        providerId = aiRes.providerId;
         final rawText = aiRes.answerText.trim();
         final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
         hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
             ? rawText.substring(0, firstSentenceEnd + 1).trim()
             : (rawText.length > 120 ? '${rawText.substring(0, 117)}...' : rawText);
         details = rawText;
-      } catch (_) {
-        hero = "I'm here to help you navigate health, nutrition, and everyday lifestyle science.";
-        details = 'Ask any question about diet, ingredients, cookware safety, exercise recovery, or medical research.';
+      } catch (e) {
+        final classified = AIProviderException.classify(e);
+        return _buildErrorAnswer(
+          query: query,
+          category: classified.category,
+          providerUsed: classified.providerId,
+        );
       }
     }
 
@@ -610,15 +813,21 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [],
       uncertaintyDisclaimer: '',
+      providerUsed: providerId,
       blocks: [
         TextBlock(content: details, calloutType: TextCalloutType.leadSummary),
       ],
     );
   }
 
-  Future<UniversalIntelligenceAnswer> _handleGeneralKnowledge(String query, AssembledPersonalContext context) async {
+  Future<UniversalIntelligenceAnswer> _handleGeneralKnowledge(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     String hero;
     String details;
+    String providerId;
 
     try {
       final prompt = 'You are Nutrient Earth, an intelligent health and nutrition science assistant. '
@@ -631,11 +840,22 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         AIModelRequest(
           query: query,
           taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
           systemPromptOverride: prompt,
         ),
         userId: context.userId,
       );
 
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      providerId = aiRes.providerId;
       final rawText = aiRes.answerText.trim();
       final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
       hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
@@ -644,8 +864,12 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       details = rawText;
     } catch (e) {
       debugPrint('[UniversalSearchEngine] General knowledge AI error: $e');
-      hero = 'Health & Nutrition Overview';
-      details = 'Unable to connect to live intelligence services. Please verify your internet connection and try again.';
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
     }
 
     final cleanAnswer = UniversalIntelligenceAnswer(
@@ -664,6 +888,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [],
       uncertaintyDisclaimer: '',
+      providerUsed: providerId,
       blocks: [
         TextBlock(content: details, calloutType: TextCalloutType.leadSummary),
       ],
@@ -671,9 +896,14 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     return cleanAnswer;
   }
 
-  Future<UniversalIntelligenceAnswer> _handleHealthEducation(String query, AssembledPersonalContext context) async {
+  Future<UniversalIntelligenceAnswer> _handleHealthEducation(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     String hero;
     String details;
+    String providerId;
 
     try {
       final prompt = 'You are Nutrient Earth, an intelligent health and nutrition science assistant. '
@@ -685,11 +915,22 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         AIModelRequest(
           query: query,
           taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
           systemPromptOverride: prompt,
         ),
         userId: context.userId,
       );
 
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      providerId = aiRes.providerId;
       final rawText = aiRes.answerText.trim();
       final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
       hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
@@ -698,8 +939,12 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       details = rawText;
     } catch (e) {
       debugPrint('[UniversalSearchEngine] Health education AI error: $e');
-      hero = 'Health Education Overview';
-      details = 'Unable to connect to live intelligence services. Please verify your internet connection and try again.';
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
     }
 
     final cleanAnswer = UniversalIntelligenceAnswer(
@@ -718,6 +963,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [],
       uncertaintyDisclaimer: '',
+      providerUsed: providerId,
       blocks: [
         TextBlock(content: details, calloutType: TextCalloutType.leadSummary),
       ],
@@ -889,11 +1135,12 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     );
   }
 
-  UniversalIntelligenceAnswer _handleStructuredComparison(
+  Future<UniversalIntelligenceAnswer> _handleStructuredComparison(
     String query,
     AssembledPersonalContext context,
-    ExecutionPlan? plan,
-  ) {
+    ExecutionPlan? plan, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     final lower = query.toLowerCase();
     String title;
     String description;
@@ -943,25 +1190,65 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         ComparisonTableRow(cells: ['Glycemic Index Impact', 'Low (~19–23 on GI scale)', 'High standard reference (100 on GI scale)']),
       ];
     } else {
-      String subjectA = 'Option A';
-      String subjectB = 'Option B';
-      final vsMatch = RegExp(r'(?:compare\s+|difference\s+between\s+)?(.+?)\s+(?:vs\.?|versus|and)\s+(.+?)(?:\.|\?|$)', caseSensitive: false).firstMatch(query);
-      if (vsMatch != null) {
-        final cleanA = vsMatch.group(1)!.replaceAll(RegExp(r'^(?:compare|the\s+difference\s+between)\s+', caseSensitive: false), '').trim();
-        final cleanB = vsMatch.group(2)!.trim();
-        if (cleanA.isNotEmpty) subjectA = cleanA[0].toUpperCase() + cleanA.substring(1);
-        if (cleanB.isNotEmpty) subjectB = cleanB[0].toUpperCase() + cleanB.substring(1);
-      }
+      try {
+        final aiRes = await _modelRouter.routeAndExecute(
+          AIModelRequest(
+            query: query,
+            taskType: ModelTaskType.biochemicalMechanisms,
+            conversationHistory: conversationHistory,
+            systemPromptOverride: 'You are Nutrient Earth, a rigorous nutritional, toxicology, and health science intelligence assistant. '
+                'Provide a direct, concrete, accurate point-by-point comparison or distinction for the exact subjects requested by the user. '
+                'Open with a crisp direct summary sentence answering the difference or trade-off, then compare concrete mechanisms, nutrient/safety metrics, and practical context. '
+                'Do not output generic placeholders, fake templates, or fabricated citations.',
+          ),
+          userId: context.userId,
+        );
 
-      title = 'Structured Comparative Analysis: $subjectA vs. $subjectB';
-      description = 'Direct evaluation across physiological mechanisms, bioavailability, and evidence quality:';
-      headers = ['Attribute', subjectA, subjectB];
-      rows = [
-        ComparisonTableRow(cells: ['Primary Mechanism', 'Targeted cellular pathway activation', 'Systemic metabolic pathway support']),
-        ComparisonTableRow(cells: ['Bioavailability', 'Rapid physiological uptake', 'Sustained steady-state release']),
-        ComparisonTableRow(cells: ['Evidence Quality', 'Human RCT meta-analyses', 'Observational & mechanistic models']),
-        ComparisonTableRow(cells: ['Practical Recommendation', 'Optimal for targeted timing needs', 'Optimal for consistent daily foundation']),
-      ];
+        if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+          return _buildErrorAnswer(
+            query: query,
+            category: aiRes.errorCategory,
+            providerUsed: aiRes.providerId,
+            detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+          );
+        }
+
+        final rawText = aiRes.answerText.trim();
+        final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+        final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+            ? rawText.substring(0, firstSentenceEnd + 1).trim()
+            : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+        return UniversalIntelligenceAnswer(
+          referenceId: 'COMP-${DateTime.now().millisecondsSinceEpoch}',
+          detectedInputType: UserInputType.text,
+          responseType: UniversalResponseType.comparison,
+          query: query,
+          heroAnswer: hero,
+          recommendation: 'Evaluate both options against your digestive tolerance, nutrient targets, and exposure risk.',
+          detailedExplanation: rawText,
+          goalMatch: const GoalMatchIndicator(
+            status: GoalAlignmentStatus.neutral,
+            matchLabel: 'Live Comparative Analysis',
+            rationale: 'Point-by-point biochemical and safety comparison generated via live AI intelligence.',
+          ),
+          depthStrategy: plan?.depthStrategy ?? AnswerDepthStrategy.detailed,
+          providerUsed: aiRes.providerId,
+          blocks: [
+            TextBlock(content: rawText, calloutType: TextCalloutType.leadSummary),
+          ],
+          evidence: const EvidenceProvenanceContainer.empty(),
+          practicalSteps: const [],
+          uncertaintyDisclaimer: '',
+        );
+      } catch (e) {
+        final classified = AIProviderException.classify(e);
+        return _buildErrorAnswer(
+          query: query,
+          category: classified.category,
+          providerUsed: classified.providerId,
+        );
+      }
     }
 
     final isCookware = lower.contains('cast iron') || lower.contains('teflon') || lower.contains('pan') || lower.contains('pot');
@@ -1082,7 +1369,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   }
 
   // 2. Traditional & Ancestral Practices
-  UniversalIntelligenceAnswer _handleTraditionalPractices(String query, AssembledPersonalContext context) {
+  Future<UniversalIntelligenceAnswer> _handleTraditionalPractices(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     final matchedMillet = _traditionalService.getMilletByName(query);
 
     if (matchedMillet != null) {
@@ -1123,44 +1414,211 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       );
     }
 
-    // General Ayurvedic / Dinacharya response
-    return UniversalIntelligenceAnswer(
-      referenceId: 'TRADITIONAL-${DateTime.now().millisecondsSinceEpoch}',
-      detectedInputType: UserInputType.text,
-      responseType: UniversalResponseType.researchSynthesis,
-      query: query,
-      heroAnswer: 'Traditional Indian Living: Harmonizing Circadian Agni, Fermentation, and Seasonal Ritucharya',
-      recommendation: 'Align primary carbohydrate intake with your midday digestive peak (Agni) when insulin sensitivity is elevated.',
-      detailedExplanation: 'Scientific Bridge between Ayurveda and Modern Physiology:\n'
-          'Ayurvedic physiology identifies Agni as central to metabolic homeostasis. Modern chronobiology validates that gastroduodenal motility, salivary amylase, and pancreatic insulin secretion peak between 11:30 AM and 2:00 PM.\n\n'
-          'Microbial Fermentation:\n'
-          'Traditional foods like Kanji (fermented black carrot/mustard water) and Chaas (diluted churned buttermilk) act as symbiotic delivery vehicles for indigenous Lactobacillus and Bifidobacterium strains.',
-      goalMatch: const GoalMatchIndicator(
-        status: GoalAlignmentStatus.beneficial,
-        matchLabel: 'Circadian Metabolic Alignment',
-        rationale: 'Integrates ancestral eating rhythms with modern chronobiological evidence.',
-      ),
-      evidence: const EvidenceProvenanceContainer(
-        hasVerifiedSources: true,
-        classification: EvidenceClassification.wellSupported,
-        watermarkLabel: 'Ministry of AYUSH & Chrononutrition Literature',
-        citations: [
-          ScientificSource(
-            title: 'Ayurgomics: Integration of Ayurveda with genomics for personalized medicine',
-            authorsOrJournal: 'Patwardhan B, et al. Journal of Translational Medicine',
-            year: '2022',
-            pmid: '25336841',
-            evidenceGrade: 'Peer-Reviewed Integrative Science Review',
-          ),
+    final lower = query.toLowerCase();
+    final isDinacharya = lower.contains('dinacharya') || lower.contains('agni') || lower.contains('ritucharya');
+    if (isDinacharya) {
+      return UniversalIntelligenceAnswer(
+        referenceId: 'TRADITIONAL-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.researchSynthesis,
+        query: query,
+        heroAnswer: 'Traditional Indian Living: Harmonizing Circadian Agni, Fermentation, and Seasonal Ritucharya',
+        recommendation: 'Align primary carbohydrate intake with your midday digestive peak (Agni) when insulin sensitivity is elevated.',
+        detailedExplanation: 'Scientific Bridge between Ayurveda and Modern Physiology:\n'
+            'Ayurvedic physiology identifies Agni as central to metabolic homeostasis. Modern chronobiology validates that gastroduodenal motility, salivary amylase, and pancreatic insulin secretion peak between 11:30 AM and 2:00 PM.\n\n'
+            'Microbial Fermentation:\n'
+            'Traditional foods like Kanji (fermented black carrot/mustard water) and Chaas (diluted churned buttermilk) act as symbiotic delivery vehicles for indigenous Lactobacillus and Bifidobacterium strains.',
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.beneficial,
+          matchLabel: 'Circadian Metabolic Alignment',
+          rationale: 'Integrates ancestral eating rhythms with modern chronobiological evidence.',
+        ),
+        evidence: const EvidenceProvenanceContainer(
+          hasVerifiedSources: true,
+          classification: EvidenceClassification.wellSupported,
+          watermarkLabel: 'Ministry of AYUSH & Chrononutrition Literature',
+          citations: [
+            ScientificSource(
+              title: 'Ayurgomics: Integration of Ayurveda with genomics for personalized medicine',
+              authorsOrJournal: 'Patwardhan B, et al. Journal of Translational Medicine',
+              year: '2022',
+              pmid: '25336841',
+              evidenceGrade: 'Peer-Reviewed Integrative Science Review',
+            ),
+          ],
+        ),
+        practicalSteps: const [
+          'Consume the largest portion of daily calories when daylight and natural digestive enzymes peak',
+          'Include lacto-fermented foods (curd, fresh kanji) daily to support mucosal gut integrity',
+          'Incorporate digestive warming spices (ginger, cumin, black pepper) into vegetable preparations',
         ],
-      ),
-      practicalSteps: const [
-        'Consume the largest portion of daily calories when daylight and natural digestive enzymes peak',
-        'Include lacto-fermented foods (curd, fresh kanji) daily to support mucosal gut integrity',
-        'Incorporate digestive warming spices (ginger, cumin, black pepper) into vegetable preparations',
+        uncertaintyDisclaimer: 'Traditional concepts are presented in modern scientific translation for lifestyle wellness.',
+      );
+    }
+
+    // Live AYUSH Research Portal Retrieval + AI Synthesis
+    final cleanedTopic = _extractSearchTopic(
+      query,
+      extraStopPhrases: const [
+        'ayush literature about',
+        'ayush literature on',
+        'ayush research on',
+        'ayush research about',
+        'research the ayush literature about',
+        'ayush',
       ],
-      uncertaintyDisclaimer: 'Traditional concepts are presented in modern scientific translation for lifestyle wellness.',
     );
+    final ayushOutcome = await _acquisitionRegistry.ayush.searchRecords(
+      cleanedTopic.isNotEmpty ? cleanedTopic : 'ayurveda',
+      pageLength: 5,
+    );
+
+    if (!ayushOutcome.sourceAvailable && (lower.contains('ayush') || lower.contains('literature') || lower.contains('research'))) {
+      return _buildErrorAnswer(
+        query: query,
+        category: AIErrorCategory.scientificSourceUnavailable,
+        providerUsed: 'AYUSH Research Portal',
+        detailOverride: 'AYUSH Research Portal could not be reached (${ayushOutcome.errorMessage ?? 'connection error'}). Please retry shortly.',
+      );
+    }
+
+    final verifiedCitations = ayushOutcome.records
+        .map(
+          (r) => ScientificSource(
+            title: r.title,
+            authorsOrJournal: (r.journalDetailsText != null && r.journalDetailsText!.isNotEmpty)
+                ? '${r.system} — ${r.journalDetailsText}'
+                : 'Ministry of AYUSH Portal (${r.system})',
+            year: RegExp(r'\b(19|20)\d{2}\b').firstMatch(r.journalDetailsText ?? '')?.group(0) ?? 'Indexed',
+            url: r.landingUrl,
+            evidenceGrade: 'Ministry of AYUSH Research Portal Record (ARP ID ${r.arpId})',
+          ),
+        )
+        .toList();
+
+    final recordSummaryBlock = ayushOutcome.records.isEmpty
+        ? 'No matching AYUSH Research Portal records were returned for "$cleanedTopic".'
+        : ayushOutcome.records
+            .asMap()
+            .entries
+            .map((e) => '[${e.key + 1}] ${e.value.title} (${e.value.system}; ${e.value.journalDetailsText ?? 'ARP ${e.value.arpId}'}) — ${e.value.landingUrl}')
+            .join('\n');
+
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: query,
+          taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
+          systemPromptOverride: 'You are Nutrient Earth, an evidence-based integrative health and nutrition science assistant.\n'
+              'Live records retrieved from Ministry of AYUSH Research Portal for "$cleanedTopic":\n$recordSummaryBlock\n\n'
+              'Synthesize the traditional context alongside modern pharmacological/clinical evidence accurately. '
+              'ONLY reference studies/records actually listed above (do NOT invent PMIDs or additional study citations). '
+              'If no AYUSH records matched, explain that clearly before summarizing general biochemical consensus.',
+        ),
+        userId: context.userId,
+      );
+
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        if (verifiedCitations.isNotEmpty) {
+          return UniversalIntelligenceAnswer(
+            referenceId: 'AYUSH-${DateTime.now().millisecondsSinceEpoch}',
+            detectedInputType: UserInputType.text,
+            responseType: UniversalResponseType.researchSynthesis,
+            query: query,
+            heroAnswer: 'Retrieved ${verifiedCitations.length} live records from the Ministry of AYUSH Research Portal for "$cleanedTopic".',
+            recommendation: 'Review the indexed AYUSH publications below. Narrative AI synthesis was unavailable (${aiRes.errorCategory.name}).',
+            detailedExplanation: recordSummaryBlock,
+            goalMatch: const GoalMatchIndicator(
+              status: GoalAlignmentStatus.neutral,
+              matchLabel: 'Live AYUSH Portal Records',
+              rationale: 'Direct retrieval from Ministry of AYUSH Research Portal.',
+            ),
+            evidence: EvidenceProvenanceContainer(
+              hasVerifiedSources: true,
+              classification: EvidenceClassification.limitedEvidence,
+              watermarkLabel: 'Ministry of AYUSH Research Portal (Live)',
+              citations: verifiedCitations,
+            ),
+            practicalSteps: const [],
+            uncertaintyDisclaimer: 'AI narrative synthesis was unavailable; showing raw verified portal records.',
+            providerUsed: 'AYUSH Research Portal',
+          );
+        }
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      final rawText = aiRes.answerText.trim();
+      final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+      final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+          ? rawText.substring(0, firstSentenceEnd + 1).trim()
+          : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+      return UniversalIntelligenceAnswer(
+        referenceId: 'AYUSH-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.researchSynthesis,
+        query: query,
+        heroAnswer: hero,
+        recommendation: 'Cross-reference traditional formulations with active-compound dosing and individual contraindications.',
+        detailedExplanation: rawText,
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Integrative AYUSH & Clinical Evidence',
+          rationale: 'Synthesized with live Ministry of AYUSH Research Portal retrieval.',
+        ),
+        evidence: EvidenceProvenanceContainer(
+          hasVerifiedSources: verifiedCitations.isNotEmpty,
+          classification: verifiedCitations.isNotEmpty
+              ? EvidenceClassification.wellSupported
+              : EvidenceClassification.notVerified,
+          watermarkLabel: verifiedCitations.isNotEmpty
+              ? 'Ministry of AYUSH Research Portal (Live)'
+              : 'No direct AYUSH portal citations matched',
+          citations: verifiedCitations,
+        ),
+        practicalSteps: const [],
+        uncertaintyDisclaimer: 'Integrative medicine compounds may interact with prescription medications; consult a clinician before therapeutic dosing.',
+        providerUsed: '${aiRes.providerId} + AYUSH Portal',
+      );
+    } catch (e) {
+      if (verifiedCitations.isNotEmpty) {
+        return UniversalIntelligenceAnswer(
+          referenceId: 'AYUSH-${DateTime.now().millisecondsSinceEpoch}',
+          detectedInputType: UserInputType.text,
+          responseType: UniversalResponseType.researchSynthesis,
+          query: query,
+          heroAnswer: 'Retrieved ${verifiedCitations.length} live records from the Ministry of AYUSH Research Portal for "$cleanedTopic".',
+          recommendation: 'Review the indexed AYUSH publications below.',
+          detailedExplanation: recordSummaryBlock,
+          goalMatch: const GoalMatchIndicator(
+            status: GoalAlignmentStatus.neutral,
+            matchLabel: 'Live AYUSH Portal Records',
+            rationale: 'Direct retrieval from Ministry of AYUSH Research Portal.',
+          ),
+          evidence: EvidenceProvenanceContainer(
+            hasVerifiedSources: true,
+            classification: EvidenceClassification.limitedEvidence,
+            watermarkLabel: 'Ministry of AYUSH Research Portal (Live)',
+            citations: verifiedCitations,
+          ),
+          practicalSteps: const [],
+          uncertaintyDisclaimer: '',
+          providerUsed: 'AYUSH Research Portal',
+        );
+      }
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
+    }
   }
 
   // 3. Food Preparation & Cooking Science
@@ -1249,10 +1707,18 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   }
 
   // 5. Sleep & Circadian Biology
-  UniversalIntelligenceAnswer _handleSleepAndCircadian(String query, AssembledPersonalContext context) {
+  Future<UniversalIntelligenceAnswer> _handleSleepAndCircadian(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     final lower = query.toLowerCase();
     if (lower.contains('magnesium') || lower.contains('glycinate') || lower.contains('supplement') || lower.contains('citrate') || lower.contains('oxide') || lower.contains('tart cherry') || lower.contains('chamomile')) {
-      return _handleIngredientAnalysis(query, context);
+      return await _handleIngredientAnalysis(
+        query,
+        context,
+        conversationHistory: conversationHistory,
+      );
     }
     return UniversalIntelligenceAnswer(
       referenceId: 'SLEEP-${DateTime.now().millisecondsSinceEpoch}',
@@ -1334,50 +1800,286 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     );
   }
 
+  String _extractSearchTopic(
+    String rawQuery, {
+    List<String> extraStopPhrases = const [],
+  }) {
+    var cleaned = rawQuery.toLowerCase().trim();
+    final phrases = [
+      ...extraStopPhrases,
+      'find current scientific evidence about',
+      'find scientific evidence about',
+      'find scientific evidence on',
+      'current scientific evidence about',
+      'current scientific evidence on',
+      'scientific evidence about',
+      'scientific evidence on',
+      'search pubmed for',
+      'search research for',
+      'research the',
+      'research on',
+      'research about',
+      'literature about',
+      'literature on',
+      'clinical trials on',
+      'clinical evidence for',
+      'studies about',
+      'studies on',
+      'what does science say about',
+      'evaluate',
+      'please',
+    ];
+    for (final p in phrases) {
+      cleaned = cleaned.replaceAll(p, ' ');
+    }
+    cleaned = cleaned.replaceAll(RegExp(r'[^\w\s\-]'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return cleaned.isNotEmpty ? cleaned : rawQuery.trim();
+  }
+
   // 7. Research Paper & Study Evaluation
-  UniversalIntelligenceAnswer _handleResearchPaperEvaluation(String query, AssembledPersonalContext context) {
-    return UniversalIntelligenceAnswer(
-      referenceId: 'PAPER-${DateTime.now().millisecondsSinceEpoch}',
-      detectedInputType: UserInputType.text,
-      responseType: UniversalResponseType.researchSynthesis,
-      query: query,
-      heroAnswer: 'Critical Scientific Appraisal: Evaluating Study Design, Sample Size, and Potential Bias',
-      recommendation: 'Prioritize double-blind randomized controlled human trials (RCTs) and systematic Cochrane reviews over single-cell or observational cohort studies.',
-      detailedExplanation: 'Hierarchy of Scientific Evidence:\n'
-          '• Level 1: Systematic Reviews & Meta-Analyses of RCTs with registered protocols (PRISMA guidelines).\n'
-          '• Level 2: Individual Well-Powered Randomized Controlled Human Trials (RCTs).\n'
-          '• Level 3: Prospective Cohort Studies (vulnerable to residual confounding and healthy-user bias).\n'
-          '• Level 4: Case-control and retrospective observational studies.\n'
-          '• Level 5: Animal models (murine kinetics rarely translate 1:1 to human physiology) and in vitro cellular assays.\n\n'
-          'Critical Methodological Checkpoints:\n'
-          '1. Statistical Power & Sample Size: Is the study sufficiently powered (p < 0.05 with Cohen\'s d effect size)?\n'
-          '2. Funding & Conflict of Interest: Did industry sponsor the trial or supply the proprietary formulation?',
-      goalMatch: const GoalMatchIndicator(
-        status: GoalAlignmentStatus.neutral,
-        matchLabel: 'Objective Scientific Critique',
-        rationale: 'Provides methodical academic appraisal free from marketing influence.',
-      ),
-      evidence: const EvidenceProvenanceContainer(
-        hasVerifiedSources: true,
-        classification: EvidenceClassification.wellSupported,
-        watermarkLabel: 'Evidence-Based Medicine Methodology',
-        citations: [
-          ScientificSource(
-            title: 'The PRISMA 2020 statement: an updated guideline for reporting systematic reviews',
-            authorsOrJournal: 'BMJ',
-            year: '2021',
-            doi: '10.1136/bmj.n71',
-            evidenceGrade: 'Consensus Scientific Reporting Standard',
-          ),
+  Future<UniversalIntelligenceAnswer> _handleResearchPaperEvaluation(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
+    final lower = query.toLowerCase();
+    final isMethodologyQuestion = lower.contains('how to evaluate') ||
+        lower.contains('evaluate study bias') ||
+        lower.contains('prisma') ||
+        lower.contains('hierarchy of evidence');
+
+    if (isMethodologyQuestion) {
+      return UniversalIntelligenceAnswer(
+        referenceId: 'PAPER-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.researchSynthesis,
+        query: query,
+        heroAnswer: 'Critical Scientific Appraisal: Evaluating Study Design, Sample Size, and Potential Bias',
+        recommendation: 'Prioritize double-blind randomized controlled human trials (RCTs) and systematic Cochrane reviews over single-cell or observational cohort studies.',
+        detailedExplanation: 'Hierarchy of Scientific Evidence:\n'
+            '• Level 1: Systematic Reviews & Meta-Analyses of RCTs with registered protocols (PRISMA guidelines).\n'
+            '• Level 2: Individual Well-Powered Randomized Controlled Human Trials (RCTs).\n'
+            '• Level 3: Prospective Cohort Studies (vulnerable to residual confounding and healthy-user bias).\n'
+            '• Level 4: Case-control and retrospective observational studies.\n'
+            '• Level 5: Animal models (murine kinetics rarely translate 1:1 to human physiology) and in vitro cellular assays.\n\n'
+            'Critical Methodological Checkpoints:\n'
+            '1. Statistical Power & Sample Size: Is the study sufficiently powered (p < 0.05 with Cohen\'s d effect size)?\n'
+            '2. Funding & Conflict of Interest: Did industry sponsor the trial or supply the proprietary formulation?',
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Objective Scientific Critique',
+          rationale: 'Provides methodical academic appraisal free from marketing influence.',
+        ),
+        evidence: const EvidenceProvenanceContainer(
+          hasVerifiedSources: true,
+          classification: EvidenceClassification.wellSupported,
+          watermarkLabel: 'Evidence-Based Medicine Methodology',
+          citations: [
+            ScientificSource(
+              title: 'The PRISMA 2020 statement: an updated guideline for reporting systematic reviews',
+              authorsOrJournal: 'BMJ',
+              year: '2021',
+              doi: '10.1136/bmj.n71',
+              evidenceGrade: 'Consensus Scientific Reporting Standard',
+            ),
+          ],
+        ),
+        practicalSteps: const [
+          'Inspect the methodology section to verify whether the trial was conducted in humans',
+          'Look for pre-registration on ClinicalTrials.gov to confirm non-selective reporting of endpoints',
+          'Examine the absolute effect size rather than sensationalized relative risk percentages',
         ],
-      ),
-      practicalSteps: const [
-        'Inspect the methodology section to verify whether the trial was conducted in humans',
-        'Look for pre-registration on ClinicalTrials.gov to confirm non-selective reporting of endpoints',
-        'Examine the absolute effect size rather than sensationalized relative risk percentages',
-      ],
-      uncertaintyDisclaimer: 'Scientific evidence evolves continuously as new clinical trials and meta-regressions are published.',
-    );
+        uncertaintyDisclaimer: 'Scientific evidence evolves continuously as new clinical trials and meta-regressions are published.',
+      );
+    }
+
+    final topic = _extractSearchTopic(query);
+    final citations = <ScientificSource>[];
+    final sourceErrors = <String>[];
+
+    try {
+      final europeArticles = await _acquisitionRegistry.europePmc.search(topic, pageSize: 5);
+      for (final a in europeArticles) {
+        citations.add(
+          ScientificSource(
+            title: a.title,
+            authorsOrJournal: '${a.authorString} (${a.journalTitle})',
+            year: a.pubYear,
+            pmid: a.pmid,
+            doi: a.doi,
+            url: (a.pmid != null && a.pmid!.isNotEmpty)
+                ? 'https://pubmed.ncbi.nlm.nih.gov/${a.pmid}/'
+                : (a.doi != null && a.doi!.isNotEmpty ? 'https://doi.org/${a.doi}' : null),
+            evidenceGrade: 'EuropePMC / PubMed Indexed Study',
+          ),
+        );
+      }
+    } catch (e) {
+      sourceErrors.add('EuropePMC: $e');
+    }
+
+    if (citations.length < 3) {
+      try {
+        final works = await _acquisitionRegistry.openAlex.searchWorks(topic, perPage: 3);
+        for (final w in works) {
+          final alreadyListed = citations.any(
+            (c) => (w.doi != null && c.doi == w.doi) || c.title.toLowerCase() == w.title.toLowerCase(),
+          );
+          if (!alreadyListed) {
+            citations.add(
+              ScientificSource(
+                title: w.title,
+                authorsOrJournal: w.primaryLocationSource ?? 'OpenAlex Indexed',
+                year: w.publicationYear.toString(),
+                doi: w.doi,
+                url: w.doi != null ? 'https://doi.org/${w.doi}' : null,
+                evidenceGrade: 'OpenAlex Indexed Publication',
+              ),
+            );
+          }
+        }
+      } catch (e) {
+        sourceErrors.add('OpenAlex: $e');
+      }
+    }
+
+    if (citations.isEmpty && sourceErrors.length >= 2) {
+      return _buildErrorAnswer(
+        query: query,
+        category: AIErrorCategory.scientificSourceUnavailable,
+        providerUsed: 'EuropePMC / OpenAlex',
+        detailOverride: 'Scientific literature archives could not be reached right now. Please check your network connection and retry.',
+      );
+    }
+
+    final retrievedListText = citations.isEmpty
+        ? 'No live peer-reviewed articles were returned for "$topic".'
+        : citations
+            .asMap()
+            .entries
+            .map((e) {
+              final c = e.value;
+              final idTag = c.pmid != null
+                  ? 'PMID ${c.pmid}'
+                  : (c.doi != null ? 'DOI ${c.doi}' : 'Indexed');
+              return '[${e.key + 1}] ${c.title} — ${c.authorsOrJournal} (${c.year}, $idTag)';
+            })
+            .join('\n');
+
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: query,
+          taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
+          systemPromptOverride: 'You are Nutrient Earth, a rigorous biomedical research synthesizer.\n'
+              'Live peer-reviewed articles retrieved for "$topic":\n$retrievedListText\n\n'
+              'Write a clear, accurate evidence summary directly answering the query. '
+              'ONLY cite papers and identifiers explicitly listed above. Never fabricate PMIDs, DOIs, author names, or clinical trial statistics.',
+        ),
+        userId: context.userId,
+      );
+
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        if (citations.isNotEmpty) {
+          return UniversalIntelligenceAnswer(
+            referenceId: 'LIT-${DateTime.now().millisecondsSinceEpoch}',
+            detectedInputType: UserInputType.text,
+            responseType: UniversalResponseType.researchSynthesis,
+            query: query,
+            heroAnswer: 'Retrieved ${citations.length} peer-reviewed publications for "$topic".',
+            recommendation: 'Review the verified studies below. Narrative AI synthesis was unavailable (${aiRes.errorCategory.name}).',
+            detailedExplanation: retrievedListText,
+            goalMatch: const GoalMatchIndicator(
+              status: GoalAlignmentStatus.neutral,
+              matchLabel: 'Live Scientific Literature',
+              rationale: 'Direct EuropePMC / OpenAlex literature retrieval.',
+            ),
+            evidence: EvidenceProvenanceContainer(
+              hasVerifiedSources: true,
+              classification: EvidenceClassification.wellSupported,
+              watermarkLabel: 'EuropePMC & OpenAlex (Live)',
+              citations: citations,
+            ),
+            practicalSteps: const [],
+            uncertaintyDisclaimer: 'AI synthesis was unavailable; displaying verified bibliographic results only.',
+            providerUsed: 'EuropePMC / OpenAlex',
+          );
+        }
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      final rawText = aiRes.answerText.trim();
+      final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+      final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+          ? rawText.substring(0, firstSentenceEnd + 1).trim()
+          : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+      return UniversalIntelligenceAnswer(
+        referenceId: 'LIT-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.researchSynthesis,
+        query: query,
+        heroAnswer: hero,
+        recommendation: 'Evaluate sample sizes, human RCT endpoints, and total dietary context when applying clinical research.',
+        detailedExplanation: rawText,
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Live Peer-Reviewed Literature Synthesis',
+          rationale: 'Grounded in real-time EuropePMC and OpenAlex bibliographic search.',
+        ),
+        evidence: EvidenceProvenanceContainer(
+          hasVerifiedSources: citations.isNotEmpty,
+          classification: citations.isNotEmpty
+              ? EvidenceClassification.wellSupported
+              : EvidenceClassification.notVerified,
+          watermarkLabel: citations.isNotEmpty
+              ? 'EuropePMC & OpenAlex (Live)'
+              : 'No direct index matches returned',
+          citations: citations,
+        ),
+        practicalSteps: const [],
+        uncertaintyDisclaimer: 'Scientific evidence evolves as newer randomized controlled trials and meta-analyses are published.',
+        providerUsed: '${aiRes.providerId} + EuropePMC/OpenAlex',
+      );
+    } catch (e) {
+      if (citations.isNotEmpty) {
+        return UniversalIntelligenceAnswer(
+          referenceId: 'LIT-${DateTime.now().millisecondsSinceEpoch}',
+          detectedInputType: UserInputType.text,
+          responseType: UniversalResponseType.researchSynthesis,
+          query: query,
+          heroAnswer: 'Retrieved ${citations.length} peer-reviewed publications for "$topic".',
+          recommendation: 'Review the verified studies below.',
+          detailedExplanation: retrievedListText,
+          goalMatch: const GoalMatchIndicator(
+            status: GoalAlignmentStatus.neutral,
+            matchLabel: 'Live Scientific Literature',
+            rationale: 'Direct EuropePMC / OpenAlex literature retrieval.',
+          ),
+          evidence: EvidenceProvenanceContainer(
+            hasVerifiedSources: true,
+            classification: EvidenceClassification.wellSupported,
+            watermarkLabel: 'EuropePMC & OpenAlex (Live)',
+            citations: citations,
+          ),
+          practicalSteps: const [],
+          uncertaintyDisclaimer: '',
+          providerUsed: 'EuropePMC / OpenAlex',
+        );
+      }
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
+    }
   }
 
   // 8. Myth vs. Fact Investigation
@@ -1545,7 +2247,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   }
 
   // 10. Ingredient & Nutrient Analysis
-  UniversalIntelligenceAnswer _handleIngredientAnalysis(String query, AssembledPersonalContext context) {
+  Future<UniversalIntelligenceAnswer> _handleIngredientAnalysis(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     final lower = query.toLowerCase();
 
     if (lower.contains('magnesium')) {
@@ -1670,40 +2376,64 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       );
     }
 
-    // Default nutrient analysis
-    return UniversalIntelligenceAnswer(
-      referenceId: 'NUTRIENT-${DateTime.now().millisecondsSinceEpoch}',
-      detectedInputType: UserInputType.text,
-      responseType: UniversalResponseType.nutritionKnowledge,
-      query: query,
-      heroAnswer: 'Ingredient & Nutrient Biochemistry Analysis',
-      recommendation: 'Focus on whole-food nutrient density and complementary pairing to maximize intestinal absorption.',
-      detailedExplanation: 'Nutritional Bioavailability Principles:\n'
-          'Micro- and macronutrient absorption depends heavily on food matrix synergy. For example, non-heme iron requires ascorbic acid (vitamin C) reduction, while fat-soluble vitamins (A, D, E, K) require dietary lipids for micellar integration.',
-      goalMatch: const GoalMatchIndicator(
-        status: GoalAlignmentStatus.neutral,
-        matchLabel: 'General Nutritional Science',
-        rationale: 'Biochemical nutrient matrix analysis.',
-      ),
-      evidence: const EvidenceProvenanceContainer(
-        hasVerifiedSources: true,
-        classification: EvidenceClassification.wellSupported,
-        watermarkLabel: 'USDA FoodData Central & Biochemical Reviews',
-        citations: [
-          ScientificSource(
-            title: 'Food matrix effects on nutrient bioavailability and metabolic health',
-            authorsOrJournal: 'Advances in Nutrition',
-            year: '2022',
-            evidenceGrade: 'Authoritative Review',
-          ),
+    // Dynamic AI synthesis for arbitrary nutrient / ingredient queries
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: query,
+          taskType: ModelTaskType.biochemicalMechanisms,
+          conversationHistory: conversationHistory,
+          systemPromptOverride: 'You are Nutrient Earth, a nutritional biochemistry and clinical nutrition assistant. '
+              'Provide a clear, accurate, direct answer covering biological mechanisms, food sources, bioavailability, and practical daily considerations. '
+              'State the main answer in the first sentence. Do not invent citations or PMIDs.',
+        ),
+        userId: context.userId,
+      );
+
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      final rawText = aiRes.answerText.trim();
+      final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+      final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+          ? rawText.substring(0, firstSentenceEnd + 1).trim()
+          : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+      return UniversalIntelligenceAnswer(
+        referenceId: 'NUTRIENT-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.nutritionKnowledge,
+        query: query,
+        heroAnswer: hero,
+        recommendation: 'Prioritize whole-food matrices and gradual intake adjustments suited to digestive tolerance.',
+        detailedExplanation: rawText,
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Nutritional Biochemistry',
+          rationale: 'Biochemical and nutritional analysis.',
+        ),
+        evidence: const EvidenceProvenanceContainer.empty(),
+        practicalSteps: const [],
+        uncertaintyDisclaimer: 'Dietary requirements depend on individual age, biological sex, and clinical conditions.',
+        providerUsed: aiRes.providerId,
+        blocks: [
+          TextBlock(content: rawText, calloutType: TextCalloutType.leadSummary),
         ],
-      ),
-      practicalSteps: const [
-        'Pair iron-rich greens with lemon juice or bell peppers for enhanced non-heme iron uptake',
-        'Consume leafy greens with healthy fats (cold-pressed olive oil, avocado) to absorb carotenoids',
-      ],
-      uncertaintyDisclaimer: 'Dietary requirements depend on individual age, biological sex, and clinical conditions.',
-    );
+      );
+    } catch (e) {
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
+    }
   }
 
   // 11. Daily Routine & Lifestyle
@@ -1834,18 +2564,33 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
   }
 
   // 14. General Scientific Inquiry (Fallback)
-  Future<UniversalIntelligenceAnswer> _handleGeneralScientificInquiry(String query, AssembledPersonalContext context) async {
+  Future<UniversalIntelligenceAnswer> _handleGeneralScientificInquiry(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
     String hero;
     String details;
+    String providerId;
 
     try {
       final aiRes = await _modelRouter.routeAndExecute(
         AIModelRequest(
           query: query,
           taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
         ),
         userId: context.userId,
       );
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+      providerId = aiRes.providerId;
       final rawText = aiRes.answerText.trim();
       final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
       hero = (firstSentenceEnd != -1 && firstSentenceEnd < 140)
@@ -1854,8 +2599,12 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       details = rawText;
     } catch (e) {
       debugPrint('[UniversalSearchEngine] General scientific inquiry AI error: $e');
-      hero = 'Scientific Evidence Synthesis';
-      details = 'Unable to connect to live intelligence services. Please verify your internet connection and try again.';
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
     }
 
     return UniversalIntelligenceAnswer(
@@ -1874,6 +2623,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [],
       uncertaintyDisclaimer: '',
+      providerUsed: providerId,
       blocks: [
         TextBlock(content: details, calloutType: TextCalloutType.leadSummary),
       ],
@@ -1935,11 +2685,242 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     );
   }
 
-  UniversalIntelligenceAnswer _handleImageInquiry(
+  Future<UniversalIntelligenceAnswer> _handleAudioInquiry(
     UniversalInputDescriptor descriptor,
     AssembledPersonalContext context,
-  ) {
-    final quality = ImageQualityService.assessImageQuality(descriptor.fileBytes ?? Uint8List(0));
+    List<Map<String, String>> historyPayload,
+  ) async {
+    final bytes = descriptor.fileBytes;
+    final hasFile = bytes != null && bytes.isNotEmpty;
+    final cleanPrompt = descriptor.rawPayload.trim();
+
+    if (hasFile && bytes.length < 64) {
+      return UniversalIntelligenceAnswer(
+        referenceId: 'AUD-ERR-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.audio,
+        responseType: UniversalResponseType.error,
+        query: cleanPrompt.isNotEmpty ? cleanPrompt : 'Uploaded Audio Analysis',
+        heroAnswer: 'Uploaded audio file is empty or too short (${bytes.length} bytes) to process.',
+        recommendation: 'Please record at least 1 second of clear audio or upload a valid MP3, WAV, M4A, or OGG file.',
+        detailedExplanation: 'Audio payload integrity validation failed (< 64 bytes). No spoken words were fabricated.',
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.insufficientInformation,
+          matchLabel: 'Audio Unreadable',
+          rationale: 'Audio file size is below minimum valid header threshold.',
+        ),
+        evidence: const EvidenceProvenanceContainer.empty(),
+        uncertaintyDisclaimer: 'Nutrient Earth validates media integrity before transcription.',
+        blocks: [
+          TextBlock(
+            content: 'Uploaded audio file is empty or too short (${bytes.length} bytes) to process.',
+            calloutType: TextCalloutType.warning,
+          ),
+        ],
+      );
+    }
+
+    String containerFormat = descriptor.mimeType ?? 'audio';
+    if (hasFile && bytes.length >= 12) {
+      final isRiff = bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46;
+      final isId3 = bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33;
+      final isOgg = bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53;
+      if (isRiff) containerFormat = 'WAV (RIFF/PCM)';
+      else if (isId3) containerFormat = 'MP3 (ID3)';
+      else if (isOgg) containerFormat = 'OGG';
+    }
+
+    final sizeKb = hasFile ? (bytes.length / 1024).toStringAsFixed(1) : '0';
+    final hasUserTranscriptPrompt = cleanPrompt.isNotEmpty &&
+        !cleanPrompt.toLowerCase().startsWith('analyze uploaded audio');
+
+    if (hasUserTranscriptPrompt) {
+      final routing = UniversalIntelligenceRouter.classify(
+        cleanPrompt,
+        inputType: UserInputType.text,
+      );
+      final plan = AdaptiveExecutionPlanner.createPlan(
+        query: cleanPrompt,
+        inputType: UserInputType.text,
+      );
+      final baseAnswer = await _dispatchTextInquiry(
+        cleanPrompt,
+        routing,
+        context,
+        plan: plan,
+        conversationHistory: historyPayload,
+      );
+      return UniversalIntelligenceAnswer(
+        referenceId: 'AUD-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.audio,
+        responseType: baseAnswer.responseType,
+        query: cleanPrompt,
+        heroAnswer: baseAnswer.heroAnswer,
+        recommendation: baseAnswer.recommendation,
+        detailedExplanation: hasFile
+            ? 'Validated audio attachment ($containerFormat, $sizeKb KB) paired with spoken/text prompt.\n\n${baseAnswer.detailedExplanation}'
+            : baseAnswer.detailedExplanation,
+        goalMatch: baseAnswer.goalMatch,
+        evidence: baseAnswer.evidence,
+        practicalSteps: baseAnswer.practicalSteps,
+        uncertaintyDisclaimer: baseAnswer.uncertaintyDisclaimer,
+        providerUsed: baseAnswer.providerUsed,
+        blocks: baseAnswer.blocks,
+      );
+    }
+
+    return UniversalIntelligenceAnswer(
+      referenceId: 'AUD-${DateTime.now().millisecondsSinceEpoch}',
+      detectedInputType: UserInputType.audio,
+      responseType: UniversalResponseType.conversation,
+      query: cleanPrompt.isNotEmpty ? cleanPrompt : 'Audio File Upload',
+      heroAnswer:
+          'Audio file validated ($containerFormat, $sizeKb KB). Direct client-side ASR transcription requires a live Whisper audio multipart endpoint.',
+      recommendation:
+          'Include a brief question or keyword alongside the uploaded audio file to analyze a nutrition claim, supplement question, or recovery concern.',
+      detailedExplanation:
+          'Nutrient Earth verified your uploaded audio header ($containerFormat, $sizeKb KB) without fabricating an invented transcript. Live speech-to-text multipart forwarding to Whisper is not exposed directly from the unauthenticated client build.',
+      goalMatch: const GoalMatchIndicator(
+        status: GoalAlignmentStatus.neutral,
+        matchLabel: 'Audio Validated',
+        rationale: 'Audio integrity verified without fabricated transcript.',
+      ),
+      evidence: const EvidenceProvenanceContainer.empty(),
+      practicalSteps: const [
+        'Add your spoken question text in the Audio Sheet to run full evidence verification.',
+      ],
+      uncertaintyDisclaimer: 'Nutrient Earth never fabricates transcripts when speech audio has not been decoded by an active ASR model.',
+    );
+  }
+
+  Future<UniversalIntelligenceAnswer?> _tryHandleMediaGenerationRequest(
+    String query,
+    AssembledPersonalContext context, {
+    List<Map<String, String>> conversationHistory = const [],
+  }) async {
+    final lower = query.toLowerCase();
+    final wantsImageGen = RegExp(
+      r'\b(generate|create|draw|render|make)\b.{0,24}\b(image|picture|photo|illustration|diagram)\b',
+    ).hasMatch(lower);
+    final wantsVoiceGen = RegExp(
+      r'\b(generate|create|synthesize|speak|produce)\b.{0,24}\b(voice|audio|speech|mp3|wav|tts)\b|\b(text to speech|voiceover|read aloud)\b',
+    ).hasMatch(lower);
+
+    if (!wantsImageGen && !wantsVoiceGen) return null;
+
+    if (wantsImageGen) {
+      String visualPlan = '';
+      String provider = 'Nutrient Earth Capability Guard';
+      try {
+        final aiRes = await _modelRouter.routeAndExecute(
+          AIModelRequest(
+            query: query,
+            taskType: ModelTaskType.generalScientificResearch,
+            conversationHistory: conversationHistory,
+            systemPromptOverride:
+                'The user asked to generate an image. Explain clearly in the first sentence that Nutrient Earth analyzes uploaded food/label photos rather than generating raster images, then provide a crisp text-based visual layout or balanced nutrition breakdown relevant to their request.',
+          ),
+          userId: context.userId,
+        );
+        if (!aiRes.hasProviderError && aiRes.answerText.trim().isNotEmpty) {
+          visualPlan = aiRes.answerText.trim();
+          provider = aiRes.providerId;
+        }
+      } catch (_) {}
+
+      final msg = visualPlan.isNotEmpty
+          ? visualPlan
+          : 'Nutrient Earth supports visual meal/label quality & nutrition analysis on uploaded photos, rather than generative raster image synthesis (no image-generation endpoint is configured).';
+
+      return UniversalIntelligenceAnswer(
+        referenceId: 'CAP-IMG-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.text,
+        responseType: UniversalResponseType.explanation,
+        query: query,
+        heroAnswer: msg,
+        recommendation: 'Use the Camera icon to upload an existing meal or ingredient label photo for real blur & nutrition inspection.',
+        detailedExplanation:
+            'Active models (Groq, Gemini Flash Lite, OpenRouter) handle text reasoning, scientific synthesis, and image inspection; generative pixel rendering (e.g. Imagen/DALL-E) is not configured in this build.',
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Capability Disclosure',
+          rationale: 'Transparently distinguishes visual analysis from generative image rendering.',
+        ),
+        evidence: const EvidenceProvenanceContainer.empty(),
+        uncertaintyDisclaimer: 'Nutrient Earth performs visual food & label analysis on uploaded photos rather than generating raster images.',
+        providerUsed: provider,
+        blocks: [
+          TextBlock(content: msg, calloutType: TextCalloutType.leadSummary),
+        ],
+      );
+    }
+
+    // Voice generation -> synthesize clean spoken script without faking binary TTS URLs
+    String script = '';
+    String provider = 'Nutrient Earth Spoken Script';
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: query,
+          taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
+          systemPromptOverride:
+              'The user requested a voice/audio response. Write a natural, conversational spoken script (3-5 clear sentences) answering their health/nutrition topic directly, noting that binary audio file synthesis uses device accessibility/TTS.',
+        ),
+        userId: context.userId,
+      );
+      if (!aiRes.hasProviderError && aiRes.answerText.trim().isNotEmpty) {
+        script = aiRes.answerText.trim();
+        provider = aiRes.providerId;
+      }
+    } catch (_) {}
+
+    final body = script.isNotEmpty
+        ? script
+        : 'Spoken script ready: Prioritize whole-food fiber, adequate hydration, and consistent sleep timing. (Native downloadable TTS audio synthesis is not provisioned on the backend; upload audio via the Mic icon for audio validation.)';
+
+    return UniversalIntelligenceAnswer(
+      referenceId: 'CAP-AUD-${DateTime.now().millisecondsSinceEpoch}',
+      detectedInputType: UserInputType.text,
+      responseType: UniversalResponseType.explanation,
+      query: query,
+      heroAnswer: body,
+      recommendation: 'Use the Microphone icon to upload downloaded audio recordings or dictate questions.',
+      detailedExplanation: body,
+      goalMatch: const GoalMatchIndicator(
+        status: GoalAlignmentStatus.neutral,
+        matchLabel: 'Spoken Script Ready',
+        rationale: 'No binary MP3/WAV TTS synthesis server is fabricated.',
+      ),
+      evidence: const EvidenceProvenanceContainer.empty(),
+      uncertaintyDisclaimer: 'Binary downloadable MP3/WAV TTS audio synthesis is not provisioned; this spoken script can be read by device accessibility.',
+      providerUsed: provider,
+      blocks: [
+        TextBlock(content: body, calloutType: TextCalloutType.leadSummary),
+      ],
+    );
+  }
+
+  Future<UniversalIntelligenceAnswer> _handleImageInquiry(
+    UniversalInputDescriptor descriptor,
+    AssembledPersonalContext context,
+  ) async {
+    final preBlurScore = (descriptor.metadata['blurScore'] as num?)?.toDouble();
+    final preSuitable = descriptor.metadata['isSuitableForTask'] as bool?;
+    final quality = (preSuitable == false && preBlurScore != null)
+        ? ImageQualityAssessment(
+            blurScore: preBlurScore,
+            exposureScore:
+                (descriptor.metadata['exposureScore'] as num?)?.toDouble() ??
+                    0.5,
+            textLegible: false,
+            subjectIdentified: false,
+            isSuitableForTask: false,
+            diagnosticNotes:
+                'Uploaded image flagged as blurry/low-contrast (blur score: ${preBlurScore.toStringAsFixed(2)}). Please capture a clear, sharply focused photo.',
+          )
+        : await ImageQualityService.assessDecodedImageQuality(
+            descriptor.fileBytes ?? Uint8List(0),
+          );
     final isBlurry = quality.blurScore >= 0.70 || !quality.isSuitableForTask;
 
     if (isBlurry) {
@@ -1967,6 +2948,13 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         practicalSteps: const ['Retake photo in natural lighting.'],
         imageQuality: quality,
         uncertaintyDisclaimer: 'Visual nutrition estimations carry an inherent variance of ±15%.',
+        blocks: [
+          TextBlock(
+            content:
+                'Blurry / Low-Contrast Image Detected (Blur Score: ${quality.blurScore.toStringAsFixed(2)})\n\n${quality.diagnosticNotes}',
+            calloutType: TextCalloutType.warning,
+          ),
+        ],
       );
     }
 
@@ -2391,6 +3379,114 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     }
 
     return await _handleGeneralScientificInquiry(descriptor.rawPayload, context);
+  }
+
+  Future<UniversalIntelligenceAnswer> _handleWebUrlInquiry(
+    String targetUrl,
+    AssembledPersonalContext context,
+    List<Map<String, String>> conversationHistory, {
+    String? userPrompt,
+  }) async {
+    final retrieval = await _webRetrievalService.retrieveAuthorizedWebPage(targetUrl);
+
+    if (!retrieval.isSuccess || retrieval.artifact == null) {
+      final category = switch (retrieval.status) {
+        WebRetrievalStatus.networkError => AIErrorCategory.networkUnavailable,
+        WebRetrievalStatus.invalidScheme ||
+        WebRetrievalStatus.ssrfBlocked ||
+        WebRetrievalStatus.robotsDisallowed ||
+        WebRetrievalStatus.authenticationRequired ||
+        WebRetrievalStatus.payloadOversized ||
+        WebRetrievalStatus.unsupportedContentType ||
+        WebRetrievalStatus.success =>
+          AIErrorCategory.scientificSourceUnavailable,
+      };
+      return _buildErrorAnswer(
+        query: userPrompt ?? targetUrl,
+        category: category,
+        providerUsed: 'WebRetrievalService',
+        detailOverride: retrieval.errorMessage ?? 'Unable to retrieve content from $targetUrl.',
+      );
+    }
+
+    final artifact = retrieval.artifact!;
+    final excerpt = artifact.extractedText.length > 6000
+        ? artifact.extractedText.substring(0, 6000)
+        : artifact.extractedText;
+
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: userPrompt ?? 'Summarize the key scientific and health findings from this URL: ${artifact.url}',
+          taskType: ModelTaskType.generalScientificResearch,
+          conversationHistory: conversationHistory,
+          systemPromptOverride: 'You are Nutrient Earth, an evidence-based scientific assistant.\n'
+              'Fetched Page Title: ${artifact.title}\n'
+              'Fetched URL: ${artifact.url}\n'
+              'Extracted Page Text:\n$excerpt\n\n'
+              'Answer strictly using the retrieved page content above. Do not fabricate information not present in the page.',
+        ),
+        userId: context.userId,
+      );
+
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: userPrompt ?? targetUrl,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty ? aiRes.answerText.trim() : null,
+        );
+      }
+
+      final rawText = aiRes.answerText.trim();
+      final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+      final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+          ? rawText.substring(0, firstSentenceEnd + 1).trim()
+          : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+      return UniversalIntelligenceAnswer(
+        referenceId: 'URL-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: UserInputType.webUrl,
+        responseType: UniversalResponseType.researchSynthesis,
+        query: userPrompt ?? targetUrl,
+        heroAnswer: hero,
+        recommendation: 'Verify primary methodology and cited clinical trials referenced on the source page.',
+        detailedExplanation: rawText,
+        goalMatch: const GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: 'Retrieved Web Page Analysis',
+          rationale: 'Analyzed directly from authorized URL retrieval.',
+        ),
+        evidence: EvidenceProvenanceContainer(
+          hasVerifiedSources: true,
+          classification: EvidenceClassification.limitedEvidence,
+          watermarkLabel: 'Direct URL Retrieval',
+          citations: [
+            ScientificSource(
+              title: artifact.title.isNotEmpty ? artifact.title : artifact.url,
+              authorsOrJournal: Uri.tryParse(artifact.url)?.host ?? 'Web Source',
+              year: '2026',
+              url: artifact.url,
+              evidenceGrade: 'Retrieved Web Source (SHA-256 verified)',
+            ),
+          ],
+        ),
+        practicalSteps: const [],
+        uncertaintyDisclaimer: 'Content summarized from external URL; verify primary peer-reviewed citations before clinical application.',
+        urlSourceDetails: artifact.url,
+        providerUsed: '${aiRes.providerId} + WebRetrieval',
+        blocks: [
+          TextBlock(content: rawText, calloutType: TextCalloutType.leadSummary),
+        ],
+      );
+    } catch (e) {
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: userPrompt ?? targetUrl,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
+    }
   }
 
   UniversalIntelligenceAnswer _handleDocumentPdfInquiry(

@@ -1,33 +1,42 @@
 // ==============================================================================
-// Nutrient Earth — Intelligence Workspace Persistent Sidebar
+// Nutrient Earth — Intelligence Workspace Persistent Sidebar & Hamburger Drawer
 // Responsive, accessible left-sidebar and mobile drawer for:
 // - New Conversation initiation
-// - Universal Search (Ctrl+K)
-// - Conversation History (Pinned, Recent, Actions)
-// - Research Projects & Workspaces
-// - Saved Intelligence & Reports
-// - Connected Intelligence Telemetry Links
+// - Debounced Full-Text & Content Search (Conversations, Messages, Projects, Saved)
+// - Category Filtering & Multi-Label Categorization
+// - Conversation Lifecycle (Pin, Rename, Categorize, Archive, Restore, Delete)
+// - Research Projects & Saved Intelligence
+// - Live Connected Devices & Health Integration + Separate Environment Link
 // ==============================================================================
+
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/domain/health/health_data_types.dart';
 import '../../../../core/domain/workspace/workspace_models.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/workspace/workspace_repository.dart';
+import '../../../health_sync/presentation/widgets/health_sync_modal.dart';
+import '../../../health_sync/state/health_sync_state.dart';
 import '../../state/chat_stream_notifier.dart';
 
 class IntelligenceWorkspaceSidebar extends ConsumerStatefulWidget {
   final bool isDrawer;
   final VoidCallback? onToggleCollapse;
   final bool isCollapsed;
+  final bool navigateToWorkspaceOnSelect;
+  final VoidCallback? onProfileTap;
 
   const IntelligenceWorkspaceSidebar({
     super.key,
     this.isDrawer = false,
     this.onToggleCollapse,
     this.isCollapsed = false,
+    this.navigateToWorkspaceOnSelect = false,
+    this.onProfileTap,
   });
 
   @override
@@ -37,33 +46,120 @@ class IntelligenceWorkspaceSidebar extends ConsumerStatefulWidget {
 
 class _IntelligenceWorkspaceSidebarState
     extends ConsumerState<IntelligenceWorkspaceSidebar> {
+  static const int _pageSize = 30;
+  static const int _searchPageSize = 20;
+
   int _selectedWorkspaceTab = 0; // 0: Chats, 1: Projects, 2: Saved
+  String? _selectedCategory; // null = All
+  bool _showArchived = false;
+  int _conversationLimit = _pageSize;
+
   final TextEditingController _searchController = TextEditingController();
+  Timer? _searchDebounce;
+  int _searchSequence = 0;
   bool _isSearching = false;
-  List<UniversalSearchResult> _searchResults = [];
+  bool _isSearchLoading = false;
+  String? _searchError;
+  int _searchLimit = _searchPageSize;
+  List<UniversalSearchResult> _searchResults = const [];
 
   @override
   void dispose() {
+    _searchDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
   }
 
-  void _performSearch(String query) async {
-    final auth = ref.read(authServiceProvider);
-    final userId = auth.currentUser?.id ?? 'default_user';
-    if (query.trim().isEmpty) {
+  void _onSearchQueryChanged(String rawQuery) {
+    final trimmed = rawQuery.trim();
+    _searchDebounce?.cancel();
+
+    if (trimmed.isEmpty) {
+      ++_searchSequence;
       setState(() {
         _isSearching = false;
-        _searchResults = [];
+        _isSearchLoading = false;
+        _searchError = null;
+        _searchLimit = _searchPageSize;
+        _searchResults = const [];
       });
       return;
     }
 
-    setState(() => _isSearching = true);
+    setState(() {
+      _isSearching = true;
+      _isSearchLoading = true;
+      _searchError = null;
+    });
+
+    _searchDebounce = Timer(const Duration(milliseconds: 200), () {
+      _executeSearch(trimmed, resetLimit: true);
+    });
+  }
+
+  Future<void> _executeSearch(
+    String query, {
+    bool resetLimit = false,
+  }) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+
+    final requestSeq = ++_searchSequence;
+    if (resetLimit) {
+      _searchLimit = _searchPageSize;
+    }
+
+    final userId = ref.read(authServiceProvider).currentUser?.id ?? 'default_user';
     final repo = ref.read(workspaceRepositoryProvider);
-    final results = await repo.searchEverything(userId: userId, query: query);
-    if (mounted) {
-      setState(() => _searchResults = results);
+
+    try {
+      final results = await repo.searchEverything(
+        userId: userId,
+        query: clean,
+        includeArchived: _showArchived,
+        category: _selectedCategory,
+        limit: _searchLimit,
+        offset: 0,
+      );
+
+      if (!mounted || requestSeq != _searchSequence) return;
+      setState(() {
+        _isSearching = true;
+        _isSearchLoading = false;
+        _searchError = null;
+        _searchResults = results;
+      });
+    } catch (e) {
+      if (!mounted || requestSeq != _searchSequence) return;
+      setState(() {
+        _isSearchLoading = false;
+        _searchError = 'Search failed. Please retry.';
+      });
+    }
+  }
+
+  void _refreshConversationProviders(String userId) {
+    ref.invalidate(userConversationsProvider(userId));
+    ref.invalidate(filteredConversationsProvider);
+  }
+
+  void _openConversation(String conversationId) {
+    ref.read(chatStreamProvider.notifier).loadExistingConversation(conversationId);
+    if (widget.isDrawer && mounted) {
+      Navigator.of(context).pop();
+    }
+    if (widget.navigateToWorkspaceOnSelect && mounted) {
+      context.go('/workspace');
+    }
+  }
+
+  void _startNewConversation() {
+    ref.read(chatStreamProvider.notifier).startNewConversation();
+    if (widget.isDrawer && mounted) {
+      Navigator.of(context).pop();
+    }
+    if (widget.navigateToWorkspaceOnSelect && mounted) {
+      context.go('/workspace');
     }
   }
 
@@ -72,19 +168,27 @@ class _IntelligenceWorkspaceSidebarState
     final auth = ref.watch(authServiceProvider);
     final user = auth.currentUser;
     final userId = user?.id ?? 'default_user';
-    final chatState = ref.watch(chatStreamProvider);
+    final activeConversationId = ref.watch(
+      chatStreamProvider.select((s) => s.activeConversationId),
+    );
 
-    final conversationsAsync = ref.watch(userConversationsProvider(userId));
+    final filter = DrawerConversationFilter(
+      userId: userId,
+      category: _selectedCategory,
+      archivedOnly: _showArchived,
+      limit: _conversationLimit,
+    );
+
+    final convsAsync = ref.watch(filteredConversationsProvider(filter));
     final projectsAsync = ref.watch(userProjectsProvider(userId));
     final savedAsync = ref.watch(userSavedItemsProvider(userId));
 
-    final theme = Theme.of(context);
     final isCompact = widget.isCollapsed && !widget.isDrawer;
 
     return Container(
-      width: isCompact ? 72 : 300,
+      width: isCompact ? 72 : 308,
       decoration: BoxDecoration(
-        color: const Color(0xFFF7F5F0), // Refined warm cream
+        color: const Color(0xFFF7F5F0),
         border: Border(
           right: BorderSide(
             color: const Color(0xFF00251D).withOpacity(0.08),
@@ -95,41 +199,35 @@ class _IntelligenceWorkspaceSidebarState
       child: SafeArea(
         child: Column(
           children: [
-            // 1. Top Header & Brand Anchor
             _buildHeader(isCompact),
-
-            // 2. Action Controls: New Conversation & Search
             if (!isCompact) ...[
               _buildPrimaryActions(userId),
               const SizedBox(height: 8),
               _buildWorkspaceTabBar(),
+              if (_selectedWorkspaceTab == 0) ...[
+                const SizedBox(height: 8),
+                _buildCategoryFilterRow(),
+              ],
             ] else ...[
               _buildCompactActions(),
             ],
-
-            const Divider(height: 16, color: Color(0x1400251D)),
-
-            // 3. Main Workspace Content Area
+            const Divider(height: 12, color: Color(0x1400251D)),
             Expanded(
               child: _isSearching && !isCompact
                   ? _buildSearchResultsList()
                   : isCompact
                       ? _buildCompactIconList()
                       : _buildSelectedTabContent(
-                          conversationsAsync,
+                          convsAsync,
                           projectsAsync,
                           savedAsync,
-                          chatState.activeConversationId,
+                          activeConversationId,
                           userId,
+                          filter,
                         ),
             ),
-
-            const Divider(height: 16, color: Color(0x1400251D)),
-
-            // 4. Connected Intelligence Quick Links
+            const Divider(height: 12, color: Color(0x1400251D)),
             if (!isCompact) _buildConnectedIntelligenceSection(),
-
-            // 5. User Account & Control Centre Anchor
             _buildAccountFooter(user?.email, isCompact),
           ],
         ),
@@ -147,47 +245,61 @@ class _IntelligenceWorkspaceSidebarState
         mainAxisAlignment:
             isCompact ? MainAxisAlignment.center : MainAxisAlignment.spaceBetween,
         children: [
-          Row(
-            children: [
-              Container(
-                width: 32,
-                height: 32,
-                decoration: const BoxDecoration(
-                  color: Color(0xFF00251D),
-                  shape: BoxShape.circle,
-                ),
-                child: const Center(
-                  child: Text(
-                    'NE',
-                    style: TextStyle(
-                      color: Color(0xFFB8EADA),
-                      fontWeight: FontWeight.bold,
-                      fontSize: 12,
-                      letterSpacing: 0.5,
+          Expanded(
+            child: Row(
+              mainAxisAlignment:
+                  isCompact ? MainAxisAlignment.center : MainAxisAlignment.start,
+              children: [
+                Container(
+                  width: 32,
+                  height: 32,
+                  decoration: const BoxDecoration(
+                    color: Color(0xFF00251D),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Center(
+                    child: Text(
+                      'NE',
+                      style: TextStyle(
+                        color: Color(0xFFB8EADA),
+                        fontWeight: FontWeight.bold,
+                        fontSize: 12,
+                        letterSpacing: 0.5,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (!isCompact) ...[
-                const SizedBox(width: 10),
-                const Text(
-                  'Nutrient Earth',
-                  style: TextStyle(
-                    fontFamily: 'serif',
-                    fontSize: 16,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF00251D),
-                    letterSpacing: -0.2,
+                if (!isCompact) ...[
+                  const SizedBox(width: 10),
+                  const Flexible(
+                    child: Text(
+                      'Nutrient Earth',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontFamily: 'serif',
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: Color(0xFF00251D),
+                        letterSpacing: -0.2,
+                      ),
+                    ),
                   ),
-                ),
+                ],
               ],
-            ],
+            ),
           ),
           if (!isCompact && widget.onToggleCollapse != null)
             IconButton(
               icon: const Icon(Icons.menu_open, size: 20, color: Color(0xFF38675A)),
               tooltip: 'Collapse sidebar',
               onPressed: widget.onToggleCollapse,
+            )
+          else if (!isCompact && widget.isDrawer)
+            IconButton(
+              icon: const Icon(Icons.close, size: 20, color: Color(0xFF38675A)),
+              tooltip: 'Close menu',
+              onPressed: () => Navigator.of(context).pop(),
             ),
         ],
       ),
@@ -199,7 +311,6 @@ class _IntelligenceWorkspaceSidebarState
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Column(
         children: [
-          // New Conversation Button
           ElevatedButton.icon(
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF00251D),
@@ -215,14 +326,9 @@ class _IntelligenceWorkspaceSidebarState
               'New Conversation',
               style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
             ),
-            onPressed: () {
-              ref.read(chatStreamProvider.notifier).startNewConversation();
-              if (widget.isDrawer) Navigator.of(context).pop();
-            },
+            onPressed: _startNewConversation,
           ),
           const SizedBox(height: 8),
-
-          // Universal Search Field
           Container(
             height: 38,
             decoration: BoxDecoration(
@@ -230,29 +336,35 @@ class _IntelligenceWorkspaceSidebarState
               borderRadius: BorderRadius.circular(10),
               border: Border.all(color: const Color(0x1F00251D)),
             ),
-            child: TextField(
-              controller: _searchController,
-              onChanged: _performSearch,
-              style: const TextStyle(fontSize: 13, color: Color(0xFF00251D)),
-              decoration: InputDecoration(
-                hintText: 'Search workspace (Ctrl+K)...',
-                hintStyle: TextStyle(
-                  fontSize: 12,
-                  color: const Color(0xFF00251D).withOpacity(0.45),
-                ),
-                prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF38675A)),
-                suffixIcon: _searchController.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear, size: 16),
-                        onPressed: () {
-                          _searchController.clear();
-                          _performSearch('');
-                        },
-                      )
-                    : null,
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(vertical: 9),
-              ),
+            child: ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _searchController,
+              builder: (context, value, _) {
+                return TextField(
+                  controller: _searchController,
+                  onChanged: _onSearchQueryChanged,
+                  style: const TextStyle(fontSize: 13, color: Color(0xFF00251D)),
+                  decoration: InputDecoration(
+                    hintText: 'Search chats, messages & tags...',
+                    hintStyle: TextStyle(
+                      fontSize: 12,
+                      color: const Color(0xFF00251D).withOpacity(0.45),
+                    ),
+                    prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF38675A)),
+                    suffixIcon: value.text.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(Icons.clear, size: 16),
+                            tooltip: 'Clear search',
+                            onPressed: () {
+                              _searchController.clear();
+                              _onSearchQueryChanged('');
+                            },
+                          )
+                        : null,
+                    border: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                  ),
+                );
+              },
             ),
           ),
         ],
@@ -266,9 +378,7 @@ class _IntelligenceWorkspaceSidebarState
         IconButton(
           icon: const Icon(Icons.add_circle, color: Color(0xFF00251D), size: 28),
           tooltip: 'New Conversation',
-          onPressed: () {
-            ref.read(chatStreamProvider.notifier).startNewConversation();
-          },
+          onPressed: _startNewConversation,
         ),
         if (widget.onToggleCollapse != null)
           IconButton(
@@ -316,32 +426,87 @@ class _IntelligenceWorkspaceSidebarState
                       color: Colors.black.withOpacity(0.04),
                       blurRadius: 2,
                       offset: const Offset(0, 1),
-                    )
+                    ),
                   ]
                 : null,
           ),
           child: Center(
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  icon,
-                  size: 13,
-                  color: isSelected ? const Color(0xFF00251D) : const Color(0xFF38675A),
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 13,
                     color: isSelected ? const Color(0xFF00251D) : const Color(0xFF38675A),
                   ),
-                ),
-              ],
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                        color: isSelected ? const Color(0xFF00251D) : const Color(0xFF38675A),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildCategoryFilterRow() {
+    final categories = <String?>[null, ...WorkspaceCategory.all];
+    return SizedBox(
+      height: 30,
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        scrollDirection: Axis.horizontal,
+        itemCount: categories.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        itemBuilder: (context, index) {
+          final cat = categories[index];
+          final label = cat ?? 'All';
+          final isSelected = _selectedCategory == cat;
+          return ChoiceChip(
+            label: Text(
+              label,
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color: isSelected ? Colors.white : const Color(0xFF00251D),
+              ),
+            ),
+            selected: isSelected,
+            showCheckmark: false,
+            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            visualDensity: const VisualDensity(horizontal: -3, vertical: -4),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            selectedColor: const Color(0xFF00251D),
+            backgroundColor: const Color(0xFFEAF0EC),
+            side: BorderSide.none,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            onSelected: (_) {
+              setState(() {
+                _selectedCategory = cat;
+                _conversationLimit = _pageSize;
+              });
+              if (_isSearching && _searchController.text.trim().isNotEmpty) {
+                _executeSearch(_searchController.text, resetLimit: true);
+              }
+            },
+          );
+        },
       ),
     );
   }
@@ -352,25 +517,57 @@ class _IntelligenceWorkspaceSidebarState
     AsyncValue<List<WorkspaceSavedItem>> savedAsync,
     String activeId,
     String userId,
+    DrawerConversationFilter filter,
   ) {
     switch (_selectedWorkspaceTab) {
       case 0:
         return convsAsync.when(
           data: (items) => _buildConversationsList(items, activeId, userId),
           loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(child: Text('Error: $e', style: const TextStyle(fontSize: 11))),
+          error: (e, _) => Center(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'Unable to load conversations.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF00251D)),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: () => ref.invalidate(filteredConversationsProvider(filter)),
+                    icon: const Icon(Icons.refresh, size: 15),
+                    label: const Text('Retry'),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       case 1:
         return projectsAsync.when(
           data: (projects) => _buildProjectsList(projects, userId),
           loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(child: Text('Error: $e', style: const TextStyle(fontSize: 11))),
+          error: (e, _) => Center(
+            child: TextButton.icon(
+              onPressed: () => ref.invalidate(userProjectsProvider(userId)),
+              icon: const Icon(Icons.refresh, size: 15),
+              label: const Text('Retry projects'),
+            ),
+          ),
         );
       case 2:
         return savedAsync.when(
           data: (saved) => _buildSavedItemsList(saved, userId),
           loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(child: Text('Error: $e', style: const TextStyle(fontSize: 11))),
+          error: (e, _) => Center(
+            child: TextButton.icon(
+              onPressed: () => ref.invalidate(userSavedItemsProvider(userId)),
+              icon: const Icon(Icons.refresh, size: 15),
+              label: const Text('Retry saved items'),
+            ),
+          ),
         );
       default:
         return const SizedBox.shrink();
@@ -382,36 +579,104 @@ class _IntelligenceWorkspaceSidebarState
     String activeId,
     String userId,
   ) {
-    if (items.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Text(
-            'No conversations yet.\nStart a dialogue to explore your body intelligence.',
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 12,
-              color: const Color(0xFF00251D).withOpacity(0.5),
-              height: 1.4,
-            ),
-          ),
-        ),
-      );
-    }
-
     final pinned = items.where((c) => c.isPinned).toList();
     final recents = items.where((c) => !c.isPinned).toList();
+    final canLoadMore = items.length >= _conversationLimit;
 
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
-        if (pinned.isNotEmpty) ...[
-          _buildSectionHeader('PINNED'),
-          ...pinned.map((c) => _buildConversationTile(c, c.id == activeId, userId)),
-          const SizedBox(height: 8),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                _showArchived ? 'ARCHIVED CHATS' : 'CONVERSATIONS',
+                style: const TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.bold,
+                  color: Color(0xFF6B8E83),
+                  letterSpacing: 0.8,
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () {
+                  setState(() {
+                    _showArchived = !_showArchived;
+                    _conversationLimit = _pageSize;
+                  });
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _showArchived ? Icons.chat_bubble_outline : Icons.archive_outlined,
+                        size: 13,
+                        color: const Color(0xFF38675A),
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        _showArchived ? 'Active' : 'Archived',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF38675A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (items.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 28),
+            child: Text(
+              _showArchived
+                  ? 'No archived conversations.'
+                  : _selectedCategory != null
+                      ? 'No conversations in "$_selectedCategory".'
+                      : 'No conversations yet.\nStart a dialogue to explore your body intelligence.',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 12,
+                color: const Color(0xFF00251D).withOpacity(0.55),
+                height: 1.4,
+              ),
+            ),
+          )
+        else ...[
+          if (pinned.isNotEmpty) ...[
+            _buildSectionHeader('PINNED'),
+            ...pinned.map((c) => _buildConversationTile(c, c.id == activeId, userId)),
+            const SizedBox(height: 6),
+          ],
+          if (recents.isNotEmpty) ...[
+            if (pinned.isNotEmpty) _buildSectionHeader('RECENT'),
+            ...recents.map((c) => _buildConversationTile(c, c.id == activeId, userId)),
+          ],
+          if (canLoadMore)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: TextButton(
+                onPressed: () {
+                  setState(() {
+                    _conversationLimit += _pageSize;
+                  });
+                },
+                child: const Text(
+                  'Load more conversations',
+                  style: TextStyle(fontSize: 12, color: Color(0xFF38675A)),
+                ),
+              ),
+            ),
         ],
-        _buildSectionHeader('RECENT CONVERSATIONS'),
-        ...recents.map((c) => _buildConversationTile(c, c.id == activeId, userId)),
       ],
     );
   }
@@ -436,17 +701,29 @@ class _IntelligenceWorkspaceSidebarState
     bool isActive,
     String userId,
   ) {
+    final primaryCategory = conv.categories.isNotEmpty
+        ? conv.categories.first
+        : WorkspaceCategory.general;
+    final dateText = _formatRelativeDate(conv.lastActivityAt ?? conv.updatedAt);
+
     return Container(
       margin: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
         color: isActive ? const Color(0xFFEAF0EC) : Colors.transparent,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
+        border: isActive
+            ? Border.all(color: const Color(0xFF00251D).withOpacity(0.14))
+            : null,
       ),
       child: ListTile(
         dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 0),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         leading: Icon(
-          conv.isPinned ? Icons.push_pin : Icons.chat_bubble_outline,
+          conv.isArchived
+              ? Icons.inventory_2_outlined
+              : conv.isPinned
+                  ? Icons.push_pin
+                  : Icons.chat_bubble_outline,
           size: 15,
           color: isActive ? const Color(0xFF00251D) : const Color(0xFF38675A),
         ),
@@ -460,48 +737,96 @@ class _IntelligenceWorkspaceSidebarState
             color: const Color(0xFF00251D),
           ),
         ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Row(
+            children: [
+              Flexible(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE2EDE5),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                  child: Text(
+                    primaryCategory,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: Color(0xFF00251D),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  dateText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 10,
+                    color: Color(0xFF6B8E83),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
         trailing: PopupMenuButton<String>(
           icon: const Icon(Icons.more_horiz, size: 16, color: Color(0xFF6B8E83)),
+          tooltip: 'Conversation options',
           onSelected: (action) async {
-            final repo = ref.read(workspaceRepositoryProvider);
-            if (action == 'pin') {
-              await repo.updateConversation(
-                conversationId: conv.id,
-                isPinned: !conv.isPinned,
-              );
-              ref.refresh(userConversationsProvider(userId));
+            final notifier = ref.read(chatStreamProvider.notifier);
+            if (action == 'rename') {
+              await _promptRenameConversation(conv, userId);
+            } else if (action == 'categories') {
+              await _promptSelectCategories(conv, userId);
+            } else if (action == 'pin') {
+              await notifier.togglePinConversation(conv.id, !conv.isPinned);
+              _refreshConversationProviders(userId);
             } else if (action == 'archive') {
-              await repo.updateConversation(
-                conversationId: conv.id,
-                isArchived: true,
-              );
-              ref.refresh(userConversationsProvider(userId));
+              await notifier.archiveConversation(conv.id);
+              _refreshConversationProviders(userId);
+            } else if (action == 'restore') {
+              await notifier.restoreConversation(conv.id);
+              _refreshConversationProviders(userId);
             } else if (action == 'delete') {
-              await repo.deleteConversation(conv.id);
-              ref.refresh(userConversationsProvider(userId));
+              await _confirmDeleteConversation(conv, userId);
             }
           },
           itemBuilder: (context) => [
+            const PopupMenuItem(
+              value: 'rename',
+              child: Text('Rename'),
+            ),
+            const PopupMenuItem(
+              value: 'categories',
+              child: Text('Edit categories'),
+            ),
             PopupMenuItem(
               value: 'pin',
               child: Text(conv.isPinned ? 'Unpin' : 'Pin to top'),
             ),
-            const PopupMenuItem(
-              value: 'archive',
-              child: Text('Archive'),
-            ),
+            if (!conv.isArchived)
+              const PopupMenuItem(
+                value: 'archive',
+                child: Text('Archive'),
+              )
+            else
+              const PopupMenuItem(
+                value: 'restore',
+                child: Text('Restore to chats'),
+              ),
             const PopupMenuItem(
               value: 'delete',
               child: Text('Delete', style: TextStyle(color: Colors.red)),
             ),
           ],
         ),
-        onTap: () {
-          ref
-              .read(chatStreamNotifierProvider.notifier)
-              .loadExistingConversation(conv.id);
-          if (widget.isDrawer) Navigator.of(context).pop();
-        },
+        onTap: () => _openConversation(conv.id),
       ),
     );
   }
@@ -538,15 +863,28 @@ class _IntelligenceWorkspaceSidebarState
               ),
             ),
           ),
-        ...projects.map((p) => ListTile(
-              dense: true,
-              leading: Icon(Icons.folder, color: Color(int.parse(p.colorHex.replaceFirst('#', '0xFF'))), size: 18),
-              title: Text(p.name, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              subtitle: p.description != null ? Text(p.description!, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)) : null,
-              onTap: () {
-                // Filter workspace to this project
-              },
-            )),
+        ...projects.map(
+          (p) => ListTile(
+            dense: true,
+            leading: Icon(
+              Icons.folder,
+              color: Color(int.parse(p.colorHex.replaceFirst('#', '0xFF'))),
+              size: 18,
+            ),
+            title: Text(
+              p.name,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: p.description != null
+                ? Text(
+                    p.description!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 11),
+                  )
+                : null,
+          ),
+        ),
       ],
     );
   }
@@ -572,63 +910,205 @@ class _IntelligenceWorkspaceSidebarState
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
         _buildSectionHeader('SAVED INTELLIGENCE'),
-        ...saved.map((s) => ListTile(
-              dense: true,
-              leading: const Icon(Icons.bookmark, size: 16, color: Color(0xFF38675A)),
-              title: Text(s.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              subtitle: Text(s.contentSnippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
-              trailing: IconButton(
-                icon: const Icon(Icons.delete_outline, size: 16, color: Colors.grey),
-                onPressed: () async {
-                  await ref.read(workspaceRepositoryProvider).deleteSavedItem(s.id);
-                  ref.refresh(userSavedItemsProvider(userId));
-                },
-              ),
-            )),
+        ...saved.map(
+          (s) => ListTile(
+            dense: true,
+            leading: const Icon(Icons.bookmark, size: 16, color: Color(0xFF38675A)),
+            title: Text(
+              s.title,
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+            ),
+            subtitle: Text(
+              s.contentSnippet,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11),
+            ),
+            trailing: IconButton(
+              icon: const Icon(Icons.delete_outline, size: 16, color: Colors.grey),
+              onPressed: () async {
+                await ref.read(workspaceRepositoryProvider).deleteSavedItem(s.id);
+                ref.invalidate(userSavedItemsProvider(userId));
+              },
+            ),
+          ),
+        ),
       ],
     );
   }
 
   Widget _buildSearchResultsList() {
+    if (_isSearchLoading) {
+      return const Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(strokeWidth: 2, color: Color(0xFF00251D)),
+            SizedBox(height: 8),
+            Text(
+              'Searching conversations and messages...',
+              style: TextStyle(fontSize: 11, color: Color(0xFF38675A)),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_searchError != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                _searchError!,
+                style: const TextStyle(fontSize: 12, color: Color(0xFFBA1A1A)),
+                textAlign: TextAlign.center,
+              ),
+              const SizedBox(height: 8),
+              TextButton.icon(
+                onPressed: () => _executeSearch(_searchController.text, resetLimit: true),
+                icon: const Icon(Icons.refresh, size: 15),
+                label: const Text('Retry search'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
     if (_searchResults.isEmpty) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24.0),
           child: Text(
-            'No matching intelligence found.',
+            'No matching conversations or messages found.',
+            textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 12,
-              color: const Color(0xFF00251D).withOpacity(0.5),
+              color: const Color(0xFF00251D).withOpacity(0.55),
             ),
           ),
         ),
       );
     }
 
+    final canLoadMore = _searchResults.length >= _searchLimit;
+
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(horizontal: 10),
-      itemCount: _searchResults.length,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      itemCount: _searchResults.length + (canLoadMore ? 1 : 0),
       itemBuilder: (context, index) {
+        if (index >= _searchResults.length) {
+          return Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: TextButton(
+              onPressed: () {
+                setState(() {
+                  _searchLimit += _searchPageSize;
+                });
+                _executeSearch(_searchController.text, resetLimit: false);
+              },
+              child: const Text(
+                'Load more results',
+                style: TextStyle(fontSize: 12, color: Color(0xFF38675A)),
+              ),
+            ),
+          );
+        }
+
         final res = _searchResults[index];
+        final categoryLabel = res.categories.isNotEmpty ? res.categories.first : null;
+        final sourceTag = res.matchedSource == 'message_content'
+            ? 'Message match'
+            : res.matchedSource == 'category'
+                ? 'Category'
+                : res.matchedSource == 'title'
+                    ? 'Title'
+                    : null;
+
         return ListTile(
           dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           leading: Icon(
             res.sourceType == SearchResultSourceType.conversation
-                ? Icons.chat_bubble
+                ? (res.isPinned ? Icons.push_pin : Icons.chat_bubble)
                 : res.sourceType == SearchResultSourceType.project
                     ? Icons.folder
                     : Icons.bookmark,
             size: 16,
             color: const Color(0xFF38675A),
           ),
-          title: Text(res.title, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold)),
-          subtitle: Text(res.snippet, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 11)),
+          title: Text(
+            res.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+              color: Color(0xFF00251D),
+            ),
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (res.snippet.isNotEmpty)
+                Text(
+                  res.snippet,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 11, color: Color(0xFF414845)),
+                ),
+              const SizedBox(height: 3),
+              Wrap(
+                spacing: 6,
+                runSpacing: 2,
+                children: [
+                  if (categoryLabel != null)
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFE2EDE5),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        categoryLabel,
+                        style: const TextStyle(
+                          fontSize: 9.5,
+                          fontWeight: FontWeight.w600,
+                          color: Color(0xFF00251D),
+                        ),
+                      ),
+                    ),
+                  if (sourceTag != null)
+                    Text(
+                      sourceTag,
+                      style: const TextStyle(fontSize: 10, color: Color(0xFF38675A)),
+                    ),
+                  Text(
+                    _formatRelativeDate(res.createdAt),
+                    style: const TextStyle(fontSize: 10, color: Color(0xFF6B8E83)),
+                  ),
+                ],
+              ),
+            ],
+          ),
           onTap: () {
             if (res.sourceType == SearchResultSourceType.conversation) {
-              ref
-                  .read(chatStreamNotifierProvider.notifier)
-                  .loadExistingConversation(res.entityId);
-              if (widget.isDrawer) Navigator.of(context).pop();
+              _openConversation(res.entityId);
+            } else if (res.sourceType == SearchResultSourceType.project) {
+              setState(() {
+                _searchController.clear();
+                _isSearching = false;
+                _selectedWorkspaceTab = 1;
+              });
+            } else {
+              setState(() {
+                _searchController.clear();
+                _isSearching = false;
+                _selectedWorkspaceTab = 2;
+              });
             }
           },
         );
@@ -659,6 +1139,10 @@ class _IntelligenceWorkspaceSidebarState
   }
 
   Widget _buildConnectedIntelligenceSection() {
+    final healthState = ref.watch(healthSyncStateProvider);
+    final statusBadge = _formatHealthStatusBadge(healthState);
+    final platformSubtitle = _formatHealthPlatformSubtitle(healthState);
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
       child: Column(
@@ -666,57 +1150,151 @@ class _IntelligenceWorkspaceSidebarState
         children: [
           _buildSectionHeader('CONNECTED INTELLIGENCE'),
           const SizedBox(height: 4),
-          _buildTelemetryPill(
-            icon: Icons.devices_other,
-            label: 'My Connected Devices',
-            route: '/profile?tab=devices',
+          InkWell(
+            onTap: () => showHealthSyncModal(context),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  const Icon(Icons.watch_outlined, size: 16, color: Color(0xFF38675A)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Connected Devices & Health',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF00251D),
+                          ),
+                        ),
+                        Text(
+                          platformSubtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            color: Color(0xFF6B8E83),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE2EDE5),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      statusBadge,
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF00251D),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
-          _buildTelemetryPill(
-            icon: Icons.monitor_heart_outlined,
-            label: 'Health Data (HealthKit / Connect)',
-            route: '/profile?tab=health',
-          ),
-          _buildTelemetryPill(
-            icon: Icons.air_outlined,
-            label: 'Environment Monitoring (Open-Meteo)',
-            route: '/today',
+          InkWell(
+            onTap: () {
+              if (widget.isDrawer && mounted) {
+                Navigator.of(context).pop();
+              }
+              context.go('/today');
+            },
+            borderRadius: BorderRadius.circular(8),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.air_outlined, size: 16, color: Color(0xFF38675A)),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Environment Monitoring (Open-Meteo)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF00251D),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTelemetryPill({
-    required IconData icon,
-    required String label,
-    required String route,
-  }) {
-    return InkWell(
-      onTap: () => context.go(route),
-      borderRadius: BorderRadius.circular(8),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-        child: Row(
-          children: [
-            Icon(icon, size: 15, color: const Color(0xFF38675A)),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF00251D),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  String _formatHealthStatusBadge(HealthSyncStateModel s) {
+    switch (s.status) {
+      case HealthSyncStatus.synced:
+        return 'Synced';
+      case HealthSyncStatus.partiallyAvailable:
+        return 'Partial';
+      case HealthSyncStatus.paused:
+        return 'Paused';
+      case HealthSyncStatus.disconnected:
+        return 'Disconnected';
+      case HealthSyncStatus.authorizationUndetermined:
+        return 'Check Health';
+      case HealthSyncStatus.updateRequired:
+        return 'Update HC';
+      case HealthSyncStatus.syncing:
+      case HealthSyncStatus.checkingPermissions:
+      case HealthSyncStatus.requestingPermissions:
+        return 'Syncing';
+      case HealthSyncStatus.permissionDenied:
+        return 'Permission needed';
+      case HealthSyncStatus.unsupported:
+        return 'Mobile only';
+      case HealthSyncStatus.error:
+        return 'Issue';
+      case HealthSyncStatus.notConnected:
+      case HealthSyncStatus.idle:
+        return s.isSupported ? 'Ready' : 'Desktop/Web';
+    }
+  }
+
+  String _formatHealthPlatformSubtitle(HealthSyncStateModel s) {
+    if (!s.isSupported) {
+      return 'Android Health Connect / Apple HealthKit (unsupported here)';
+    }
+    if (s.isDisconnected) {
+      return 'Disconnected · tap to reconnect';
+    }
+    if (!s.syncEnabled || s.status == HealthSyncStatus.paused) {
+      return 'Sync paused · tap to resume';
+    }
+    if (s.lastSyncedAt != null) {
+      return '${s.activePlatformName} · ${_formatRelativeDate(s.lastSyncedAt!)}';
+    }
+    return s.activePlatformName == 'apple_healthkit'
+        ? 'Apple HealthKit & Watch'
+        : 'Health Connect & Wearables';
   }
 
   Widget _buildAccountFooter(String? email, bool isCompact) {
+    void handleProfileTap() {
+      if (widget.isDrawer && mounted) {
+        Navigator.of(context).pop();
+      }
+      if (widget.onProfileTap != null) {
+        widget.onProfileTap!();
+      } else {
+        context.go('/profile');
+      }
+    }
+
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: isCompact ? 8 : 14,
@@ -726,10 +1304,10 @@ class _IntelligenceWorkspaceSidebarState
           ? IconButton(
               icon: const Icon(Icons.person_outline, size: 22, color: Color(0xFF00251D)),
               tooltip: 'Account & Settings',
-              onPressed: () => context.go('/profile'),
+              onPressed: handleProfileTap,
             )
           : InkWell(
-              onTap: () => context.go('/profile'),
+              onTap: handleProfileTap,
               borderRadius: BorderRadius.circular(10),
               child: Container(
                 padding: const EdgeInsets.all(8),
@@ -745,7 +1323,7 @@ class _IntelligenceWorkspaceSidebarState
                       child: Text(
                         (email != null && email.isNotEmpty)
                             ? email[0].toUpperCase()
-                            : 'E',
+                            : 'N',
                         style: const TextStyle(
                           color: Colors.white,
                           fontSize: 12,
@@ -767,7 +1345,7 @@ class _IntelligenceWorkspaceSidebarState
                             ),
                           ),
                           Text(
-                            email ?? 'Signed in',
+                            email ?? 'Account Profile',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -786,40 +1364,233 @@ class _IntelligenceWorkspaceSidebarState
     );
   }
 
-  void _promptCreateProject(String userId) {
-    final nameController = TextEditingController();
-    showDialog(
+  Future<void> _promptRenameConversation(
+    WorkspaceConversation conv,
+    String userId,
+  ) async {
+    final newTitle = await showDialog<String>(
+      context: context,
+      builder: (_) => _TextInputDialog(
+        title: 'Rename Conversation',
+        initialValue: conv.title,
+        hintText: 'Enter conversation title',
+        submitLabel: 'Save',
+        maxLength: 80,
+      ),
+    );
+
+    if (newTitle != null && newTitle.isNotEmpty) {
+      await ref.read(chatStreamProvider.notifier).renameConversation(conv.id, newTitle);
+      _refreshConversationProviders(userId);
+    }
+  }
+
+  Future<void> _promptSelectCategories(
+    WorkspaceConversation conv,
+    String userId,
+  ) async {
+    final selected = List<String>.from(conv.categories);
+    final confirmed = await showDialog<List<String>>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (context, setDialogState) {
+          return AlertDialog(
+            title: const Text('Edit Categories', style: TextStyle(fontFamily: 'serif')),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Select up to 3 categories:',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF38675A)),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: WorkspaceCategory.all.map((cat) {
+                      final isChosen = selected.contains(cat);
+                      return FilterChip(
+                        label: Text(cat, style: const TextStyle(fontSize: 11.5)),
+                        selected: isChosen,
+                        selectedColor: const Color(0xFFE2EDE5),
+                        onSelected: (checked) {
+                          setDialogState(() {
+                            if (checked) {
+                              if (selected.length < 3 && !selected.contains(cat)) {
+                                selected.add(cat);
+                              }
+                            } else {
+                              selected.remove(cat);
+                            }
+                          });
+                        },
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xFF00251D),
+                  foregroundColor: Colors.white,
+                ),
+                onPressed: () => Navigator.of(ctx).pop(selected),
+                child: const Text('Apply'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
+    if (confirmed != null) {
+      await ref
+          .read(chatStreamProvider.notifier)
+          .updateConversationCategories(conv.id, confirmed);
+      _refreshConversationProviders(userId);
+    }
+  }
+
+  Future<void> _confirmDeleteConversation(
+    WorkspaceConversation conv,
+    String userId,
+  ) async {
+    final confirm = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Create Research Project', style: TextStyle(fontFamily: 'serif')),
-        content: TextField(
-          controller: nameController,
-          autofocus: true,
-          decoration: const InputDecoration(
-            hintText: 'e.g. Metabolic Health & Fiber Protocol',
-          ),
-        ),
+        title: const Text('Delete Conversation?'),
+        content: Text('Delete "${conv.title}"? This action cannot be undone.'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
+            onPressed: () => Navigator.of(ctx).pop(false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
-            style: ElevatedButton.styleFrom(backgroundColor: const Color(0xFF00251D)),
-            onPressed: () async {
-              if (nameController.text.trim().isNotEmpty) {
-                await ref.read(workspaceRepositoryProvider).createProject(
-                      userId: userId,
-                      name: nameController.text.trim(),
-                    );
-                ref.refresh(userProjectsProvider(userId));
-                if (mounted) Navigator.of(ctx).pop();
-              }
-            },
-            child: const Text('Create'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: const Text('Delete'),
           ),
         ],
       ),
+    );
+
+    if (confirm == true) {
+      await ref.read(chatStreamProvider.notifier).deleteConversation(conv.id);
+      _refreshConversationProviders(userId);
+    }
+  }
+
+  Future<void> _promptCreateProject(String userId) async {
+    final name = await showDialog<String>(
+      context: context,
+      builder: (_) => const _TextInputDialog(
+        title: 'Create Research Project',
+        initialValue: '',
+        hintText: 'e.g. Metabolic Health & Fiber Protocol',
+        submitLabel: 'Create',
+      ),
+    );
+
+    if (name != null && name.isNotEmpty) {
+      await ref.read(workspaceRepositoryProvider).createProject(
+            userId: userId,
+            name: name,
+          );
+      ref.invalidate(userProjectsProvider(userId));
+    }
+  }
+
+  static String _formatRelativeDate(DateTime dateTime) {
+    final now = DateTime.now();
+    final local = dateTime.toLocal();
+    final today = DateTime(now.year, now.month, now.day);
+    final date = DateTime(local.year, local.month, local.day);
+    final diffDays = today.difference(date).inDays;
+
+    if (diffDays <= 0) {
+      final hh = local.hour.toString().padLeft(2, '0');
+      final mm = local.minute.toString().padLeft(2, '0');
+      return 'Today · $hh:$mm';
+    }
+    if (diffDays == 1) return 'Yesterday';
+    if (diffDays < 7) return '${diffDays}d ago';
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'
+    ];
+    return '${months[local.month - 1]} ${local.day}';
+  }
+}
+
+class _TextInputDialog extends StatefulWidget {
+  final String title;
+  final String initialValue;
+  final String hintText;
+  final String submitLabel;
+  final int? maxLength;
+
+  const _TextInputDialog({
+    required this.title,
+    required this.initialValue,
+    required this.hintText,
+    required this.submitLabel,
+    this.maxLength,
+  });
+
+  @override
+  State<_TextInputDialog> createState() => _TextInputDialogState();
+}
+
+class _TextInputDialogState extends State<_TextInputDialog> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.initialValue);
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title, style: const TextStyle(fontFamily: 'serif')),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLength: widget.maxLength,
+        decoration: InputDecoration(hintText: widget.hintText),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF00251D),
+            foregroundColor: Colors.white,
+          ),
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.submitLabel),
+        ),
+      ],
     );
   }
 }

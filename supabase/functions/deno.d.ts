@@ -10,9 +10,12 @@ declare namespace Deno {
     delete(key: string): void;
     toObject(): Record<string, string>;
   }
-
-  export const env: Env;
 }
+
+declare const Deno: {
+  env: Deno.Env;
+  [key: string]: any;
+};
 
 declare module 'https://*' {
   const content: any;

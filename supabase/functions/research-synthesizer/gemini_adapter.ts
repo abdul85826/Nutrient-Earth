@@ -68,13 +68,13 @@ export class GeminiProviderAdapter {
   ) {
     this.apiKey = envOverrides?.apiKey ?? Deno.env.get('GEMINI_API_KEY') ?? '';
     this.baseUrl = 'https://generativelanguage.googleapis.com/v1beta/models';
-    this.defaultModel = envOverrides?.defaultModel ?? Deno.env.get('GEMINI_MODEL_ID') ?? 'gemini-2.0-flash';
+    this.defaultModel = envOverrides?.defaultModel ?? Deno.env.get('GEMINI_MODEL_ID') ?? 'gemini-3.5-flash-lite';
 
     this.config = {
       failureThreshold: customConfig?.failureThreshold ?? 3,
       cooldownPeriodMs: customConfig?.cooldownPeriodMs ?? 60000,
       timeoutMs: customConfig?.timeoutMs ?? 12000, // 12s for multimodal
-      maxRetries: customConfig?.maxRetries ?? 2,
+      maxRetries: customConfig?.maxRetries ?? 1,
     };
   }
 
@@ -290,8 +290,15 @@ Only include citations if the user asked for clinical studies or research papers
       parts.push({ text: textPrompt });
     }
 
+    const historyContents = Array.isArray(request.conversationHistory)
+      ? request.conversationHistory
+          .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
+          .slice(-6)
+          .map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.content.trim() }] }))
+      : [];
+
     const requestBody = {
-      contents: [{ parts }],
+      contents: [...historyContents, { role: 'user', parts }],
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: 2048,
@@ -328,7 +335,11 @@ Only include citations if the user asked for clinical studies or research papers
 
         if (!response.ok) {
           const errBody = await response.text().catch(() => '');
-          throw new Error(`Gemini HTTP ${response.status}: ${errBody.substring(0, 250)}`);
+          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
+          const err = new Error(`Gemini HTTP ${response.status}: ${errBody.substring(0, 250)}`);
+          (err as any).nonRetriable = nonRetriable;
+          (err as any).httpStatus = response.status;
+          throw err;
         }
 
         const data = await response.json();
@@ -345,6 +356,9 @@ Only include citations if the user asked for clinical studies or research papers
       } catch (err: unknown) {
         clearTimeout(timeoutId);
         lastError = err instanceof Error ? err : new Error(String(err));
+        if ((err as any)?.nonRetriable === true) {
+          break;
+        }
         if (attempts <= this.config.maxRetries) {
           await new Promise((r) => setTimeout(r, 600 * Math.pow(2, attempts - 1)));
         }

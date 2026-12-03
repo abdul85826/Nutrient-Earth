@@ -69,7 +69,7 @@
     <div class="h-16 px-4 flex items-center justify-between max-w-md mx-auto w-full">
       <div class="flex items-center gap-2"><button aria-label="Go back"
           class="w-10 h-10 flex items-center justify-center rounded-full text-on-surface hover:bg-surface-container transition-colors active:scale-95 flex-shrink-0"
-          onclick="history.back()" type="button"><span
+          onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button"><span
             class="material-symbols-outlined text-[22px]">arrow_back</span></button>
         <div class="flex items-center gap-2 flex-shrink-0">
           <div
@@ -265,7 +265,7 @@
           </button>
           <button
             class="w-full py-2.5 text-center font-headline text-[14px] font-semibold text-secondary hover:text-on-surface transition-colors active:scale-95"
-            onclick="history.back()" type="button">
+            onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button">
             Back
           </button>
         </div>

@@ -111,6 +111,7 @@ class SupabaseAuthService implements AuthService {
             captchaToken.isNotEmpty &&
             captchaToken != 'bypass_token' &&
             captchaToken != 'resend_request' &&
+            captchaToken != 'turnstile_web_bypass' &&
             captchaToken != 'cf_turnstile_auto_pass')
         ? captchaToken
         : null;
@@ -172,12 +173,14 @@ class SupabaseAuthService implements AuthService {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
 
-    // 1. Web or non-mobile desktop platforms: Use browser OAuth redirect with PKCE & prompt=select_account
+    // 1. Web or non-mobile desktop platforms: Use same-window browser OAuth redirect with PKCE & prompt=select_account
     if (kIsWeb || (defaultTargetPlatform != TargetPlatform.android && defaultTargetPlatform != TargetPlatform.iOS)) {
       final target = redirectTo ?? AppConfig.authCallbackUrl;
       return client.auth.signInWithOAuth(
         OAuthProvider.google,
         redirectTo: target,
+        authScreenLaunchMode:
+            kIsWeb ? LaunchMode.platformDefault : LaunchMode.externalApplication,
         queryParams: const {
           'prompt': 'select_account',
           'access_type': 'offline',

@@ -5,6 +5,34 @@
 
 import 'package:uuid/uuid.dart';
 
+class WorkspaceCategory {
+  WorkspaceCategory._();
+
+  static const String herbsAndRemedies = 'Herbs & Remedies';
+  static const String dietAndNutrition = 'Diet & Nutrition';
+  static const String sleepAndBiometrics = 'Sleep & Biometrics';
+  static const String exerciseAndFitness = 'Exercise & Fitness';
+  static const String healthEducation = 'Health Education';
+  static const String productsAndIngredients = 'Products & Ingredients';
+  static const String researchAndScience = 'Research & Science';
+  static const String environment = 'Environment';
+  static const String personalHealth = 'Personal Health';
+  static const String general = 'General';
+
+  static const List<String> all = [
+    herbsAndRemedies,
+    dietAndNutrition,
+    sleepAndBiometrics,
+    exerciseAndFitness,
+    healthEducation,
+    productsAndIngredients,
+    researchAndScience,
+    environment,
+    personalHealth,
+    general,
+  ];
+}
+
 enum SavedItemType {
   answer('answer', 'Saved Answer'),
   researchPaper('research_paper', 'Scientific Paper'),
@@ -31,69 +59,122 @@ class WorkspaceConversation {
   final String userId;
   final String title;
   final String? projectId;
+  final List<String> categories;
+  final bool isCategoryManual;
+  final bool isTitleManual;
+  final String? contextSummary;
+  final String? lastMessagePreview;
   final bool isPinned;
   final bool isArchived;
   final DateTime createdAt;
   final DateTime updatedAt;
+  final DateTime lastActivityAt;
 
   const WorkspaceConversation({
     required this.id,
     required this.userId,
     required this.title,
     this.projectId,
+    this.categories = const [WorkspaceCategory.general],
+    this.isCategoryManual = false,
+    this.isTitleManual = false,
+    this.contextSummary,
+    this.lastMessagePreview,
     this.isPinned = false,
     this.isArchived = false,
     required this.createdAt,
     required this.updatedAt,
-  });
+    DateTime? lastActivityAt,
+  }) : lastActivityAt = lastActivityAt ?? updatedAt;
+
+  String get primaryCategory =>
+      categories.isNotEmpty ? categories.first : WorkspaceCategory.general;
 
   factory WorkspaceConversation.create({
     required String userId,
     required String title,
+    String? id,
     String? projectId,
+    List<String> categories = const [WorkspaceCategory.general],
+    bool isCategoryManual = false,
+    bool isTitleManual = false,
+    String? contextSummary,
+    String? lastMessagePreview,
   }) {
     final now = DateTime.now().toUtc();
     return WorkspaceConversation(
-      id: const Uuid().v4(),
+      id: id ?? const Uuid().v4(),
       userId: userId,
       title: title,
       projectId: projectId,
+      categories: categories.isEmpty ? const [WorkspaceCategory.general] : categories,
+      isCategoryManual: isCategoryManual,
+      isTitleManual: isTitleManual,
+      contextSummary: contextSummary,
+      lastMessagePreview: lastMessagePreview,
       createdAt: now,
       updatedAt: now,
+      lastActivityAt: now,
     );
   }
 
   WorkspaceConversation copyWith({
     String? title,
     String? projectId,
+    List<String>? categories,
+    bool? isCategoryManual,
+    bool? isTitleManual,
+    String? contextSummary,
+    String? lastMessagePreview,
     bool? isPinned,
     bool? isArchived,
     DateTime? updatedAt,
+    DateTime? lastActivityAt,
   }) {
+    final nextUpdated = updatedAt ?? DateTime.now().toUtc();
     return WorkspaceConversation(
       id: id,
       userId: userId,
       title: title ?? this.title,
       projectId: projectId ?? this.projectId,
+      categories: categories ?? this.categories,
+      isCategoryManual: isCategoryManual ?? this.isCategoryManual,
+      isTitleManual: isTitleManual ?? this.isTitleManual,
+      contextSummary: contextSummary ?? this.contextSummary,
+      lastMessagePreview: lastMessagePreview ?? this.lastMessagePreview,
       isPinned: isPinned ?? this.isPinned,
       isArchived: isArchived ?? this.isArchived,
       createdAt: createdAt,
-      updatedAt: updatedAt ?? DateTime.now().toUtc(),
+      updatedAt: nextUpdated,
+      lastActivityAt: lastActivityAt ?? nextUpdated,
     );
   }
 
   factory WorkspaceConversation.fromJson(Map<String, dynamic> json) {
+    final rawCats = json['categories'];
+    final parsedCats = rawCats is List
+        ? rawCats.map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
+    final created = DateTime.tryParse(json['created_at'] as String? ?? '') ??
+        DateTime.now().toUtc();
+    final updated = DateTime.tryParse(json['updated_at'] as String? ?? '') ?? created;
+    final activity = DateTime.tryParse(json['last_activity_at'] as String? ?? '') ?? updated;
+
     return WorkspaceConversation(
       id: json['id'] as String? ?? const Uuid().v4(),
       userId: json['user_id'] as String? ?? '',
       title: json['title'] as String? ?? 'Untitled Conversation',
       projectId: json['project_id'] as String?,
+      categories: parsedCats.isEmpty ? const [WorkspaceCategory.general] : parsedCats,
+      isCategoryManual: json['is_category_manual'] as bool? ?? false,
+      isTitleManual: json['is_title_manual'] as bool? ?? false,
+      contextSummary: json['context_summary'] as String?,
+      lastMessagePreview: json['last_message_preview'] as String?,
       isPinned: json['is_pinned'] as bool? ?? false,
       isArchived: json['is_archived'] as bool? ?? false,
-      createdAt: DateTime.tryParse(json['created_at'] as String? ?? '') ??
-          DateTime.now().toUtc(),
-      updatedAt: DateTime.tryParse(json['updated_at'] as String? ?? '') ??
-          DateTime.now().toUtc(),
+      createdAt: created,
+      updatedAt: updated,
+      lastActivityAt: activity,
     );
   }
 
@@ -103,10 +184,16 @@ class WorkspaceConversation {
       'user_id': userId,
       'title': title,
       if (projectId != null) 'project_id': projectId,
+      'categories': categories,
+      'is_category_manual': isCategoryManual,
+      'is_title_manual': isTitleManual,
+      if (contextSummary != null) 'context_summary': contextSummary,
+      if (lastMessagePreview != null) 'last_message_preview': lastMessagePreview,
       'is_pinned': isPinned,
       'is_archived': isArchived,
       'created_at': createdAt.toIso8601String(),
       'updated_at': updatedAt.toIso8601String(),
+      'last_activity_at': lastActivityAt.toIso8601String(),
     };
   }
 }
@@ -276,6 +363,12 @@ class UniversalSearchResult {
   final SearchResultSourceType sourceType;
   final String entityId;
   final DateTime createdAt;
+  final List<String> categories;
+  final bool isPinned;
+  final bool isArchived;
+  final String? matchedMessageId;
+  final String? matchedSource;
+  final double relevanceScore;
 
   const UniversalSearchResult({
     required this.id,
@@ -284,5 +377,11 @@ class UniversalSearchResult {
     required this.sourceType,
     required this.entityId,
     required this.createdAt,
+    this.categories = const [WorkspaceCategory.general],
+    this.isPinned = false,
+    this.isArchived = false,
+    this.matchedMessageId,
+    this.matchedSource,
+    this.relevanceScore = 0.0,
   });
 }

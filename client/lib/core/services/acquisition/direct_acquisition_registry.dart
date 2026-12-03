@@ -12,6 +12,8 @@ import 'direct_openalex_client.dart';
 import 'direct_clinical_trials_client.dart';
 import 'direct_open_food_facts_client.dart';
 import 'direct_pubchem_client.dart';
+import 'direct_ayush_client.dart';
+import '../../config/app_config.dart';
 
 class DirectAcquisitionRegistry {
   final DirectPubmedClient pubmed;
@@ -20,6 +22,7 @@ class DirectAcquisitionRegistry {
   final DirectClinicalTrialsClient clinicalTrials;
   final DirectOpenFoodFactsClient openFoodFacts;
   final DirectPubchemClient pubchem;
+  final DirectAyushClient ayush;
 
   DirectAcquisitionRegistry({
     DirectPubmedClient? pubmed,
@@ -28,12 +31,20 @@ class DirectAcquisitionRegistry {
     DirectClinicalTrialsClient? clinicalTrials,
     DirectOpenFoodFactsClient? openFoodFacts,
     DirectPubchemClient? pubchem,
-  })  : pubmed = pubmed ?? DirectPubmedClient(),
+    DirectAyushClient? ayush,
+  })  : pubmed = pubmed ??
+            DirectPubmedClient(
+              apiKey: AppConfig.ncbiApiKey.isNotEmpty ? AppConfig.ncbiApiKey : null,
+            ),
         europePmc = europePmc ?? DirectEuropePmcClient(),
-        openAlex = openAlex ?? DirectOpenAlexClient(),
+        openAlex = openAlex ??
+            DirectOpenAlexClient(
+              mailto: AppConfig.openAlexEmail.isNotEmpty ? AppConfig.openAlexEmail : 'evidence@nutrientearth.org',
+            ),
         clinicalTrials = clinicalTrials ?? DirectClinicalTrialsClient(),
         openFoodFacts = openFoodFacts ?? DirectOpenFoodFactsClient(),
-        pubchem = pubchem ?? DirectPubchemClient();
+        pubchem = pubchem ?? DirectPubchemClient(),
+        ayush = ayush ?? DirectAyushClient();
 
   /// Search across biomedical literature sources (PubMed + Europe PMC + OpenAlex)
   Future<Map<String, dynamic>> searchMultiSourceLiterature(
@@ -73,6 +84,7 @@ class DirectAcquisitionRegistry {
     clinicalTrials.dispose();
     openFoodFacts.dispose();
     pubchem.dispose();
+    ayush.dispose();
   }
 }
 

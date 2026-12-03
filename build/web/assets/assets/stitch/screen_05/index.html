@@ -162,7 +162,7 @@
       <div class="flex items-center gap-2 min-w-0">
         <button aria-label="Go back"
           class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all flex-shrink-0"
-          onclick="history.back()" type="button">
+          onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button">
           <span class="material-symbols-outlined text-[22px]">arrow_back</span>
         </button>
         <div class="flex items-center gap-2 flex-shrink-0">
@@ -758,6 +758,25 @@
             summaryChips.appendChild(chip);
           });
           summaryCard.classList.remove('hidden');
+
+          // Adapt Screen 05 sections based on selected goals / integrated conditions
+          const goalsText = goals.join(' ').toLowerCase();
+          document.querySelectorAll('main section').forEach(section => {
+            const heading = section.querySelector('h2');
+            if (!heading) return;
+            const title = heading.textContent.toLowerCase();
+            const isRelevant =
+              ((goalsText.includes('diabetes') || goalsText.includes('blood sugar')) && (title.includes('urination') || title.includes('nerve') || title.includes('energy'))) ||
+              ((goalsText.includes('digest') || goalsText.includes('gut') || goalsText.includes('bloat') || goalsText.includes('liver')) && title.includes('digestive')) ||
+              ((goalsText.includes('energy') || goalsText.includes('fatigue') || goalsText.includes('sleep') || goalsText.includes('thyroid') || goalsText.includes('pcos')) && title.includes('energy')) ||
+              ((goalsText.includes('muscle') || goalsText.includes('joint') || goalsText.includes('endurance') || goalsText.includes('weight')) && title.includes('muscles'));
+            if (isRelevant && !heading.querySelector('.goal-match-tag')) {
+              const badge = document.createElement('span');
+              badge.className = 'goal-match-tag ml-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-secondary-container text-primary-container';
+              badge.textContent = 'Recommended for your focus';
+              heading.appendChild(badge);
+            }
+          });
         } else {
           summaryCard.classList.add('hidden');
         }

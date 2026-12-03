@@ -7,7 +7,7 @@
       min-height: max(884px, 100dvh);
     }
   </style>
-  </head><body class="bg-background font-body text-on-surface antialiased"><header class="fixed top-0 w-full z-50 pt-safe bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 px-4 flex items-center justify-between max-w-md mx-auto w-full"><div class="flex items-center gap-2 min-w-0"><button aria-label="Go back" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all flex-shrink-0" onclick="history.back()"><span class="material-symbols-outlined text-[22px]">arrow_back</span></button><div class="flex items-center gap-2 flex-shrink-0"><div class="w-8 h-8 rounded-full overflow-hidden bg-white flex items-center justify-center shadow-sm border border-[#E4E9E2] shrink-0"><img src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAklV1K_v4knjOwLbJoh_pRAANStgplLx1NeVh89hrrarAG_LmvxBvbLsJq0OOiiBNfScPEUyVBtRJ28-1q-EerVd09sBxe0P4PMYxtFAgAHz3ChcYXIQ5YqyRmWFgItrXf3Z86yufVluYXo6FoWa5JchGsjhzTNp3TbZYj93NTy-vKRx8XsA3oPYxd5-o9ZpbKfFPaIqQye8nwRxytpeRgugjeJ3Cu10Act8MCZK_HnNuKN-BBb1w" alt="Nutrient Earth Logo" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='/icons/Icon-192.png';"></div><span class="font-headline font-bold text-[15.5px] text-[#00251D] tracking-tight whitespace-nowrap">Nutrient Earth</span></div></div><div class="flex items-center gap-1.5 flex-shrink-0"><button aria-label="Dismiss flow" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container active:scale-95 transition-all" onclick="if(window.NEBridge){window.NEBridge.navigate('/today');}else{window.location.href='/today';}"><span class="material-symbols-outlined text-[20px]">close</span></button></div></div></header><main class="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen"><div class="flex flex-col w-full max-w-md mx-auto px-4 pb-10">
+  </head><body class="bg-background font-body text-on-surface antialiased"><header class="fixed top-0 w-full z-50 pt-safe bg-surface/80 backdrop-blur-xl shadow-[0_1px_8px_rgba(0,0,0,0.04)]"><div class="h-16 px-4 flex items-center justify-between max-w-md mx-auto w-full"><div class="flex items-center gap-2 min-w-0"><button aria-label="Go back" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface hover:bg-surface-container active:scale-95 transition-all flex-shrink-0" onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}"><span class="material-symbols-outlined text-[22px]">arrow_back</span></button><div class="flex items-center gap-2 flex-shrink-0"><div class="w-8 h-8 rounded-full overflow-hidden bg-white flex items-center justify-center shadow-sm border border-[#E4E9E2] shrink-0"><img src="https://lh3.googleusercontent.com/aida-public/AB6AXuCAklV1K_v4knjOwLbJoh_pRAANStgplLx1NeVh89hrrarAG_LmvxBvbLsJq0OOiiBNfScPEUyVBtRJ28-1q-EerVd09sBxe0P4PMYxtFAgAHz3ChcYXIQ5YqyRmWFgItrXf3Z86yufVluYXo6FoWa5JchGsjhzTNp3TbZYj93NTy-vKRx8XsA3oPYxd5-o9ZpbKfFPaIqQye8nwRxytpeRgugjeJ3Cu10Act8MCZK_HnNuKN-BBb1w" alt="Nutrient Earth Logo" class="w-full h-full object-cover" onerror="this.onerror=null; this.src='/icons/Icon-192.png';"></div><span class="font-headline font-bold text-[15.5px] text-[#00251D] tracking-tight whitespace-nowrap">Nutrient Earth</span></div></div><div class="flex items-center gap-1.5 flex-shrink-0"><button aria-label="Dismiss flow" class="w-10 h-10 rounded-full flex items-center justify-center text-on-surface-variant hover:text-on-surface hover:bg-surface-container active:scale-95 transition-all" onclick="if(window.NEBridge){window.NEBridge.navigate('/today');}else{window.location.href='/today';}"><span class="material-symbols-outlined text-[20px]">close</span></button></div></div></header><main class="flex flex-col relative w-full pt-16 pb-safe bg-surface min-h-screen"><div class="flex flex-col w-full max-w-md mx-auto px-4 pb-10">
 <!-- Stage & Progress Indicators -->
 <div class="flex flex-col gap-2.5 pt-4 pb-2">
 <div class="flex items-center justify-end">
@@ -179,7 +179,7 @@
 <button class="h-11 px-4 text-xs font-semibold tracking-wide text-secondary hover:text-primary-container transition-colors rounded-lg flex items-center justify-center" type="button">
         Skip this step for now
       </button>
-<button class="h-10 px-4 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1.5 rounded-lg" onclick="history.back()" type="button">
+<button class="h-10 px-4 text-xs font-medium text-on-surface-variant hover:text-on-surface transition-colors flex items-center gap-1.5 rounded-lg" onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}" type="button">
 <span class="material-symbols-outlined text-[16px]">arrow_back</span>
 <span>Back to Body Measurements</span>
 </button>
@@ -261,9 +261,38 @@
     if (backBtn) {
       backBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        window.NEBridge.navigate('/onboarding/body-measurements');
+        window.NEBridge.send('GO_BACK');
       });
     }
+
+    // Hydrate selected goals/concerns from query params so prior selections match seamlessly
+    try {
+      var initParams = new URLSearchParams(window.location.search);
+      var incomingConcerns = (initParams.get('concerns') || '') + ',' + (initParams.get('goals') || '');
+      var lowerIncoming = incomingConcerns.toLowerCase();
+      if (lowerIncoming.trim().length > 1) {
+        document.querySelectorAll('.concern-card').forEach(function(card) {
+          var labelEl = card.querySelector('span.font-headline');
+          if (!labelEl) return;
+          var labelText = labelEl.innerText.toLowerCase();
+          var matched = (lowerIncoming.includes('diabetes') && labelText.includes('diabetes')) ||
+            (lowerIncoming.includes('weight') && labelText.includes('weight')) ||
+            (lowerIncoming.includes('liver') && labelText.includes('liver')) ||
+            (lowerIncoming.includes('heart') && labelText.includes('heart')) ||
+            (lowerIncoming.includes('cholesterol') && labelText.includes('cholesterol')) ||
+            (lowerIncoming.includes('gut') && labelText.includes('gut')) ||
+            (lowerIncoming.includes('digest') && labelText.includes('digestive')) ||
+            (lowerIncoming.includes('energy') && labelText.includes('energy')) ||
+            (lowerIncoming.includes('sleep') && labelText.includes('sleep')) ||
+            (lowerIncoming.includes('stress') && labelText.includes('stress')) ||
+            (lowerIncoming.includes('fitness') && labelText.includes('fitness')) ||
+            (lowerIncoming.includes('muscle') && labelText.includes('fitness'));
+          if (matched && card.getAttribute('data-state') !== 'active') {
+            toggleConcern(card);
+          }
+        });
+      }
+    } catch (_) {}
 
     document.querySelectorAll('button').forEach(function(b) {
       if (b.innerText.includes('Skip')) {

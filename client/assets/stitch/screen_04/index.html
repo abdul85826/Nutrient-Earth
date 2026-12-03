@@ -114,7 +114,7 @@
       <div class="flex items-center gap-2 min-w-0">
         <button aria-label="Go back"
           class="w-10 h-10 rounded-full flex items-center justify-center text-stone-800 hover:bg-stone-200/50 active:scale-95 transition-all flex-shrink-0"
-          onclick="history.back()">
+          onclick="if(window.NEBridge){window.NEBridge.send('GO_BACK');}else{history.back();}">
           <span class="material-symbols-outlined text-[22px]">arrow_back</span>
         </button>
         <div class="flex items-center gap-2 flex-shrink-0">
@@ -729,6 +729,110 @@
             const hasBloodSugarConcern = selectedItems.has('diabetes') || selectedItems.has('prediabetes') || selectedItems.has('blood_sugar_nutrition');
             followupContainer.classList.toggle('hidden', !hasBloodSugarConcern);
           }
+
+          // Integrated / Similar Disease Suggestions Panel
+          renderIntegratedConditionsPanel();
+        }
+
+        const integratedConditionsMap = {
+          diabetes: [
+            { id: 'prediabetes', label: 'Prediabetes' },
+            { id: 'blood_sugar_nutrition', label: 'Blood sugar steady nutrition' },
+            { id: 'fatty_liver', label: 'Fatty liver disease' },
+            { id: 'heart_health', label: 'Heart health & cholesterol' }
+          ],
+          prediabetes: [
+            { id: 'diabetes', label: 'Diabetes' },
+            { id: 'blood_sugar_nutrition', label: 'Blood sugar steady nutrition' },
+            { id: 'fatty_liver', label: 'Fatty liver disease' }
+          ],
+          pcos: [
+            { id: 'thyroid', label: 'Thyroid conditions' },
+            { id: 'blood_sugar_nutrition', label: 'Blood sugar steady nutrition' },
+            { id: 'low_energy', label: 'Low energy or fatigue' }
+          ],
+          thyroid: [
+            { id: 'pcos', label: 'PCOS (Polycystic ovary syndrome)' },
+            { id: 'low_energy', label: 'Low energy or fatigue' },
+            { id: 'hair_loss', label: 'Hair thinning or loss' }
+          ],
+          high_bp: [
+            { id: 'heart_health', label: 'Heart health & cholesterol' },
+            { id: 'manage_stress', label: 'Manage stress and cortisol regulation' },
+            { id: 'improve_sleep', label: 'Improve sleep quality and rhythm' }
+          ],
+          heart_health: [
+            { id: 'high_bp', label: 'High blood pressure' },
+            { id: 'fatty_liver', label: 'Fatty liver disease' },
+            { id: 'lose_weight', label: 'Manage and lose weight sustainably' }
+          ],
+          fatty_liver: [
+            { id: 'blood_sugar_nutrition', label: 'Blood sugar steady nutrition' },
+            { id: 'heart_health', label: 'Heart health & cholesterol' },
+            { id: 'digestive_conditions', label: 'Digestive conditions' }
+          ],
+          digestive_conditions: [
+            { id: 'bloating', label: 'Bloating and abdominal discomfort' },
+            { id: 'dietary_fiber', label: 'Improve prebiotic & dietary fiber' },
+            { id: 'balanced_diet', label: 'Eat a balanced, nutritious diet' }
+          ],
+          poor_sleep: [
+            { id: 'improve_sleep', label: 'Improve sleep quality and rhythm' },
+            { id: 'stress_mood', label: 'High stress or mood swings' },
+            { id: 'low_energy', label: 'Low energy or fatigue' }
+          ]
+        };
+
+        function renderIntegratedConditionsPanel() {
+          let panel = document.getElementById('integrated-conditions-panel');
+          if (!panel && followupContainer && followupContainer.parentElement) {
+            panel = document.createElement('div');
+            panel.id = 'integrated-conditions-panel';
+            panel.className = 'bg-warm-card border border-warm-border rounded-2xl p-4 space-y-2.5 hidden shadow-sm';
+            followupContainer.parentElement.insertBefore(panel, followupContainer.nextSibling);
+          }
+          if (!panel) return;
+
+          const related = [];
+          const seen = new Set();
+          selectedItems.forEach((_, key) => {
+            const list = integratedConditionsMap[key] || [];
+            list.forEach(item => {
+              if (!selectedItems.has(item.id) && !seen.has(item.id)) {
+                seen.add(item.id);
+                related.push(item);
+              }
+            });
+          });
+
+          if (related.length === 0) {
+            panel.classList.add('hidden');
+            panel.innerHTML = '';
+            return;
+          }
+
+          panel.classList.remove('hidden');
+          panel.innerHTML = `
+            <div class="flex items-center gap-1.5 text-forest-800 text-[12px] font-semibold uppercase tracking-wider">
+              <span class="material-symbols-outlined text-[16px]">hub</span>
+              <span>Related Integrated Conditions &amp; Focus Areas</span>
+            </div>
+            <p class="text-[13px] text-stone-600">Based on your selection, people also track these overlapping areas together:</p>
+            <div class="flex flex-wrap gap-2" id="integrated-chips-list"></div>
+          `;
+          const chipsWrap = panel.querySelector('#integrated-chips-list');
+          related.slice(0, 6).forEach(rel => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'px-3 py-1.5 rounded-full text-[13px] font-medium bg-warm-subtle text-forest-900 border border-warm-border hover:border-forest-700 transition-all';
+            btn.textContent = '+ ' + rel.label;
+            btn.addEventListener('click', () => {
+              selectedItems.set(rel.id, rel.label);
+              saveState();
+              updateUI();
+            });
+            chipsWrap.appendChild(btn);
+          });
         }
 
         if (chipsContainer) {
@@ -899,11 +1003,11 @@
         console.log('[Stitch] Screen 04 loaded');
 
         // Back button
-        var backBtn = document.querySelector('header button');
+        var backBtn = document.querySelector('header button[aria-label="Go back"]') || document.querySelector('header button');
         if (backBtn) {
           backBtn.addEventListener('click', function (e) {
             e.preventDefault();
-            window.NEBridge.navigate('/auth');
+            window.NEBridge.send('GO_BACK');
           });
         }
 
@@ -940,10 +1044,14 @@
               }
             } catch (e) { }
 
+            var activeFollowup = document.querySelector('.followup-tag.bg-forest-900');
+            var diabetesType = activeFollowup ? activeFollowup.textContent.trim() : '';
+
             window.NEBridge.send('SAVE_GOALS', {
               goals: selectedGoals,
               goalIds: window.selectedHealthGoalsMap ? Array.from(window.selectedHealthGoalsMap.keys()) : [],
               customConcern: customVal,
+              diabetesType: diabetesType,
               nextRoute: dest
             });
           });

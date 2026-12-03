@@ -689,9 +689,18 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
               : <String>[]);
 
       final knownConditionsList = <String>[
+        ...state.prioritizedConcerns.map((c) => 'Concern: $c'),
+        ...state.selectedConcernIds.where((id) => !state.healthGoals.contains(id)).map((id) => 'Focus: $id'),
         ...state.difficulties.map((d) => 'Difficulty: $d'),
         ...state.allergens.map((a) => 'Allergy: $a'),
       ];
+      if (state.customPrimaryConcern.trim().isNotEmpty) {
+        knownConditionsList.add('Custom Focus: ${state.customPrimaryConcern.trim()}');
+      }
+      final diabetesType = state.questionAnswers['diabetesType']?.toString().trim();
+      if (diabetesType != null && diabetesType.isNotEmpty) {
+        knownConditionsList.add('Diabetes Context: $diabetesType');
+      }
       if (state.customAllergen.trim().isNotEmpty) {
         knownConditionsList.add('Allergy: ${state.customAllergen.trim()}');
       }
@@ -723,10 +732,15 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
       // Save profile to Supabase
       await profileRepo.saveUserProfile(profile);
 
-      // Seed goal-tailored daily plan tasks based on authentic selected goal (if any)
-      if (primaryGoalsList.isNotEmpty) {
-        final primaryGoal = primaryGoalsList.first.toLowerCase();
-        final seededTasks = _generateGoalTailoredTasks(primaryGoal);
+      // Seed goal-tailored daily plan tasks based on authentic selected goals/concerns
+      final combinedSignals = <String>[
+        ...primaryGoalsList,
+        ...state.prioritizedConcerns,
+        ...state.selectedConcernIds,
+      ];
+      if (combinedSignals.isNotEmpty) {
+        final goalText = combinedSignals.join(' ').toLowerCase();
+        final seededTasks = _generateGoalTailoredTasks(goalText);
         for (final task in seededTasks) {
           try {
             await taskRepo.createTask(task);
@@ -746,7 +760,90 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
   }
 
   List<DailyPlanTask> _generateGoalTailoredTasks(String primaryGoal) {
-    if (primaryGoal.contains('endurance') || primaryGoal.contains('energy')) {
+    if (primaryGoal.contains('diabetes') ||
+        primaryGoal.contains('blood sugar') ||
+        primaryGoal.contains('glucose') ||
+        primaryGoal.contains('prediabetes')) {
+      return const [
+        DailyPlanTask(
+          id: '',
+          title: 'Protein & Fiber First Meal Sequencing',
+          note: 'Start meals with non-starchy greens and protein before refined carbohydrates',
+          timeString: '8:30 AM',
+          isCompleted: false,
+          isUpNext: true,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Post-Meal 12-Minute Walk',
+          note: 'Gentle walking after lunch helps blunt postprandial glucose excursion',
+          timeString: '1:30 PM',
+          isCompleted: false,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Soluble Fiber & Chromium Check',
+          note: 'Include oats, psyllium, legumes, or leafy vegetables to support glycemic steadiness',
+          timeString: '7:00 PM',
+          isCompleted: false,
+        ),
+      ];
+    } else if (primaryGoal.contains('weight') ||
+        primaryGoal.contains('obesity') ||
+        primaryGoal.contains('fatty liver') ||
+        primaryGoal.contains('liver')) {
+      return const [
+        DailyPlanTask(
+          id: '',
+          title: 'High-Satiety Protein & Water Start',
+          note: 'Target 25-30g protein and 500ml water at breakfast to support lean preservation',
+          timeString: '8:00 AM',
+          isCompleted: false,
+          isUpNext: true,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Whole-Food Low-Added-Sugar Lunch',
+          note: 'Swap sugary beverages or ultra-processed snacks for high-fiber whole produce',
+          timeString: '1:00 PM',
+          isCompleted: false,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Daily Step Cadence & Recovery Window',
+          note: 'Aim for steady movement and finish dinner at least 3 hours before sleep',
+          timeString: '6:30 PM',
+          isCompleted: false,
+        ),
+      ];
+    } else if (primaryGoal.contains('heart') ||
+        primaryGoal.contains('cholesterol') ||
+        primaryGoal.contains('blood pressure')) {
+      return const [
+        DailyPlanTask(
+          id: '',
+          title: 'Soluble Fiber & Omega-3 Intake',
+          note: 'Include oats, flaxseed, chia, or oily fish to support healthy lipid profiles',
+          timeString: '8:30 AM',
+          isCompleted: false,
+          isUpNext: true,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Potassium-Rich Whole Greens',
+          note: 'Balance dietary sodium with avocado, spinach, or lentils for vascular tone',
+          timeString: '1:00 PM',
+          isCompleted: false,
+        ),
+        DailyPlanTask(
+          id: '',
+          title: 'Zone 2 Aerobic Movement Check',
+          note: '30 minutes of brisk walking or cycling to support endothelial health',
+          timeString: '5:30 PM',
+          isCompleted: false,
+        ),
+      ];
+    } else if (primaryGoal.contains('endurance') || primaryGoal.contains('energy') || primaryGoal.contains('muscle') || primaryGoal.contains('fitness')) {
       return const [
         DailyPlanTask(
           id: '',
