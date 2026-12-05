@@ -740,7 +740,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
       ];
       if (combinedSignals.isNotEmpty) {
         final goalText = combinedSignals.join(' ').toLowerCase();
-        final seededTasks = _generateGoalTailoredTasks(goalText);
+        final seededTasks = generateGoalTailoredTasks(goalText);
         for (final task in seededTasks) {
           try {
             await taskRepo.createTask(task);
@@ -759,11 +759,12 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
     }
   }
 
-  List<DailyPlanTask> _generateGoalTailoredTasks(String primaryGoal) {
-    if (primaryGoal.contains('diabetes') ||
-        primaryGoal.contains('blood sugar') ||
-        primaryGoal.contains('glucose') ||
-        primaryGoal.contains('prediabetes')) {
+  static List<DailyPlanTask> generateGoalTailoredTasks(String primaryGoal) {
+    final normalized = primaryGoal.toLowerCase();
+    if (normalized.contains('diabetes') ||
+        normalized.contains('blood sugar') ||
+        normalized.contains('glucose') ||
+        normalized.contains('prediabetes')) {
       return const [
         DailyPlanTask(
           id: '',
@@ -788,10 +789,10 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
           isCompleted: false,
         ),
       ];
-    } else if (primaryGoal.contains('weight') ||
-        primaryGoal.contains('obesity') ||
-        primaryGoal.contains('fatty liver') ||
-        primaryGoal.contains('liver')) {
+    } else if (normalized.contains('weight') ||
+        normalized.contains('obesity') ||
+        normalized.contains('fatty liver') ||
+        normalized.contains('liver')) {
       return const [
         DailyPlanTask(
           id: '',
@@ -816,9 +817,9 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
           isCompleted: false,
         ),
       ];
-    } else if (primaryGoal.contains('heart') ||
-        primaryGoal.contains('cholesterol') ||
-        primaryGoal.contains('blood pressure')) {
+    } else if (normalized.contains('heart') ||
+        normalized.contains('cholesterol') ||
+        normalized.contains('blood pressure')) {
       return const [
         DailyPlanTask(
           id: '',
@@ -843,7 +844,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
           isCompleted: false,
         ),
       ];
-    } else if (primaryGoal.contains('endurance') || primaryGoal.contains('energy') || primaryGoal.contains('muscle') || primaryGoal.contains('fitness')) {
+    } else if (normalized.contains('endurance') || normalized.contains('energy') || normalized.contains('muscle') || normalized.contains('fitness')) {
       return const [
         DailyPlanTask(
           id: '',
@@ -868,7 +869,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
           isCompleted: false,
         ),
       ];
-    } else if (primaryGoal.contains('sleep')) {
+    } else if (normalized.contains('sleep')) {
       return const [
         DailyPlanTask(
           id: '',
@@ -893,7 +894,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
           isCompleted: false,
         ),
       ];
-    } else if (primaryGoal.contains('gut') || primaryGoal.contains('digest')) {
+    } else if (normalized.contains('gut') || normalized.contains('digest')) {
       return const [
         DailyPlanTask(
           id: '',

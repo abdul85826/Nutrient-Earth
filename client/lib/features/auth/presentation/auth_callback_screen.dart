@@ -73,6 +73,7 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
       return;
     }
 
+    final router = GoRouter.maybeOf(context);
     final authService = ref.read(authServiceProvider);
     final profileRepo = ref.read(profileRepositoryProvider);
     final profileSync = ref.read(profileSyncServiceProvider);
@@ -142,9 +143,7 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
         returnTo: widget.returnTo,
       );
 
-      if (mounted) {
-        context.go(destination);
-      }
+      router?.go(destination);
     } catch (e) {
       debugPrint('[AuthCallbackScreen] Callback processing exception: $e');
       if (mounted) {

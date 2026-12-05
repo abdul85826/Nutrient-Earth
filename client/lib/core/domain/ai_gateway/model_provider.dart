@@ -8,10 +8,12 @@
 
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../../config/app_config.dart';
 import '../../config/supabase_config.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' show FunctionException;
 import '../evidence/scientific_evidence_repository.dart';
 import '../personalization/user_profile_context.dart';
 import 'ai_gateway_diagnostics.dart';
@@ -43,10 +45,15 @@ class AIModelRequest {
   final UserProfileContext? userProfileContext;
   final bool containsPersonalHealthData;
   final String? multimodalImagePath;
+  final String? multimodalImageBase64;
+  final String? multimodalImageMimeType;
   final String? multimodalAudioPath;
   final String? systemPromptOverride;
   final List<Map<String, String>> conversationHistory;
   final String? requestId;
+  final String? correlationId;
+  final String? conversationId;
+  final String? memoryContext;
 
   const AIModelRequest({
     required this.query,
@@ -54,10 +61,15 @@ class AIModelRequest {
     this.userProfileContext,
     this.containsPersonalHealthData = false,
     this.multimodalImagePath,
+    this.multimodalImageBase64,
+    this.multimodalImageMimeType,
     this.multimodalAudioPath,
     this.systemPromptOverride,
     this.conversationHistory = const [],
     this.requestId,
+    this.correlationId,
+    this.conversationId,
+    this.memoryContext,
   });
 }
 
@@ -114,6 +126,26 @@ List<Map<String, String>> _sanitizeHistory(List<Map<String, String>> history) {
   return out;
 }
 
+String _buildContextAugmentedSystemPrompt(AIModelRequest request) {
+  final base = request.systemPromptOverride ?? kNutrientEarthSystemPrompt;
+  final sections = <String>[base.trimRight()];
+  if (request.userProfileContext != null) {
+    final profileMap = request.userProfileContext!.toAnonymizedEvaluationMap();
+    if (profileMap.isNotEmpty) {
+      sections.add(
+        'Authorized User Profile & Preferences (use only when relevant to personalize guidance safely; never fabricate unstated facts):\n${jsonEncode(profileMap)}',
+      );
+    }
+  }
+  final mem = request.memoryContext?.trim();
+  if (mem != null && mem.isNotEmpty) {
+    sections.add(
+      'Authorized Context Memory (respect explicit user constraints, goals, allergies, and preferences):\n$mem',
+    );
+  }
+  return sections.join('\n\n');
+}
+
 /// 1. Groq Cloud Direct Provider (Verified Live Models: qwen/qwen3.8-27b / openai/gpt-oss-120b)
 class GroqAIProvider implements AIModelProvider {
   final String? apiKeyOverride;
@@ -152,7 +184,7 @@ class GroqAIProvider implements AIModelProvider {
     int retries = 0;
 
     try {
-      final prompt = request.systemPromptOverride ?? kNutrientEarthSystemPrompt;
+      final prompt = _buildContextAugmentedSystemPrompt(request);
       final uri = Uri.parse('https://api.groq.com/openai/v1/chat/completions');
       final historyMsgs = _sanitizeHistory(request.conversationHistory);
 
@@ -332,8 +364,22 @@ class GeminiAIProvider implements AIModelProvider {
     int retries = 0;
 
     try {
-      final prompt = request.systemPromptOverride ?? kNutrientEarthSystemPrompt;
+      final prompt = _buildContextAugmentedSystemPrompt(request);
       final historyMsgs = _sanitizeHistory(request.conversationHistory);
+      final userParts = <Map<String, dynamic>>[
+        if (request.multimodalImageBase64 != null &&
+            request.multimodalImageBase64!.trim().isNotEmpty)
+          {
+            'inlineData': {
+              'mimeType': request.multimodalImageMimeType ?? 'image/jpeg',
+              'data': request.multimodalImageBase64!.replaceFirst(
+                RegExp(r'^data:image\/[a-zA-Z0-9]+;base64,'),
+                '',
+              ),
+            }
+          },
+        {'text': request.query},
+      ];
       final contents = <Map<String, dynamic>>[
         for (final turn in historyMsgs)
           {
@@ -344,9 +390,7 @@ class GeminiAIProvider implements AIModelProvider {
           },
         {
           'role': 'user',
-          'parts': [
-            {'text': request.query}
-          ],
+          'parts': userParts,
         }
       ];
 
@@ -520,7 +564,7 @@ class OpenRouterAIProvider implements AIModelProvider {
     int retries = 0;
 
     try {
-      final prompt = request.systemPromptOverride ?? kNutrientEarthSystemPrompt;
+      final prompt = _buildContextAugmentedSystemPrompt(request);
       final uri = Uri.parse('https://openrouter.ai/api/v1/chat/completions');
       final historyMsgs = _sanitizeHistory(request.conversationHistory);
 
@@ -674,7 +718,120 @@ class DeepSeekEdgeProvider implements AIModelProvider {
   String get modelName => 'research-synthesizer';
 
   @override
-  bool get supportsMultimodal => false;
+  bool get supportsMultimodal => true;
+
+  String _mapEdgeTaskType(ModelTaskType type) {
+    switch (type) {
+      case ModelTaskType.personalHealthConsultation:
+        return 'personalized_clinical_guidance';
+      case ModelTaskType.multimodalMealScan:
+        return 'food_image_analysis';
+      case ModelTaskType.generalScientificResearch:
+      case ModelTaskType.biochemicalMechanisms:
+      case ModelTaskType.multimodalAudioInquiry:
+        return 'general_scientific_inquiry';
+    }
+  }
+
+  AIErrorCategory _classifyEdgeErrorCategory(int? status, String? rawErrCat) {
+    final normalized = (rawErrCat ?? '').trim().toUpperCase();
+    if (normalized == 'AUTH_REQUIRED_FOR_PERSONALIZED_QUERY' || status == 401 || status == 403) {
+      return AIErrorCategory.aiProviderAuthenticationFailed;
+    }
+    if (normalized == 'RATE_LIMITED' || status == 429) {
+      return AIErrorCategory.aiProviderRateLimited;
+    }
+    if (normalized == 'TIMEOUT' || status == 408 || status == 504) {
+      return AIErrorCategory.aiRequestTimeout;
+    }
+    if (status != null) {
+      return AIProviderException.classifyHttpStatus(status, normalized);
+    }
+    return AIProviderException.classifyException(normalized);
+  }
+
+  String _selectBestEdgeAnswer(Map<String, dynamic> data) {
+    final candidates = <String>[
+      if (data['detailedExplanation'] is String)
+        (data['detailedExplanation'] as String).trim(),
+      if (data['answerSummary'] is String)
+        (data['answerSummary'] as String).trim(),
+      if (data['quickAnswer'] is String)
+        (data['quickAnswer'] as String).trim(),
+    ].where((s) => s.isNotEmpty).toList();
+    if (candidates.isEmpty) return '';
+    candidates.sort((a, b) => b.length.compareTo(a.length));
+    return candidates.first;
+  }
+
+  /// Parses an HTTP 200 payload from `research-synthesizer` safely regardless
+  /// of whether `tokenUsage` is encoded as an `int`, a `{totalTokens}` map, or null.
+  AIModelResponse parseEdgeSuccessPayload(
+    Map<String, dynamic> data, {
+    required int latencyMs,
+  }) {
+    final rawErrCat = data['errorCategory']?.toString();
+    final rawRetries = data['retryCount'];
+    final edgeRetries = rawRetries is num
+        ? rawRetries.toInt()
+        : int.tryParse(rawRetries?.toString() ?? '') ?? 0;
+    if (rawErrCat != null && rawErrCat.isNotEmpty) {
+      throw AIProviderException(
+        providerId: providerId,
+        modelName: data['modelUsed']?.toString() ?? modelName,
+        category: _classifyEdgeErrorCategory(200, rawErrCat),
+        httpStatus: 200,
+        retryCount: edgeRetries,
+        sanitizedMessage: AIProviderException.sanitizeErrorText(
+          'Edge function reported upstream error category: $rawErrCat',
+        ),
+      );
+    }
+
+    final answer = _selectBestEdgeAnswer(data);
+    if (answer.isEmpty) {
+      throw AIProviderException(
+        providerId: 'supabase-edge-function',
+        modelName: data['modelUsed']?.toString() ?? 'research-synthesizer',
+        category: AIErrorCategory.aiProviderUnavailable,
+        httpStatus: 200,
+        retryCount: edgeRetries,
+        sanitizedMessage: 'Edge function returned an empty answer payload.',
+      );
+    }
+
+    final rawUsage = data['tokenUsage'];
+    int? totalTokens;
+    if (rawUsage is num) {
+      totalTokens = rawUsage.toInt();
+    } else if (rawUsage is Map) {
+      final nested = rawUsage['totalTokens'];
+      totalTokens = nested is num
+          ? nested.toInt()
+          : int.tryParse(nested?.toString() ?? '');
+    } else if (rawUsage != null) {
+      totalTokens = int.tryParse(rawUsage.toString());
+    }
+
+    final resProvider = data['provider']?.toString() ?? providerId;
+    final resModel = data['modelUsed']?.toString() ?? modelName;
+    debugPrint(
+      '[AI_META] endpoint=research-synthesizer status=200 provider=$resProvider '
+      'model=$resModel tokens=${totalTokens ?? 0} latencyMs=$latencyMs '
+      'retries=$edgeRetries parsedAnswerLen=${answer.length}',
+    );
+
+    return AIModelResponse(
+      answerText: answer,
+      providerId: resProvider,
+      modelName: resModel,
+      latencyMs: latencyMs,
+      tokenCount: totalTokens,
+      httpStatus: 200,
+      retryCount: edgeRetries,
+      rawData: data,
+    );
+  }
 
   @override
   Future<AIModelResponse> generateResponse(AIModelRequest request) async {
@@ -689,64 +846,105 @@ class DeepSeekEdgeProvider implements AIModelProvider {
     }
 
     final stopwatch = Stopwatch()..start();
+    final corrId = request.correlationId ?? request.requestId;
 
     try {
+      final sanitizedMemory = (request.memoryContext ?? '').replaceAll('\n', ' | ').trim();
+      final memoryPreview = sanitizedMemory.length > 140
+          ? '${sanitizedMemory.substring(0, 137)}...'
+          : sanitizedMemory;
+      debugPrint(
+        '[AI_OUT] endpoint=research-synthesizer taskType=${_mapEdgeTaskType(request.taskType)} '
+        'containsPersonal=${request.containsPersonalHealthData} '
+        'isAuth=${client.auth.currentUser != null} '
+        'hasUserContext=${request.userProfileContext != null} '
+        'memoryLen=${sanitizedMemory.length} '
+        'memoryPreview="$memoryPreview" '
+        'historyTurns=${request.conversationHistory.length} '
+        'hasImage=${request.multimodalImageBase64 != null && request.multimodalImageBase64!.trim().isNotEmpty} '
+        'corr=${corrId ?? 'none'} conv=${request.conversationId ?? 'none'}',
+      );
       final response = await client.functions.invoke(
         'research-synthesizer',
         body: {
           'query': request.query,
-          'taskType': request.taskType.name,
+          'taskType': _mapEdgeTaskType(request.taskType),
           'containsPersonalHealthData': request.containsPersonalHealthData,
+          'isAuthenticatedSession': client.auth.currentUser != null,
+          if (corrId != null && corrId.trim().isNotEmpty) 'correlationId': corrId.trim(),
+          if (request.conversationId != null && request.conversationId!.trim().isNotEmpty)
+            'conversationId': request.conversationId!.trim(),
           if (request.conversationHistory.isNotEmpty)
             'conversationHistory': _sanitizeHistory(request.conversationHistory),
           if (request.userProfileContext != null)
             'userContext': request.userProfileContext!.toAnonymizedEvaluationMap(),
+          if (request.memoryContext != null && request.memoryContext!.trim().isNotEmpty)
+            'memoryContext': request.memoryContext!.trim(),
+          if (request.multimodalImageBase64 != null &&
+              request.multimodalImageBase64!.trim().isNotEmpty)
+            'image': {
+              'base64Data': request.multimodalImageBase64,
+              'mimeType': request.multimodalImageMimeType ?? 'image/jpeg',
+            },
         },
       );
 
       stopwatch.stop();
 
-      if (response.status == 200 && response.data is Map<String, dynamic>) {
-        final data = response.data as Map<String, dynamic>;
-        final rawErrCat = data['errorCategory']?.toString();
-        if (rawErrCat != null && rawErrCat.isNotEmpty) {
-          throw AIProviderException(
-            providerId: providerId,
-            modelName: modelName,
-            category: AIProviderException.classifyException(rawErrCat),
-            httpStatus: 200,
-            sanitizedMessage: 'Edge function reported upstream error category: $rawErrCat',
-          );
-        }
+      final dynamic decodedPayload = response.data is String
+          ? (() {
+              try {
+                return jsonDecode(response.data as String);
+              } catch (_) {
+                return null;
+              }
+            })()
+          : response.data;
 
-        final rawAnswer = data['answerSummary'] as String? ?? data['detailedExplanation'] as String? ?? data['quickAnswer'] as String?;
-        final answer = rawAnswer?.trim() ?? '';
-        if (answer.isEmpty) {
-          throw const AIProviderException(
-            providerId: 'supabase-edge-function',
-            modelName: 'research-synthesizer',
-            category: AIErrorCategory.aiProviderUnavailable,
-            httpStatus: 200,
-            sanitizedMessage: 'Edge function returned an empty answer payload.',
-          );
-        }
-
-        return AIModelResponse(
-          answerText: answer,
-          providerId: data['provider']?.toString() ?? providerId,
-          modelName: data['modelUsed']?.toString() ?? modelName,
+      if (response.status == 200 && decodedPayload is Map) {
+        final data = Map<String, dynamic>.from(decodedPayload);
+        return parseEdgeSuccessPayload(
+          data,
           latencyMs: stopwatch.elapsedMilliseconds,
-          httpStatus: 200,
-          rawData: data,
         );
       }
 
+      String? errCat;
+      int edgeRetries = 0;
+      if (decodedPayload is Map) {
+        final errMap = Map<String, dynamic>.from(decodedPayload);
+        errCat = errMap['errorCategory']?.toString();
+        final rawRetries = errMap['retryCount'];
+        edgeRetries = rawRetries is num
+            ? rawRetries.toInt()
+            : int.tryParse(rawRetries?.toString() ?? '') ?? 0;
+      }
       throw AIProviderException(
         providerId: providerId,
         modelName: modelName,
-        category: AIProviderException.classifyHttpStatus(response.status),
+        category: _classifyEdgeErrorCategory(response.status, errCat),
         httpStatus: response.status,
+        retryCount: edgeRetries,
         sanitizedMessage: 'Edge function returned HTTP ${response.status}',
+      );
+    } on FunctionException catch (e) {
+      stopwatch.stop();
+      String? errCat;
+      int edgeRetries = 0;
+      if (e.details is Map) {
+        final detailsMap = Map<String, dynamic>.from(e.details as Map);
+        errCat = detailsMap['errorCategory']?.toString();
+        edgeRetries = (detailsMap['retryCount'] as num?)?.toInt() ?? 0;
+      }
+      throw AIProviderException(
+        providerId: providerId,
+        modelName: modelName,
+        category: _classifyEdgeErrorCategory(e.status, errCat),
+        httpStatus: e.status,
+        retryCount: edgeRetries,
+        sanitizedMessage: AIProviderException.sanitizeErrorText(
+          'Edge function HTTP ${e.status}${errCat != null ? " ($errCat)" : ""}',
+        ),
       );
     } catch (e) {
       stopwatch.stop();
@@ -834,11 +1032,16 @@ class DeterministicClinicalKnowledgeProvider implements AIModelProvider {
     final buffer = StringBuffer();
     AIErrorCategory resultingError = AIErrorCategory.none;
 
-    if (isGreeting) {
+    if (upstreamFailureCategory == AIErrorCategory.networkUnavailable ||
+        upstreamFailureCategory == AIErrorCategory.aiRequestTimeout ||
+        upstreamFailureCategory == AIErrorCategory.aiProviderAuthenticationFailed) {
+      resultingError = upstreamFailureCategory!;
+      buffer.writeln(resultingError.userFriendlyMessage);
+    } else if (isGreeting) {
       buffer.writeln(
         'Hello! I am Nutrient Earth, your evidence-based health and nutrition intelligence companion. Ask me any question about nutrition, dietary science, cookware safety, or clinical health.',
       );
-    } else if (claim != null) {
+    } else if (claim != null && upstreamFailureCategory == null) {
       buffer.writeln(claim.claimText);
       buffer.writeln();
       buffer.writeln('Physiological Mechanism: ${claim.physiologicalMechanism}');

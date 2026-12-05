@@ -137,14 +137,23 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
     }
   }
 
+  static const String _consentColumns =
+      'id, user_id, scope, is_granted, granted_at, revoked_at';
+  static const String _observationColumns =
+      'id, user_id, observation_type, numeric_value, text_value, '
+      'structured_payload, unit, source_provider, device_model, '
+      'external_record_id, idempotency_key, observed_at, recorded_at, '
+      'timezone, quality_status, provenance_type, consent_scope, schema_version';
+
   @override
   Future<List<UserConsent>> getUserConsents({required String userId}) async {
     final client = _client ?? Supabase.instance.client;
     try {
       final List<dynamic> res = await client
           .from('user_consents')
-          .select()
-          .eq('user_id', userId);
+          .select(_consentColumns)
+          .eq('user_id', userId)
+          .limit(50);
       return res.map((r) => UserConsent.fromJson(r as Map<String, dynamic>)).toList();
     } catch (_) {
       final scopes = _localConsents[userId] ?? {};
@@ -206,13 +215,109 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
 
   @override
   Future<List<PersonalObservation>> ingestBatch(List<PersonalObservation> observations) async {
-    final results = <PersonalObservation>[];
+    if (observations.isEmpty) return const [];
+
+    // Deduplicate consent verification round trips across distinct (userId, scope) pairs.
+    final permissionCache = <String, bool>{};
+    final permitted = <PersonalObservation>[];
     for (final obs in observations) {
-      final res = await ingestObservation(obs);
-      if (res != null) results.add(res);
+      final key = '${obs.userId}:${obs.consentScope.value}';
+      final allowed = permissionCache.containsKey(key)
+          ? permissionCache[key]!
+          : (permissionCache[key] = await checkConsent(
+              userId: obs.userId,
+              scope: obs.consentScope,
+            ));
+      if (!allowed) {
+        debugPrint(
+          '[PersonalDataFoundation] Blocked observation: missing consent for ${obs.consentScope.value}',
+        );
+        continue;
+      }
+      final normalized = _normalizeObservation(obs);
+      _localCache.putIfAbsent(normalized.userId, () => []).insert(0, normalized);
+      permitted.add(normalized);
     }
-    return results;
+
+    final client = _effectiveClient;
+    if (client == null || permitted.isEmpty) return permitted;
+
+    // Partition into deduplication conflict classes with uniform PostgREST keys.
+    final withExternalId = <PersonalObservation>[];
+    final withIdempotencyKey = <PersonalObservation>[];
+    final plainInserts = <PersonalObservation>[];
+    for (final obs in permitted) {
+      if (obs.externalRecordId != null) {
+        withExternalId.add(obs);
+      } else if (obs.idempotencyKey != null) {
+        withIdempotencyKey.add(obs);
+      } else {
+        plainInserts.add(obs);
+      }
+    }
+
+    await _flushObservationGroup(
+      client,
+      withExternalId,
+      onConflict: 'user_id,source_provider,external_record_id',
+    );
+    await _flushObservationGroup(
+      client,
+      withIdempotencyKey,
+      onConflict: 'user_id,idempotency_key',
+    );
+    await _flushObservationGroup(client, plainInserts);
+
+    return permitted;
   }
+
+  Future<void> _flushObservationGroup(
+    SupabaseClient client,
+    List<PersonalObservation> group, {
+    String? onConflict,
+  }) async {
+    if (group.isEmpty) return;
+    const chunkSize = 500;
+    for (var i = 0; i < group.length; i += chunkSize) {
+      final end = (i + chunkSize) > group.length ? group.length : (i + chunkSize);
+      final chunk = group.sublist(i, end);
+      final payloads = chunk.map(_toUniformBatchRow).toList(growable: false);
+      try {
+        if (onConflict != null) {
+          await client.from('personal_observations').upsert(
+                payloads,
+                onConflict: onConflict,
+              );
+        } else {
+          await client.from('personal_observations').insert(payloads);
+        }
+      } catch (e) {
+        debugPrint('[PersonalDataFoundation] ingestBatch DB notice: $e');
+      }
+    }
+  }
+
+  /// Ensures identical JSON key sets across every row of a PostgREST bulk array.
+  Map<String, dynamic> _toUniformBatchRow(PersonalObservation obs) => {
+        'id': obs.id,
+        'user_id': obs.userId,
+        'observation_type': obs.observationType,
+        'numeric_value': obs.numericValue,
+        'text_value': obs.textValue,
+        'structured_payload': obs.structuredPayload,
+        'unit': obs.unit,
+        'source_provider': obs.sourceProvider.value,
+        'device_model': obs.deviceModel,
+        'external_record_id': obs.externalRecordId,
+        'idempotency_key': obs.idempotencyKey,
+        'observed_at': obs.observedAt.toIso8601String(),
+        'recorded_at': obs.recordedAt.toIso8601String(),
+        'timezone': obs.timezone,
+        'quality_status': obs.qualityStatus.value,
+        'provenance_type': obs.provenanceType.value,
+        'consent_scope': obs.consentScope.value,
+        'schema_version': obs.schemaVersion,
+      };
 
   @override
   Future<List<PersonalObservation>> getObservations({
@@ -221,12 +326,13 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
     DateTime? since,
     int limit = 50,
   }) async {
+    final safeLimit = limit.clamp(1, 500);
     final client = _effectiveClient;
     if (client != null) {
       try {
         var query = client
             .from('personal_observations')
-            .select()
+            .select(_observationColumns)
             .eq('user_id', userId);
 
         if (observationType != null && observationType.isNotEmpty) {
@@ -238,7 +344,7 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
 
         final List<dynamic> records = await query
             .order('observed_at', ascending: false)
-            .limit(limit);
+            .limit(safeLimit);
         if (records.isNotEmpty) {
           return records
               .map((r) => PersonalObservation.fromJson(r as Map<String, dynamic>))

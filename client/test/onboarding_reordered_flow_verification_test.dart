@@ -98,13 +98,13 @@ class MockAuthServiceForReorder implements AuthService {
   @override
   Future<void> resendOtp({required String email, OtpType type = OtpType.email, String? captchaToken}) async {}
   @override
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo}) async {}
+  Future<void> resetPasswordForEmail({required String email, String? redirectTo, String? captchaToken}) async {}
   @override
-  Future<AuthResponse> signIn({required String email, required String password}) async => throw UnimplementedError();
+  Future<AuthResponse> signIn({required String email, required String password, String? captchaToken}) async => throw UnimplementedError();
   @override
   Future<void> signOut() async => logout();
   @override
-  Future<AuthResponse> signUp({required String email, required String password, Map<String, dynamic>? data}) async => throw UnimplementedError();
+  Future<AuthResponse> signUp({required String email, required String password, Map<String, dynamic>? data, String? captchaToken}) async => throw UnimplementedError();
   @override
   Future<UserResponse> updatePassword({required String newPassword}) async => throw UnimplementedError();
 }

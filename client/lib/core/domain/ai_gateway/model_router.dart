@@ -13,6 +13,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../config/app_config.dart';
+import '../../config/supabase_config.dart';
 import 'model_provider.dart';
 
 class CachedModelEntry {
@@ -35,6 +36,10 @@ class AIModelRouter {
   final AIModelProvider deterministicProvider;
   final Duration requestTimeout;
   final Duration cacheTtl;
+  final bool _hasCustomGroq;
+  final bool _hasCustomGemini;
+  final bool _hasCustomOpenRouter;
+  final bool _hasCustomDeepSeek;
 
   final Map<String, CachedModelEntry> _cache = {};
   static int _requestCounter = 0;
@@ -45,9 +50,13 @@ class AIModelRouter {
     AIModelProvider? openRouterProvider,
     AIModelProvider? deepSeekProvider,
     AIModelProvider? deterministicProvider,
-    this.requestTimeout = const Duration(seconds: 12),
+    this.requestTimeout = const Duration(seconds: 15),
     this.cacheTtl = const Duration(minutes: 15),
-  })  : groqProvider = groqProvider ?? GroqAIProvider(),
+  })  : _hasCustomGroq = groqProvider != null,
+        _hasCustomGemini = geminiProvider != null,
+        _hasCustomOpenRouter = openRouterProvider != null,
+        _hasCustomDeepSeek = deepSeekProvider != null,
+        groqProvider = groqProvider ?? GroqAIProvider(),
         geminiProvider = geminiProvider ?? GeminiAIProvider(),
         openRouterProvider = openRouterProvider ?? OpenRouterAIProvider(),
         deepSeekProvider = deepSeekProvider ?? DeepSeekEdgeProvider(),
@@ -59,18 +68,33 @@ class AIModelRouter {
     if (request.containsPersonalHealthData) return false;
     if (request.taskType == ModelTaskType.personalHealthConsultation) return false;
     if (request.userProfileContext != null) return false;
+    if (request.memoryContext != null && request.memoryContext!.trim().isNotEmpty) return false;
     if (request.conversationHistory.isNotEmpty) return false;
-    if (request.multimodalImagePath != null || request.multimodalAudioPath != null) return false;
+    if (request.multimodalImagePath != null ||
+        request.multimodalImageBase64 != null ||
+        request.multimodalAudioPath != null) {
+      return false;
+    }
     return true;
+  }
+
+  static bool _containsRawClinicalPayload(String query) {
+    final q = query.toLowerCase();
+    return RegExp(
+      r'\b(hba1c|mg/dl|mmol/l|rx\s*#|prescription\s+number|creatinine|egfr|tsh|ldl|hdl|triglycerides|fasting\s+blood\s+glucose\s+is|serum\s+[a-z]+\s+is)\b',
+      caseSensitive: false,
+    ).hasMatch(q);
   }
 
   /// Routes and generates response with multi-layer cascading fallback, accurate
   /// failure classification, and non-sensitive developer diagnostics.
   Future<AIModelResponse> routeAndExecute(AIModelRequest request, {String? userId}) async {
     final totalWatch = Stopwatch()..start();
-    final reqId = request.requestId?.isNotEmpty == true
-        ? request.requestId!
-        : 'req_${DateTime.now().millisecondsSinceEpoch}_${++_requestCounter}';
+    final reqId = (request.correlationId?.isNotEmpty == true)
+        ? request.correlationId!
+        : (request.requestId?.isNotEmpty == true)
+            ? request.requestId!
+            : 'req_${DateTime.now().millisecondsSinceEpoch}_${++_requestCounter}';
     final capability = request.taskType.name;
     final attempts = <ProviderAttemptDiagnostic>[];
 
@@ -109,11 +133,28 @@ class AIModelRouter {
       }
     }
 
-    // 2. Strict Privacy Routing: Personal health signals & consultations NEVER go to public LLMs
-    final isProtected = request.containsPersonalHealthData ||
+    // 2. Strict Privacy & Personalization Routing:
+    // - Raw clinical lab/Rx payloads isolate locally in the deterministic engine.
+    // - Unauthenticated personalized queries fail closed cleanly.
+    // - Authenticated personalized queries execute exclusively on our first-party
+    //   Supabase Edge Function (`research-synthesizer`), never direct public third-party keys.
+    final hasRawClinical = _containsRawClinicalPayload(request.query);
+    final isAuthenticated = userId != null && userId.trim().isNotEmpty;
+    final isPersonalized = request.containsPersonalHealthData ||
         request.taskType == ModelTaskType.personalHealthConsultation;
-    if (isProtected) {
-      final res = await deterministicProvider.generateResponse(request);
+
+    if (hasRawClinical || (isPersonalized && (!isAuthenticated || (!_hasCustomDeepSeek && !SupabaseConfig.isInitialized)))) {
+      final res = isPersonalized && !isAuthenticated && !hasRawClinical
+          ? const AIModelResponse(
+              answerText: 'Please sign in to access your personalized health profile and context memory.',
+              providerId: 'deterministic-clinical-engine',
+              modelName: 'NutrientEarth-Auth-Gate',
+              latencyMs: 0,
+              isFallback: true,
+              errorCategory: AIErrorCategory.aiProviderAuthenticationFailed,
+              httpStatus: 401,
+            )
+          : await deterministicProvider.generateResponse(request);
       totalWatch.stop();
       final trace = RequestDiagnosticTrace(
         requestId: reqId,
@@ -122,6 +163,7 @@ class AIModelRouter {
         provider: res.providerId,
         model: res.modelName,
         apiStatus: 'privacy_isolated',
+        httpStatus: res.httpStatus,
         latencyMs: totalWatch.elapsedMilliseconds,
         finalOutcome: res.hasProviderError ? 'fallback_error' : 'success_private_deterministic',
         errorCategory: res.errorCategory,
@@ -134,124 +176,113 @@ class AIModelRouter {
         latencyMs: res.latencyMs,
         isFallback: res.isFallback,
         errorCategory: res.errorCategory,
+        httpStatus: res.httpStatus,
         diagnosticTrace: trace,
       );
     }
 
+    if (isPersonalized && isAuthenticated) {
+      return _executeCandidateList(
+        request: request,
+        candidates: [deepSeekProvider],
+        reqId: reqId,
+        capability: capability,
+        attempts: attempts,
+        totalWatch: totalWatch,
+        cacheable: false,
+        cacheKey: null,
+      );
+    }
+
     // 3. Multimodal Routing: Images and Voice route to multimodal-capable models
-    if (request.multimodalImagePath != null || request.multimodalAudioPath != null) {
-      final stepWatch = Stopwatch()..start();
-      try {
-        final response = await geminiProvider
-            .generateResponse(request)
-            .timeout(requestTimeout);
-        stepWatch.stop();
-        totalWatch.stop();
-        attempts.add(ProviderAttemptDiagnostic(
-          providerId: response.providerId,
-          modelName: response.modelName,
-          capability: capability,
-          httpStatus: response.httpStatus ?? 200,
-          latencyMs: stepWatch.elapsedMilliseconds,
-          retryCount: response.retryCount,
-          tokenUsage: response.tokenCount,
-          parsingResult: 'ok',
-          validationResult: 'ok',
-          succeeded: true,
-        ));
-        final trace = RequestDiagnosticTrace(
-          requestId: reqId,
-          timestamp: DateTime.now(),
-          selectedCapability: capability,
-          provider: response.providerId,
-          model: response.modelName,
-          apiStatus: 'ok',
-          httpStatus: response.httpStatus ?? 200,
-          latencyMs: totalWatch.elapsedMilliseconds,
-          retryCount: response.retryCount,
-          tokenUsage: response.tokenCount,
-          finalOutcome: 'success',
-          attempts: attempts,
-        );
-        AIDiagnosticsRecorder.instance.record(trace);
-        return AIModelResponse(
-          answerText: response.answerText,
-          providerId: response.providerId,
-          modelName: response.modelName,
-          latencyMs: response.latencyMs,
-          tokenCount: response.tokenCount,
-          httpStatus: response.httpStatus ?? 200,
-          retryCount: response.retryCount,
-          rawData: response.rawData,
-          diagnosticTrace: trace,
-        );
-      } catch (e) {
-        stepWatch.stop();
-        final cat = AIProviderException.classifyException(e);
-        attempts.add(ProviderAttemptDiagnostic(
-          providerId: geminiProvider.providerId,
-          modelName: geminiProvider.modelName,
-          capability: capability,
-          httpStatus: e is AIProviderException ? e.httpStatus : null,
-          latencyMs: stepWatch.elapsedMilliseconds,
-          errorCategory: cat,
-          sanitizedError: AIProviderException.sanitizeErrorText(e.toString()),
-          succeeded: false,
-        ));
-        debugPrint('[AIModelRouter] Multimodal model failed ($cat): Falling over...');
-        return _executeFallback(
-          request: request,
-          reqId: reqId,
-          capability: capability,
-          attempts: attempts,
-          totalWatch: totalWatch,
-          primaryCategory: cat,
-        );
-      }
+    if (request.multimodalImagePath != null ||
+        request.multimodalImageBase64 != null ||
+        request.multimodalAudioPath != null) {
+      final hasGemini = _hasCustomGemini || AppConfig.geminiApiKey.trim().isNotEmpty;
+      final multimodalCandidates = <AIModelProvider>[
+        if (hasGemini) geminiProvider,
+        if (_hasCustomDeepSeek || SupabaseConfig.isInitialized || !hasGemini) deepSeekProvider,
+      ];
+      return _executeCandidateList(
+        request: request,
+        candidates: multimodalCandidates,
+        reqId: reqId,
+        capability: capability,
+        attempts: attempts,
+        totalWatch: totalWatch,
+        cacheable: false,
+        cacheKey: null,
+      );
     }
 
     // 4. Ordered Cascading Multi-Model Stack:
-    // - On Web without client-side API keys (production security design), prioritize Supabase Edge Function first.
-    // - On native/test/CLI with configured client keys, try Groq -> Gemini -> OpenRouter -> Supabase Edge
-    //   (and promote OpenRouter when active and preferred).
-    final hasGroq = AppConfig.groqApiKey.trim().isNotEmpty;
-    final hasGemini = AppConfig.geminiApiKey.trim().isNotEmpty;
-    final hasOpenRouter = AppConfig.openRouterApiKey.trim().isNotEmpty;
+    // - Only try direct client providers when configured or injected for tests.
+    // - On mobile/web builds without embedded client secrets, route straight to
+    //   first-party Supabase Edge Function (`research-synthesizer`).
+    final hasGroq = _hasCustomGroq || AppConfig.groqApiKey.trim().isNotEmpty;
+    final hasGemini = _hasCustomGemini || AppConfig.geminiApiKey.trim().isNotEmpty;
+    final hasOpenRouter = _hasCustomOpenRouter || AppConfig.openRouterApiKey.trim().isNotEmpty;
+    final hasEdge = _hasCustomDeepSeek || SupabaseConfig.isInitialized;
 
-    final List<AIModelProvider> candidates;
+    final List<AIModelProvider> candidates = [];
     if (kIsWeb && !hasGroq && !hasGemini && !hasOpenRouter) {
-      candidates = [
-        deepSeekProvider,
-        groqProvider,
-        geminiProvider,
-        openRouterProvider,
-      ];
+      if (hasEdge) candidates.add(deepSeekProvider);
     } else if (hasOpenRouter) {
-      candidates = [
-        openRouterProvider,
-        groqProvider,
-        geminiProvider,
-        deepSeekProvider,
-      ];
+      if (hasOpenRouter) candidates.add(openRouterProvider);
+      if (hasGroq) candidates.add(groqProvider);
+      if (hasGemini) candidates.add(geminiProvider);
+      if (hasEdge || candidates.isEmpty) candidates.add(deepSeekProvider);
     } else {
-      candidates = [
-        groqProvider,
-        geminiProvider,
-        openRouterProvider,
-        deepSeekProvider,
-      ];
+      if (hasGroq) candidates.add(groqProvider);
+      if (hasGemini) candidates.add(geminiProvider);
+      if (hasOpenRouter) candidates.add(openRouterProvider);
+      if (hasEdge || candidates.isEmpty) candidates.add(deepSeekProvider);
     }
 
+    return _executeCandidateList(
+      request: request,
+      candidates: candidates,
+      reqId: reqId,
+      capability: capability,
+      attempts: attempts,
+      totalWatch: totalWatch,
+      cacheable: cacheable,
+      cacheKey: cacheKey,
+    );
+  }
+
+  Future<AIModelResponse> _executeCandidateList({
+    required AIModelRequest request,
+    required List<AIModelProvider> candidates,
+    required String reqId,
+    required String capability,
+    required List<ProviderAttemptDiagnostic> attempts,
+    required Stopwatch totalWatch,
+    required bool cacheable,
+    required String? cacheKey,
+  }) async {
     AIErrorCategory? bestFailureCategory;
     int? lastHttpStatus;
     int totalRetries = 0;
+
+    final isMultimodalRequest = request.multimodalImagePath != null ||
+        request.multimodalImageBase64 != null ||
+        request.multimodalAudioPath != null;
+    final Duration effectiveTimeout;
+    if (requestTimeout == const Duration(seconds: 15)) {
+      effectiveTimeout = isMultimodalRequest
+          ? const Duration(seconds: 30)
+          : const Duration(seconds: 22);
+    } else {
+      effectiveTimeout = requestTimeout;
+    }
 
     for (final provider in candidates) {
       final stepWatch = Stopwatch()..start();
       try {
         final response = await provider
             .generateResponse(request)
-            .timeout(requestTimeout);
+            .timeout(effectiveTimeout);
         stepWatch.stop();
 
         if (response.answerText.trim().isNotEmpty) {
@@ -330,7 +361,7 @@ class AIModelRouter {
           sanitizedError: AIProviderException.sanitizeErrorText(e.toString()),
           succeeded: false,
         ));
-        debugPrint('[AIModelRouter] ${provider.providerId} failed ($cat HTTP=$httpStatus). Falling over...');
+        debugPrint('[AIModelRouter] ${provider.providerId} failed ($cat HTTP=$httpStatus req=$reqId). Falling over...');
         continue;
       }
     }

@@ -396,9 +396,9 @@
   function resendOtpCode() {
     if (!submittedUserEmail) return;
     showToast('Resending verification email...');
-    window.NEBridge.send('EMAIL_SIGN_IN', {
+    window.NEBridge.send('RESEND_OTP', {
       email: submittedUserEmail,
-      captchaToken: 'resend_request'
+      captchaToken: currentTurnstileToken || null
     });
   }
 
@@ -599,8 +599,71 @@
   // Cross-frame messaging from Flutter host
   window.addEventListener('message', function(event) {
     var data = event.data;
-    if (data && (data.type === 'RESET_CAPTCHA' || data === 'RESET_CAPTCHA')) {
+    if (typeof data === 'string') {
+      try {
+        data = JSON.parse(data);
+      } catch (_) {}
+    }
+    if (!data) return;
+    if (data.type === 'RESET_CAPTCHA' || data === 'RESET_CAPTCHA') {
       window.resetTurnstile();
+      return;
+    }
+    if (data.type === 'EMAIL_SENT_SUCCESS') {
+      isSubmitting = false;
+      var sentEmail = (typeof data.email === 'string' && data.email) ? data.email : submittedUserEmail;
+      submittedUserEmail = sentEmail;
+      var targetEl = document.getElementById('otp-target-email');
+      if (targetEl) targetEl.textContent = sentEmail;
+      var emailCont = document.getElementById('email-input-container');
+      var otpCont = document.getElementById('otp-input-container');
+      if (emailCont) emailCont.classList.add('hidden');
+      if (otpCont) otpCont.classList.remove('hidden');
+      var otpCodeInput = document.getElementById('otp-code-field');
+      if (otpCodeInput) {
+        otpCodeInput.value = '';
+        setTimeout(function() { otpCodeInput.focus(); }, 100);
+      }
+      var submitEmailBtn = document.getElementById('submit-email-btn');
+      if (submitEmailBtn) submitEmailBtn.disabled = false;
+      var label = document.getElementById('submit-email-label');
+      if (label) label.textContent = 'Continue with email';
+      hideTurnstileError();
+      showToast('Verification code & magic link sent!');
+      return;
+    }
+    if (data.type === 'EMAIL_SEND_FAILED') {
+      isSubmitting = false;
+      var submitBtnFail = document.getElementById('submit-email-btn');
+      if (submitBtnFail) submitBtnFail.disabled = false;
+      var failLabel = document.getElementById('submit-email-label');
+      if (failLabel) failLabel.textContent = 'Continue with email';
+      showTurnstileError(data.error || 'Could not send verification email. Please check your details and try again.', true);
+      window.resetTurnstile();
+      return;
+    }
+    if (data.type === 'OTP_VERIFICATION_FAILED') {
+      var submitOtpBtn = document.getElementById('submit-otp-btn');
+      if (submitOtpBtn) submitOtpBtn.disabled = false;
+      var otpLabel = document.getElementById('submit-otp-label');
+      if (otpLabel) otpLabel.textContent = 'Verify & Continue';
+      var errEl = document.getElementById('otp-error-msg');
+      if (errEl) {
+        errEl.textContent = data.error || 'Verification code invalid or expired. Please try again.';
+        errEl.classList.remove('hidden');
+      }
+      return;
+    }
+    if (data.type === 'RESEND_SUCCESS') {
+      showToast('New verification code sent to your email.');
+      return;
+    }
+    if (data.type === 'RESEND_FAILED') {
+      var otpErr = document.getElementById('otp-error-msg');
+      if (otpErr) {
+        otpErr.textContent = data.error || 'Could not resend verification code.';
+        otpErr.classList.remove('hidden');
+      }
     }
   });
 
@@ -640,20 +703,8 @@
         submitEmailBtn.disabled = true;
         var label = document.getElementById('submit-email-label');
         if (label) label.textContent = 'Sending verification link...';
-
+        hideTurnstileError();
         submittedUserEmail = emailVal;
-        var targetEl = document.getElementById('otp-target-email');
-        if (targetEl) targetEl.textContent = emailVal;
-        var emailCont = document.getElementById('email-input-container');
-        var otpCont = document.getElementById('otp-input-container');
-        if (emailCont) emailCont.classList.add('hidden');
-        if (otpCont) otpCont.classList.remove('hidden');
-        var otpCodeInput = document.getElementById('otp-code-field');
-        if (otpCodeInput) {
-          otpCodeInput.value = '';
-          setTimeout(function() { otpCodeInput.focus(); }, 100);
-        }
-        showToast('Verification code & magic link sent!');
 
         window.NEBridge.send('EMAIL_SIGN_IN', {
           email: emailVal,

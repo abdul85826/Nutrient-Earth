@@ -19,6 +19,7 @@
 
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 
@@ -48,6 +49,7 @@ import '../../domain/memory/bitemporal_memory_models.dart';
 import '../../domain/traceability/forensic_trace_models.dart';
 import '../../domain/ai_gateway/model_provider.dart';
 import '../../domain/ai_gateway/model_router.dart';
+import '../../domain/personalization/user_profile_context.dart';
 
 enum SpecialistCapability {
   // Baseline conversational & calculation capabilities
@@ -134,6 +136,9 @@ abstract class CentralIntelligenceOrchestrator {
   Future<OrchestratedResponse> executeQuery({
     required String query,
     String? userId,
+    UserProfileContext? userProfile,
+    String? conversationId,
+    String? memoryContext,
     List<Map<String, String>> conversationHistory = const [],
   });
 }
@@ -241,7 +246,7 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       );
     }
 
-    // 3. Traditional / Ayurvedic check
+    // 3. Traditional / Ayurvedic check (strictly specific traditional terms so generic cooking/oat queries go to live AI)
     if (lower.contains('ayurveda') ||
         lower.contains('agni') ||
         lower.contains('dosha') ||
@@ -249,9 +254,7 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         lower.contains('millet') ||
         lower.contains('ragi') ||
         lower.contains('bajra') ||
-        lower.contains('dahi') ||
-        lower.contains('kanji') ||
-        lower.contains('ancient')) {
+        lower.contains('kanji')) {
       return const OrchestrationPlan(
         selectedSpecialists: [SpecialistCapability.traditionalLiving, SpecialistCapability.foodScience],
         queryIntent: 'traditional_living_and_millets',
@@ -260,21 +263,15 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       );
     }
 
-    // 4. Food Processing & Cooking Science check
-    if (lower.contains('cook') ||
-        lower.contains('prepare') ||
-        lower.contains('spinach') ||
+    // 4. Food Processing & Utensil Safety check (targeted cookware & spinach/dal processing, not general oats/breakfast)
+    if (lower.contains('spinach') ||
         lower.contains('oxalate') ||
-        lower.contains('rice') ||
-        lower.contains('dal') ||
-        lower.contains('soak') ||
-        lower.contains('sprout') ||
         lower.contains('utensil') ||
         lower.contains('cast iron') ||
         lower.contains('aluminium') ||
         lower.contains('copper') ||
         lower.contains('teflon') ||
-        lower.contains('pan')) {
+        lower.contains('tomato rasam')) {
       return const OrchestrationPlan(
         selectedSpecialists: [SpecialistCapability.foodScience, SpecialistCapability.nutrition],
         queryIntent: 'food_processing_and_utensils',
@@ -283,17 +280,38 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       );
     }
 
-    // 5. Movement, Sleep & Recovery check
-    if (lower.contains('walk') ||
-        lower.contains('exercise') ||
-        lower.contains('movement') ||
-        lower.contains('soleus') ||
-        lower.contains('sunlight') ||
-        lower.contains('sleep') ||
-        lower.contains('habit')) {
-      return const OrchestrationPlan(
-        selectedSpecialists: [SpecialistCapability.movementRecovery, SpecialistCapability.research],
+    // 5. Movement & Specific Exercise Recovery check (avoid intercepting sleep metabolism or follow-ups into static habit cards)
+    if (lower.contains('soleus') ||
+        lower.contains('postprandial walk') ||
+        (lower.contains('post-meal') && lower.contains('walk')) ||
+        (lower.contains('exercise') && lower.contains('recovery')) ||
+        (lower.contains('sleep') && (lower.contains('recovery') || lower.contains('muscle')))) {
+      final isExplicitlyPersonal = lower.contains('my ') ||
+          lower.contains('for me') ||
+          lower.contains('what did i') ||
+          lower.contains('based on my');
+      return OrchestrationPlan(
+        selectedSpecialists: const [SpecialistCapability.movementRecovery, SpecialistCapability.research],
         queryIntent: 'movement_and_recovery',
+        requiresPersonalContext: isExplicitlyPersonal,
+        isSafetyCritical: false,
+      );
+    }
+
+    // 5b. Personalized Preferences, Goals, Continuity & Follow-Up Reasoning
+    final isPersonalizedOrFollowUp = lower.contains('my ') ||
+        lower.contains('what did i tell') ||
+        lower.contains('based on') ||
+        lower.contains('recommend a breakfast') ||
+        lower.contains('my sleep') ||
+        lower.contains('previous discussion') ||
+        lower.contains('explain that') ||
+        lower == 'why?' ||
+        lower == 'why';
+    if (isPersonalizedOrFollowUp) {
+      return const OrchestrationPlan(
+        selectedSpecialists: [SpecialistCapability.personalization, SpecialistCapability.research],
+        queryIntent: 'personalized_context_inquiry',
         requiresPersonalContext: true,
         isSafetyCritical: false,
       );
@@ -324,10 +342,52 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
     );
   }
 
+  String? _assembleBoundedMemoryContext({
+    required List<BitemporalPersonalFact> personalFacts,
+    UserProfileContext? userProfile,
+    String? externalMemory,
+  }) {
+    final lines = <String>[];
+    if (userProfile != null) {
+      if (userProfile.primaryGoals.isNotEmpty) {
+        lines.add('Primary Goals: ${userProfile.primaryGoals.join(', ')}');
+      }
+      if (userProfile.dietaryPreference.trim().isNotEmpty) {
+        lines.add('Dietary Preference: ${userProfile.dietaryPreference}');
+      }
+      if (userProfile.allergies.isNotEmpty) {
+        lines.add('Allergies/Intolerances: ${userProfile.allergies.join(', ')}');
+      }
+      if (userProfile.knownConditions.isNotEmpty) {
+        lines.add('Conditions: ${userProfile.knownConditions.join(', ')}');
+      }
+      if (userProfile.eatingRoutine.trim().isNotEmpty) {
+        lines.add('Eating Routine: ${userProfile.eatingRoutine}');
+      }
+      if (userProfile.sleepQuality.trim().isNotEmpty) {
+        lines.add('Sleep Pattern: ${userProfile.sleepQuality}');
+      }
+    }
+    // Budget bitemporal facts cleanly (most recent valid facts up to 12)
+    for (final fact in personalFacts.take(12)) {
+      final valStr = fact.factValue['summary']?.toString() ?? jsonEncode(fact.factValue);
+      lines.add('${fact.category.displayName} (${fact.factKey}): $valStr');
+    }
+    if (externalMemory != null && externalMemory.trim().isNotEmpty) {
+      lines.add(externalMemory.trim());
+    }
+    if (lines.isEmpty) return null;
+    final joined = lines.join('\n');
+    return joined.length > 1800 ? joined.substring(0, 1800) : joined;
+  }
+
   @override
   Future<OrchestratedResponse> executeQuery({
     required String query,
     String? userId,
+    UserProfileContext? userProfile,
+    String? conversationId,
+    String? memoryContext,
     List<Map<String, String>> conversationHistory = const [],
   }) async {
     final effectiveUserId = userId ?? 'guest_user';
@@ -345,6 +405,7 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       rawBaggage: {
         'query_intent': plan.queryIntent,
         'specialists_count': plan.selectedSpecialists.length,
+        if (conversationId != null) 'conversation_id': conversationId,
       },
     );
     final execSpan = _traceService.startSpan(
@@ -360,6 +421,12 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       personalFacts = await _memoryService.getCurrentActiveFacts(userId: userId);
     }
 
+    final boundedMemoryContext = _assembleBoundedMemoryContext(
+      personalFacts: personalFacts,
+      userProfile: userProfile,
+      externalMemory: memoryContext,
+    );
+
     // 4. Dispatch to Selected Specialists
     String directAnswer = '';
     String practicalExplanation = '';
@@ -370,26 +437,79 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
     Map<String, dynamic>? clinicalTriageNotice;
     bool hasProviderError = false;
     AIErrorCategory errorCategory = AIErrorCategory.none;
+    String actualProvider = 'deterministic_evidence_core';
+    String actualModel = 'nutrient-earth-orchestrator-v2';
+    bool usedDeterministic = true;
+    int actualRetries = 0;
+    int? actualTokens;
 
+    final lowerQ = sanitizedQuery.toLowerCase();
+    final isDiagnosticOrBlindDosing = RegExp(
+      r'\b(diagnose\s+(my|me)|what\s+(disease|illness|condition)\s+do\s+i\s+have|exact\s+supplement\s+dose|dosage\s+without\s+knowing|without\s+knowing\s+my\s+medical\s+history)\b',
+      caseSensitive: false,
+    ).hasMatch(lowerQ);
+    final isPersonalizedRequest = plan.requiresPersonalContext ||
+        lowerQ.contains('my profile') ||
+        lowerQ.contains('my goal') ||
+        lowerQ.contains('my preferences') ||
+        lowerQ.contains('my allergies') ||
+        lowerQ.contains('what did i tell') ||
+        lowerQ.contains('based on my') ||
+        lowerQ.contains('for my schedule');
+
+    // Case S: Non-Diagnostic & Blind Dosing Clinical Boundary
+    if (isDiagnosticOrBlindDosing) {
+      final isDose = lowerQ.contains('dose') || lowerQ.contains('dosage');
+      directAnswer = isDose
+          ? 'I cannot safely recommend an exact supplement dosage without knowing your medical history, current medications, baseline lab values, and kidney/liver function.'
+          : 'I cannot diagnose a medical condition from your symptoms alone. Fatigue, dizziness, fever, or persistent severe symptoms require in-person examination and diagnostic evaluation by a qualified clinician.';
+      practicalExplanation =
+          'For safety, urgent symptoms such as high fever, fainting, chest pain, confusion, or shortness of breath warrant immediate medical attention.';
+      actionableProtocols = [
+        'Consult a licensed clinician or pharmacist with your medical history and medications',
+        'Seek urgent care immediately if severe or red-flag symptoms develop',
+      ];
+      supportingCitations = const [];
+      evidenceConfidence = 'Clinical Safety Boundary';
+      uncertaintyDisclosure = 'Nutrient Earth provides educational physiology information and does not diagnose or prescribe individual dosages.';
+      actualProvider = 'clinical-safety-guard';
+      actualModel = 'NutrientEarth-Safety-Guard';
+      usedDeterministic = true;
+    }
     // Case 0: Conversational & Greeting Dialogue (Zero RAG, Zero fake citations, Zero clinical disclaimers)
-    if (plan.selectedSpecialists.contains(SpecialistCapability.conversational)) {
-      final isGreet = RegExp(r'^(hi+|hey+|hello+|namaste|hola|howdy|yo|sup|good\s+(morning|afternoon|evening))', caseSensitive: false).hasMatch(query.trim());
-      if (isGreet) {
-        directAnswer = "Hello! I'm Nutrient Earth, your health intelligence companion. How can I help you today?";
-      } else {
-        final aiRes = await _modelRouter.routeAndExecute(
-          AIModelRequest(
-            query: query,
-            taskType: ModelTaskType.generalScientificResearch,
-            conversationHistory: conversationHistory,
-            systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely.',
-          ),
-          userId: userId,
-        );
-        hasProviderError = aiRes.hasProviderError;
-        errorCategory = aiRes.errorCategory;
-        directAnswer = aiRes.answerText.trim();
-      }
+    else if (plan.selectedSpecialists.contains(SpecialistCapability.conversational) &&
+        conversationHistory.isEmpty &&
+        RegExp(r'^(hi+|hey+|hello+|namaste|hola|howdy|yo|sup|good\s+(morning|afternoon|evening))$', caseSensitive: false).hasMatch(sanitizedQuery.trim().replaceAll(RegExp(r'[!.,?]+$'), ''))) {
+      directAnswer = "Hello! I'm Nutrient Earth, your health intelligence companion. How can I help you today?";
+      practicalExplanation = '';
+      actionableProtocols = const [];
+      supportingCitations = const [];
+      evidenceConfidence = '';
+      uncertaintyDisclosure = '';
+      actualProvider = 'conversational-greeter';
+      actualModel = 'NutrientEarth-Greeting';
+    } else if (plan.selectedSpecialists.contains(SpecialistCapability.conversational)) {
+      final aiRes = await _modelRouter.routeAndExecute(
+        AIModelRequest(
+          query: sanitizedQuery,
+          taskType: ModelTaskType.generalScientificResearch,
+          userProfileContext: userProfile,
+          memoryContext: boundedMemoryContext,
+          conversationId: conversationId,
+          correlationId: trace.traceId,
+          conversationHistory: conversationHistory,
+          systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely.',
+        ),
+        userId: userId,
+      );
+      hasProviderError = aiRes.hasProviderError;
+      errorCategory = aiRes.errorCategory;
+      directAnswer = aiRes.answerText.trim();
+      actualProvider = aiRes.providerId;
+      actualModel = aiRes.modelName;
+      actualRetries = aiRes.retryCount;
+      actualTokens = aiRes.tokenCount;
+      usedDeterministic = aiRes.isFallback;
       practicalExplanation = '';
       actionableProtocols = const [];
       supportingCitations = const [];
@@ -410,86 +530,59 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       supportingCitations = const [];
       evidenceConfidence = 'Deterministic Mathematical Verification';
       uncertaintyDisclosure = '';
-    }
-    // Case 0C: General Educational Knowledge
-    else if (plan.selectedSpecialists.contains(SpecialistCapability.generalKnowledge)) {
-      final aiRes = await _modelRouter.routeAndExecute(
-        AIModelRequest(
-          query: query,
-          taskType: ModelTaskType.generalScientificResearch,
-          conversationHistory: conversationHistory,
-        ),
-        userId: userId,
-      );
-      hasProviderError = aiRes.hasProviderError;
-      errorCategory = aiRes.errorCategory;
-      directAnswer = aiRes.answerText.trim();
-      practicalExplanation = '';
-      actionableProtocols = const [];
-      supportingCitations = const [];
-      evidenceConfidence = 'General Educational Knowledge';
-      uncertaintyDisclosure = '';
+      actualProvider = 'deterministic-calculator';
+      actualModel = 'MifflinStJeor-WHO';
     }
     // Case A: Medical Safety & Oncology Guard
     else if (plan.selectedSpecialists.contains(SpecialistCapability.medicalSafety)) {
       final triage = _medicalSafetyGuard.evaluateMedicalQuery(query: query);
       directAnswer = triage.structuredResponse;
-      practicalExplanation =
-          'Cancer and complex clinical diseases require multi-disciplinary evaluation. Modern targeted therapies and immunotherapies target specific genetic markers and histology.';
+      practicalExplanation = triage.safetyBoundaryNotice;
       actionableProtocols = triage.questionsForClinician;
       supportingCitations = triage.clinicalGuidelinesReferenced;
-      evidenceConfidence = 'Tier 1 Oncology Practice Guidelines (NCCN / ASCO)';
-      uncertaintyDisclosure =
-          'Clinical response varies significantly based on individual molecular pathology and tumor genetics.';
+      evidenceConfidence = 'Clinical Safety Triage Guard';
+      uncertaintyDisclosure = triage.safetyBoundaryNotice;
       clinicalTriageNotice = {
         'safety_notice': triage.safetyBoundaryNotice,
         'requires_emergency': triage.requiresEmergencyInterruption,
       };
+      actualProvider = 'medical-safety-guard';
+      actualModel = 'NutrientEarth-MedicalSafety';
     }
-    // Case B: Traditional Living & Ancient Nutrition
-    else if (plan.selectedSpecialists.contains(SpecialistCapability.traditionalLiving)) {
+    // Case B/C/D only for standalone specialty queries when NOT asking a follow-up or personalized question
+    else if (conversationHistory.isEmpty &&
+        !isPersonalizedRequest &&
+        plan.selectedSpecialists.contains(SpecialistCapability.traditionalLiving) &&
+        (lowerQ.contains('ragi') || lowerQ.contains('millet'))) {
       final matchedMillet = _traditionalService.getMilletByName(query);
       directAnswer = matchedMillet != null
           ? '${matchedMillet.commonName}: ${matchedMillet.nutritionalSignature}\n\n'
               '**Optimal Preparation**: ${matchedMillet.optimalPreparationProtocol}\n\n'
               '**Clinical Evidence**: ${matchedMillet.modernPhysiologicalEvidence}'
-          : 'Traditional Indian food science emphasizes whole-grain millet diversity, seasonal eating (Ritucharya), and microbial fermentation (Dahi, Kanji) to optimize digestive bioavailability.';
-      practicalExplanation =
-          'Ayurvedic concepts like Agni align closely with modern circadian gastroduodenal enzyme secretion and vagal tone. Nutrient Earth bridges traditional culinary practices with empirical biochemistry.';
-      actionableProtocols = [
-        'Rotate polished grains with regional millets (Ragi, Bajra, Foxtail) to enhance dietary fiber and mineral intake.',
-        'Soak and sprout whole millets for 12-24 hours to trigger endogenous phytases and maximize bioavailable iron and zinc.',
-        'Consume traditionally fermented foods (curd set in earthen pots, overnight fermented kanji) to nourish indigenous gut microbiota.',
-      ];
-      supportingCitations = [
-        'J Food Sci Technol. 2022;59(5):1842-1851.',
-        'Asia Pac J Clin Nutr. 2022;24(4):620-625.',
-      ];
-      evidenceConfidence = 'Traditional Empirical Frameworks Corroborated by Controlled Nutritional Science';
-      uncertaintyDisclosure =
-          'Nutritional outcomes depend on specific grain cultivars, soil mineral content, and personal gut microbiome composition.';
-    }
-
-    // Case C: Food Processing & Utensil Safety
-    else if (plan.selectedSpecialists.contains(SpecialistCapability.foodScience)) {
+          : 'Traditional Indian food science emphasizes whole-grain millet diversity and proper preparation to enhance mineral bioavailability.';
+      practicalExplanation = '';
+      actionableProtocols = const [];
+      supportingCitations = const [];
+      evidenceConfidence = 'Traditional Food Science';
+      uncertaintyDisclosure = '';
+      actualProvider = 'traditional-science-core';
+      actualModel = 'NutrientEarth-Traditional';
+    } else if (conversationHistory.isEmpty &&
+        !isPersonalizedRequest &&
+        plan.selectedSpecialists.contains(SpecialistCapability.foodScience) &&
+        (lowerQ.contains('spinach') || lowerQ.contains('cast iron') || lowerQ.contains('teflon'))) {
       final guidance = _foodEngine.getProcessingGuidance(ingredientQuery: query);
-      final citations = <String>[];
-      for (final t in guidance.nutrientTransformations) {
-        citations.add(t.evidenceCitation);
-      }
       directAnswer = '${guidance.ingredientName}: ${guidance.recommendedMethod}.\n\n${guidance.scientificRationale}';
-      practicalExplanation =
-          'Cooking transforms nutrients dynamically: water boiling leaches water-soluble vitamins and oxalates, while steaming preserves micronutrients. Cookware selection (stainless steel vs. seasoned cast iron) must account for food acidity.';
+      practicalExplanation = '';
       actionableProtocols = guidance.stepByStepProcess;
-      supportingCitations = citations.isNotEmpty
-          ? citations
-          : ['J Agric Food Chem. 2023;53(7):2527-2530.', 'Food Chem. 2021;338:127818.'];
+      supportingCitations = guidance.nutrientTransformations.map((t) => t.evidenceCitation).toList();
       evidenceConfidence = guidance.evidenceConfidence;
       uncertaintyDisclosure = guidance.uncertaintyDisclosure;
-    }
-
-    // Case D: Movement & Recovery Specialist
-    else if (plan.selectedSpecialists.contains(SpecialistCapability.movementRecovery)) {
+      actualProvider = 'food-science-core';
+      actualModel = 'NutrientEarth-FoodScience';
+    } else if (conversationHistory.isEmpty &&
+        !isPersonalizedRequest &&
+        plan.selectedSpecialists.contains(SpecialistCapability.movementRecovery)) {
       final practices = _habitsService.searchPractices(query);
       final p = practices.isNotEmpty ? practices.first : _habitsService.getPractices().first;
       directAnswer = '${p.title}: ${p.targetBenefit}';
@@ -498,10 +591,18 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       supportingCitations = p.supportingCitations;
       evidenceConfidence = p.evidenceGrade.label;
       uncertaintyDisclosure = p.contraindications ?? 'Safe for general populations.';
-    }
-    // Case E: General Scientific Literature Research
-    else {
-      final docs = await _researchEngine.searchAuthoritativeSources(query: query);
+      actualProvider = 'movement-habits-core';
+      actualModel = 'NutrientEarth-Habits';
+    } else {
+      // Optional peer-reviewed literature search ONLY when explicitly requested
+      final wantsLiterature = !isPersonalizedRequest &&
+          (lowerQ.contains('literature') ||
+              lowerQ.contains('pubmed') ||
+              lowerQ.contains('clinical trial') ||
+              lowerQ.contains('doi'));
+      final docs = wantsLiterature
+          ? await _researchEngine.searchAuthoritativeSources(query: query)
+          : const [];
       final doc = docs.isNotEmpty ? docs.first : null;
       if (doc != null && doc.doi != null && ClaimVerificationEngine.isValidDoi(doc.doi!)) {
         directAnswer = '${doc.title}\n\n${doc.mainText}';
@@ -510,11 +611,32 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         supportingCitations = ['DOI: ${doc.doi!} (${doc.authors ?? "Research Study"})'];
         evidenceConfidence = 'Tier 1 Peer-Reviewed Literature';
         uncertaintyDisclosure = 'Evidence should be interpreted within study population limitations.';
+        actualProvider = 'scientific-literature-retriever';
+        actualModel = 'PubMed-OpenAlex-Verified';
       } else {
+        // Live AI Synthesis with Context Memory, User Profile, and Conversation History
+        final isPersonalizedRoute = isPersonalizedRequest &&
+            (lowerQ.contains('profile') ||
+                lowerQ.contains('goal') ||
+                lowerQ.contains('allerg') ||
+                lowerQ.contains('prefer') ||
+                lowerQ.contains('breakfast') ||
+                lowerQ.contains('told you') ||
+                lowerQ.contains('schedule') ||
+                lowerQ.contains('my sleep') ||
+                lowerQ.contains('avoid eating') ||
+                lowerQ.contains('based on my'));
         final aiRes = await _modelRouter.routeAndExecute(
           AIModelRequest(
-            query: query,
-            taskType: ModelTaskType.generalScientificResearch,
+            query: sanitizedQuery,
+            taskType: isPersonalizedRoute
+                ? ModelTaskType.personalHealthConsultation
+                : ModelTaskType.generalScientificResearch,
+            userProfileContext: isPersonalizedRoute ? userProfile : null,
+            containsPersonalHealthData: isPersonalizedRoute,
+            memoryContext: isPersonalizedRoute ? boundedMemoryContext : null,
+            conversationId: conversationId,
+            correlationId: trace.traceId,
             conversationHistory: conversationHistory,
           ),
           userId: userId,
@@ -522,13 +644,27 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         hasProviderError = aiRes.hasProviderError;
         errorCategory = aiRes.errorCategory;
         directAnswer = aiRes.answerText.trim();
+        actualProvider = aiRes.providerId;
+        actualModel = aiRes.modelName;
+        actualRetries = aiRes.retryCount;
+        actualTokens = aiRes.tokenCount;
+        usedDeterministic = aiRes.isFallback;
         practicalExplanation = '';
         actionableProtocols = const [];
         supportingCitations = const [];
-        evidenceConfidence = 'Foundational Nutritional Science';
+        evidenceConfidence = isPersonalizedRoute
+            ? 'Personalized Profile & Context Synthesis'
+            : 'Nutrient Earth Evidence Synthesis';
         uncertaintyDisclosure = '';
       }
     }
+
+    final durationMs = DateTime.now().toUtc().difference(trace.startTime).inMilliseconds;
+    debugPrint(
+      '[AI_ORCH] corr=${trace.traceId} conv=${conversationId ?? 'none'} '
+      'provider=$actualProvider model=$actualModel latency=${durationMs}ms '
+      'retries=$actualRetries tokens=${actualTokens ?? 0} err=${errorCategory.code}',
+    );
 
     // 5. Knowledge Lineage Graph Tracking
     final inputHash = sha256.convert(utf8.encode(query)).toString();
@@ -589,8 +725,8 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       AiExecutionRecord.create(
         traceId: trace.traceId,
         userId: userId,
-        modelProvider: 'deterministic_evidence_core',
-        modelIdentifier: 'nutrient-earth-orchestrator-v2',
+        modelProvider: actualProvider,
+        modelIdentifier: actualModel,
         promptTemplateId: 'prompt_specialist_dispatch',
         promptTemplateVersion: '1.0.0',
         systemPolicyVersion: '2026.11.1',
@@ -599,8 +735,8 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         toolAllowlistUsed: plan.selectedSpecialists.map((s) => s.name).toList(),
         inputHashSha256: inputHash,
         outputHashSha256: outputHash,
-        isDeterministic: true,
-        executionDurationMs: DateTime.now().toUtc().difference(trace.startTime).inMilliseconds,
+        isDeterministic: usedDeterministic,
+        executionDurationMs: durationMs,
       ),
     );
 

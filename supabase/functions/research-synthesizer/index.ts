@@ -12,6 +12,7 @@ import { GeminiProviderAdapter } from './gemini_adapter.ts';
 import { OpenRouterProviderAdapter } from './openrouter_adapter.ts';
 import { CentralModelRegistry } from './model_registry.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
+import { classifyUpstreamError, isConversationalQuery } from './json_extract.ts';
 import { SynthesizerRequest, ResearchAnswerPayload } from './types.ts';
 
 function buildCorsHeaders(req: Request) {
@@ -26,7 +27,7 @@ function buildCorsHeaders(req: Request) {
   const effectiveOrigin = isAllowed ? origin : (origin || '*');
   return {
     'Access-Control-Allow-Origin': effectiveOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-correlation-id',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
   };
 }
@@ -38,6 +39,8 @@ const openrouterAdapter = new OpenRouterProviderAdapter();
 
 serve(async (req: Request) => {
   const corsHeaders = buildCorsHeaders(req);
+  const startMs = Date.now();
+  const correlationId = req.headers.get('x-correlation-id')?.trim() || crypto.randomUUID();
 
   // 1. Handle CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -47,7 +50,7 @@ serve(async (req: Request) => {
   try {
     if (req.method !== 'POST') {
       return new Response(
-        JSON.stringify({ error: 'Method Not Allowed. Use POST.' }),
+        JSON.stringify({ error: 'Method Not Allowed. Use POST.', correlationId }),
         { status: 405, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -64,7 +67,7 @@ serve(async (req: Request) => {
 
     if (!token) {
       return new Response(
-        JSON.stringify({ error: 'Unauthorized: Missing Authorization or apikey header.' }),
+        JSON.stringify({ error: 'Unauthorized: Missing Authorization or apikey header.', correlationId }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
@@ -73,16 +76,17 @@ serve(async (req: Request) => {
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
 
     // Initialize Supabase client using caller's token
-    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
+    const supabase = createClient(supabaseUrl, supabaseAnonKey || apiKey || token, {
       auth: { persistSession: false },
       global: { headers: { Authorization: `Bearer ${token}` } },
     });
 
-    // Check if caller provides an authenticated user session token or the project anon key
+    // Check if caller provides an authenticated user JWT vs anon/publishable key
     let authenticatedUserId: string | null = null;
-    const isAnonKey = token === supabaseAnonKey;
+    const isAnonOrPublishable =
+      token === supabaseAnonKey || token.startsWith('sb_publishable_');
 
-    if (!isAnonKey) {
+    if (!isAnonOrPublishable) {
       try {
         const { data: { user } } = await supabase.auth.getUser(token);
         if (user) {
@@ -97,62 +101,110 @@ serve(async (req: Request) => {
     const body = (await req.json()) as SynthesizerRequest;
     if (!body || typeof body.query !== 'string' || body.query.trim().length === 0) {
       return new Response(
-        JSON.stringify({ error: 'Bad Request: Missing required research query string.' }),
+        JSON.stringify({ error: 'Bad Request: Missing required research query string.', correlationId }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
     const query = body.query.trim();
+    const effectiveCorrelationId = body.correlationId?.trim() || correlationId;
 
     // 4. Server-Side Health Data Privacy Guardrail & Personalization Gating
-    // Distinguish general knowledge inquiries from personal clinical guidance
     const isPersonalHealthData =
       ServerHealthPrivacyGuard.containsPersonalHealthData(query) ||
       body.containsPersonalHealthData === true ||
       body.taskType === 'personalized_clinical_guidance';
 
-    // Strict Gating: If this is personal health data or personalized clinical guidance,
-    // an authenticated user session is strictly mandatory. General questions are never blocked.
     if (isPersonalHealthData && !authenticatedUserId) {
       return new Response(
         JSON.stringify({
           error: 'Unauthorized: Personalized health analysis requires an authenticated user session.',
           code: 'AUTH_REQUIRED_FOR_PERSONALIZED_QUERY',
-          message: 'Please sign in to access personalized nutritional analysis and body-specific calculations.',
+          correlationId: effectiveCorrelationId,
+          message: 'Please sign in to access personalized nutritional analysis and profile-based guidance.',
         }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    // 5. Retrieve Authorized User Context from Database (enforces RLS with user token)
+    // 5. Retrieve Authorized User Context from Database (enforces RLS with user JWT)
     let verifiedUserContext: import('./types.ts').AnonymizedUserProfileContext | undefined = undefined;
     if (authenticatedUserId) {
+      const memoryNotes: string[] = [];
       try {
         const { data: profileData } = await supabase
           .from('profiles')
-          .select('age, biological_sex, primary_goals, activity_level, dietary_preference, known_conditions, active_supplements')
+          .select('age, biological_sex, primary_goals, activity_level, dietary_preference, known_conditions, active_supplements, allergies, sleep_quality, eating_routine, knowledge_level')
           .eq('user_id', authenticatedUserId)
           .maybeSingle();
 
-        if (profileData) {
+        const { data: memRows } = await supabase
+          .from('personal_health_memory')
+          .select('domain, fact_summary')
+          .eq('user_id', authenticatedUserId)
+          .eq('status', 'confirmed')
+          .order('updated_at', { ascending: false })
+          .limit(12);
+
+        if (Array.isArray(memRows)) {
+          for (const row of memRows) {
+            if (row?.fact_summary) {
+              memoryNotes.push(String(row.fact_summary));
+            }
+          }
+        }
+
+        const { data: factRows } = await supabase
+          .from('bitemporal_personal_facts')
+          .select('category, title, current_value')
+          .eq('user_id', authenticatedUserId)
+          .eq('is_active', true)
+          .order('updated_at', { ascending: false })
+          .limit(12);
+
+        if (Array.isArray(factRows)) {
+          for (const f of factRows) {
+            const val = f?.current_value?.summary ?? f?.current_value?.value ?? '';
+            if (f?.title) {
+              memoryNotes.push(val ? `${f.title}: ${val}` : String(f.title));
+            }
+          }
+        }
+
+        if (profileData || memoryNotes.length > 0 || body.userContext) {
           verifiedUserContext = {
-            age: profileData.age,
-            biological_sex: profileData.biological_sex,
-            primary_goals: profileData.primary_goals ?? [],
-            activity_level: profileData.activity_level,
-            dietary_preference: profileData.dietary_preference,
-            known_conditions: profileData.known_conditions ?? [],
-            active_supplements: profileData.active_supplements ?? [],
+            age: profileData?.age ?? body.userContext?.age,
+            biological_sex: profileData?.biological_sex ?? body.userContext?.biological_sex,
+            primary_goals: (Array.isArray(profileData?.primary_goals) && profileData.primary_goals.length > 0)
+              ? profileData.primary_goals
+              : (body.userContext?.primary_goals ?? []),
+            activity_level: profileData?.activity_level ?? body.userContext?.activity_level,
+            dietary_preference: profileData?.dietary_preference ?? body.userContext?.dietary_preference,
+            known_conditions: (Array.isArray(profileData?.known_conditions) && profileData.known_conditions.length > 0)
+              ? profileData.known_conditions
+              : (body.userContext?.known_conditions ?? []),
+            active_supplements: (Array.isArray(profileData?.active_supplements) && profileData.active_supplements.length > 0)
+              ? profileData.active_supplements
+              : (body.userContext?.active_supplements ?? []),
+            allergies: (Array.isArray(profileData?.allergies) && profileData.allergies.length > 0)
+              ? profileData.allergies
+              : (body.userContext?.allergies ?? []),
+            sleep_quality: profileData?.sleep_quality ?? body.userContext?.sleep_quality,
+            eating_routine: profileData?.eating_routine ?? body.userContext?.eating_routine,
+            knowledge_level: profileData?.knowledge_level ?? body.userContext?.knowledge_level,
+            memoryNotes: memoryNotes.length > 0 ? Array.from(new Set(memoryNotes)).slice(0, 12) : body.userContext?.memoryNotes,
           };
         }
       } catch (_) {
-        // Safe fallback if profile not yet populated
+        verifiedUserContext = body.userContext;
       }
     }
 
     const enrichedRequest: SynthesizerRequest = {
       ...body,
       query,
+      correlationId: effectiveCorrelationId,
+      isAuthenticatedSession: authenticatedUserId != null,
       userContext: verifiedUserContext,
       containsPersonalHealthData: isPersonalHealthData,
     };
@@ -164,103 +216,167 @@ serve(async (req: Request) => {
       openrouter: openrouterAdapter,
     });
 
-    console.log(`[Synthesizer] Routing query to provider=${route.providerId}, model=${route.modelId}`);
+    const userTag = authenticatedUserId ? authenticatedUserId.slice(0, 8) : 'guest';
+    console.log(JSON.stringify({
+      event: 'synthesizer_route_selected',
+      correlationId: effectiveCorrelationId,
+      conversationId: body.conversationId ?? null,
+      userTag,
+      provider: route.providerId,
+      model: route.modelId,
+      hasContext: verifiedUserContext != null,
+      historyTurns: Array.isArray(body.conversationHistory) ? body.conversationHistory.length : 0,
+    }));
 
-    // If personal health data detected or routed to deterministic, use secure local knowledge base
+    // Handle explicit deterministic-only cases (raw clinical Rx/biomarkers or pure conversational greeting when requested)
     if (route.providerId === 'deterministic') {
-      const fallbackAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);
-      return new Response(JSON.stringify(fallbackAnswer), {
+      const deterministicAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);
+      deterministicAnswer.correlationId = effectiveCorrelationId;
+      return new Response(JSON.stringify(deterministicAnswer), {
         status: 200,
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
       });
     }
 
-    // 7. Route Execution with Cascading Failover (Groq -> Gemini -> OpenRouter -> Deterministic)
-    const providerFailures: Array<{ provider: string; error: string; category: string }> = [];
+    // 7. Route Execution with Cascading Failover (respecting optimal route order, no duplicate calls)
+    const providerFailures: Array<{ provider: string; error: string; category: string; httpStatus?: number }> = [];
+    const providerOrder: Array<'groq' | 'gemini' | 'openrouter'> = (() => {
+      // Never fall back to text-only Groq/OpenRouter when an image payload requires Gemini Vision.
+      if (enrichedRequest.image) return ['gemini'];
+      if (route.providerId === 'gemini') return ['gemini', 'groq', 'openrouter'];
+      if (route.providerId === 'openrouter') return ['openrouter', 'groq', 'gemini'];
+      return ['groq', 'gemini', 'openrouter'];
+    })();
 
-    const classifyErr = (msg: string): string => {
-      const m = msg.toLowerCase();
-      if (m.includes('401') || m.includes('403') || m.includes('unauthorized') || m.includes('api key')) {
-        return 'AI_PROVIDER_AUTHENTICATION_FAILED';
+    for (const p of providerOrder) {
+      if (p === 'groq' && groqAdapter.isProviderAvailable()) {
+        try {
+          const answer = await groqAdapter.synthesize(enrichedRequest, route.providerId === 'groq' ? route.modelId : undefined);
+          console.log(JSON.stringify({
+            event: 'synthesizer_completed',
+            correlationId: effectiveCorrelationId,
+            userTag,
+            provider: 'groq',
+            model: answer.modelUsed,
+            latencyMs: Date.now() - startMs,
+            retryCount: answer.retryCount ?? 0,
+            tokenUsage: answer.tokenUsage ?? null,
+            status: 200,
+          }));
+          return new Response(JSON.stringify(answer), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
+          });
+        } catch (err: unknown) {
+          const msg = String(err);
+          const status = (err as any)?.httpStatus;
+          providerFailures.push({ provider: 'groq', error: msg.substring(0, 180), category: classifyUpstreamError(msg, status), httpStatus: status });
+        }
       }
-      if (m.includes('429') || m.includes('rate limit')) {
-        return 'AI_PROVIDER_RATE_LIMITED';
-      }
-      if (m.includes('timeout') || m.includes('abort')) {
-        return 'AI_REQUEST_TIMEOUT';
-      }
-      return 'AI_PROVIDER_UNAVAILABLE';
-    };
 
-    // Attempt Groq Primary
-    if (route.providerId === 'groq' || groqAdapter.isProviderAvailable()) {
-      try {
-        const answer = await groqAdapter.synthesize(enrichedRequest, route.providerId === 'groq' ? route.modelId : undefined);
-        return new Response(JSON.stringify(answer), {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err: unknown) {
-        const msg = String(err);
-        providerFailures.push({ provider: 'groq', error: msg.substring(0, 180), category: classifyErr(msg) });
-        console.warn(`[Synthesizer] Groq provider failed (${msg}). Cascading to Gemini.`);
+      if (p === 'gemini' && geminiAdapter.isProviderAvailable()) {
+        try {
+          const geminiModel = route.providerId === 'gemini' ? route.modelId : geminiAdapter.getModelId();
+          const answer = await geminiAdapter.synthesize(enrichedRequest, geminiModel);
+          console.log(JSON.stringify({
+            event: 'synthesizer_completed',
+            correlationId: effectiveCorrelationId,
+            userTag,
+            provider: 'gemini',
+            model: answer.modelUsed,
+            latencyMs: Date.now() - startMs,
+            retryCount: answer.retryCount ?? 0,
+            tokenUsage: answer.tokenUsage ?? null,
+            status: 200,
+          }));
+          return new Response(JSON.stringify(answer), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
+          });
+        } catch (err: unknown) {
+          const msg = String(err);
+          const status = (err as any)?.httpStatus;
+          providerFailures.push({ provider: 'gemini', error: msg.substring(0, 180), category: classifyUpstreamError(msg, status), httpStatus: status });
+        }
+      }
+
+      if (p === 'openrouter' && openrouterAdapter.isProviderAvailable()) {
+        try {
+          const answer = await openrouterAdapter.synthesize(enrichedRequest);
+          console.log(JSON.stringify({
+            event: 'synthesizer_completed',
+            correlationId: effectiveCorrelationId,
+            userTag,
+            provider: 'openrouter',
+            model: answer.modelUsed,
+            latencyMs: Date.now() - startMs,
+            retryCount: answer.retryCount ?? 0,
+            tokenUsage: answer.tokenUsage ?? null,
+            status: 200,
+          }));
+          return new Response(JSON.stringify(answer), {
+            status: 200,
+            headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
+          });
+        } catch (err: unknown) {
+          const msg = String(err);
+          const status = (err as any)?.httpStatus;
+          providerFailures.push({ provider: 'openrouter', error: msg.substring(0, 180), category: classifyUpstreamError(msg, status), httpStatus: status });
+        }
       }
     }
 
-    // Attempt Gemini Secondary
-    if (geminiAdapter.isProviderAvailable()) {
-      try {
-        const geminiModel = route.providerId === 'gemini' ? route.modelId : geminiAdapter.getModelId();
-        const answer = await geminiAdapter.synthesize(enrichedRequest, geminiModel);
-        return new Response(JSON.stringify(answer), {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err: unknown) {
-        const msg = String(err);
-        providerFailures.push({ provider: 'gemini', error: msg.substring(0, 180), category: classifyErr(msg) });
-        console.warn(`[Synthesizer] Gemini provider failed (${msg}). Cascading to OpenRouter.`);
-      }
+    // 8. Pure greetings or genuine deterministic calculation may still resolve offline;
+    // all other AI synthesis failures MUST return an explicit, honest error (HTTP 503).
+    const lowerQ = query.toLowerCase();
+    const isDeterministicCapable =
+      isConversationalQuery(enrichedRequest) ||
+      lowerQ.includes('bmr') ||
+      lowerQ.includes('tdee') ||
+      lowerQ.includes('bmi');
+
+    if (isDeterministicCapable) {
+      const deterministicAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);
+      deterministicAnswer.correlationId = effectiveCorrelationId;
+      return new Response(JSON.stringify(deterministicAnswer), {
+        status: 200,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
+      });
     }
 
-    // Attempt OpenRouter Tertiary
-    if (openrouterAdapter.isProviderAvailable()) {
-      try {
-        const answer = await openrouterAdapter.synthesize(enrichedRequest);
-        return new Response(JSON.stringify(answer), {
-          status: 200,
-          headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        });
-      } catch (err: unknown) {
-        const msg = String(err);
-        providerFailures.push({ provider: 'openrouter', error: msg.substring(0, 180), category: classifyErr(msg) });
-        console.warn(`[Synthesizer] OpenRouter provider failed (${msg}). Cascading to deterministic base.`);
-      }
-    }
+    const primaryCategory = providerFailures.length > 0
+      ? providerFailures[0].category
+      : ((!groqAdapter.isProviderAvailable() && !geminiAdapter.isProviderAvailable() && !openrouterAdapter.isProviderAvailable())
+          ? 'AI_PROVIDER_AUTHENTICATION_FAILED'
+          : 'AI_PROVIDER_UNAVAILABLE');
 
-    // 8. Verified Deterministic Clinical Knowledge Base OR Explicit Diagnostics when all providers fail
-    const fallbackAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);
-    fallbackAnswer.diagnostics = {
+    console.warn(JSON.stringify({
+      event: 'synthesizer_failed_all_providers',
+      correlationId: effectiveCorrelationId,
+      userTag,
+      errorCategory: primaryCategory,
+      latencyMs: Date.now() - startMs,
       providerFailures,
-      configuredProviders: {
-        groq: groqAdapter.isProviderAvailable(),
-        gemini: geminiAdapter.isProviderAvailable(),
-        openrouter: openrouterAdapter.isProviderAvailable(),
-      },
-    };
-    if (providerFailures.length > 0) {
-      fallbackAnswer.errorCategory = providerFailures[0].category;
-    } else if (
-      !groqAdapter.isProviderAvailable() &&
-      !geminiAdapter.isProviderAvailable() &&
-      !openrouterAdapter.isProviderAvailable()
-    ) {
-      fallbackAnswer.errorCategory = 'AI_PROVIDER_AUTHENTICATION_FAILED';
-    }
-    return new Response(JSON.stringify(fallbackAnswer), {
-      status: 200,
-      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-    });
+    }));
+
+    return new Response(
+      JSON.stringify({
+        error: 'Unable to complete AI synthesis from upstream providers.',
+        errorCategory: primaryCategory,
+        correlationId: effectiveCorrelationId,
+        latencyMs: Date.now() - startMs,
+        providerFailures,
+        configuredProviders: {
+          groq: groqAdapter.isProviderAvailable(),
+          gemini: geminiAdapter.isProviderAvailable(),
+          openrouter: openrouterAdapter.isProviderAvailable(),
+        },
+      }),
+      {
+        status: 503,
+        headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
+      }
+    );
   } catch (error: unknown) {
     const err = error instanceof Error ? error : new Error(String(error));
     console.error(`[Synthesizer] Internal Error: ${err.message}`);
@@ -472,34 +588,36 @@ function generateDeterministicEvidenceFallback(
     };
   }
 
-  // 3. Open Domain Educational & General Knowledge Inquiry (Zero Fake Citations, Zero Clinical Disclaimers)
+  // 3. Strict Clinical Privacy Isolation Boundary (Prescriptions / Raw Lab Biomarkers)
   return {
     contractVersion: '2026.3',
     query,
-    referenceId: 'REF-GEN-KNOWLEDGE',
-    domainCategory: 'General Educational Knowledge',
-    quickAnswer: `Educational scientific overview for: "${query}".`,
+    referenceId: 'REF-CLINICAL-ISOLATED',
+    domainCategory: 'Clinical Privacy & Safety Boundary',
+    quickAnswer:
+      'Queries containing prescription medications or raw lab measurements are kept isolated from third-party language models for clinical privacy.',
     detailedExplanation:
-      `Grounded in foundational biochemical and scientific principles for "${query}". Provided for general educational knowledge without requiring personalized onboarding or clinical trial citations.`,
-    answerSummary: `Educational scientific overview for: "${query}".`,
-    evidenceBadge: '',
+      'Your question references specific clinical lab values or prescription medications. For safety and medical accuracy, Nutrient Earth does not interpret lab diagnostics or adjust prescription dosing remotely. Please review these measurements and any dietary interactions directly with your treating physician or pharmacist.',
+    answerSummary:
+      'Queries containing prescription medications or raw lab measurements are isolated from external language models for your privacy. Please consult your prescribing clinician or pharmacist before adjusting medications or targeted supplements alongside clinical lab values.',
+    evidenceBadge: 'CLINICAL PRIVACY & SAFETY GUARD',
     effectivenessAssessment: 'neutral',
     citations: [],
     claims: [],
-    goalAlignment: {
-      status: 'neutral',
-      matchedGoals: [],
-      alignmentRationale: 'General knowledge inquiry independent of individual target goals.',
-      contraindicationsOrWarnings: [],
-    },
+    goalAlignment,
     safetyInformation: {
-      drugInteractions: [],
-      populationContraindications: [],
-      generalMedicalDisclaimer: '',
+      drugInteractions: goalAlignment.contraindicationsOrWarnings,
+      populationContraindications: ['Clinical diagnosis and medication dosing require licensed medical evaluation.'],
+      generalMedicalDisclaimer:
+        'Nutrient Earth does not diagnose medical conditions or adjust prescription dosing.',
     },
-    practicalSteps: [],
-    uncertaintyDisclaimer: '',
-    provider: 'Nutrient Earth Verified Knowledge Base',
+    practicalSteps: [
+      'Share specific lab values and active prescriptions with your clinician or pharmacist.',
+      'For general nutrition or food comparisons, ask without raw prescription doses or numeric lab rows.',
+    ],
+    uncertaintyDisclaimer:
+      'Clinical decisions depend on kidney/liver function, concurrent medications, and physical exam.',
+    provider: 'Nutrient Earth Clinical Privacy Engine',
     generatedAt: new Date().toISOString(),
   };
 }

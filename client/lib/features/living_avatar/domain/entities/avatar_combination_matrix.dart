@@ -67,7 +67,26 @@ class AvatarCombinationMatrix {
     required RegionalSeason season,
     required CulturalPresentationPreference culturalPreference,
     VerifiedCulturalOccasion? occasion,
+    bool preserveCustomSelections = false,
   }) {
+    if (preserveCustomSelections) {
+      HandAttachmentType left = requested.leftHandAttachment;
+      HandAttachmentType right = requested.rightHandAttachment;
+      if (left != HandAttachmentType.none && left == right) {
+        left = HandAttachmentType.none;
+      }
+      return AvatarAppearance.validated(
+        clothing: requested.clothing,
+        clothingColorHex: requested.clothingColorHex,
+        outerwear: requested.outerwear,
+        outerwearColorHex: requested.outerwearColorHex,
+        accessory: requested.accessory,
+        headwear: requested.headwear,
+        leftHand: left,
+        rightHand: right,
+      );
+    }
+
     // 1. Temperature-governed outerwear and fabric selection
     ClothingType resolvedClothing = requested.clothing;
     OuterwearType resolvedOuterwear = requested.outerwear;

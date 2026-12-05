@@ -1,20 +1,23 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 
+import '../../../core/config/supabase_config.dart';
 import '../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../core/domain/ai_gateway/model_provider.dart';
 import '../../../core/domain/answer_contract/universal_intelligence_answer.dart';
 import '../../../core/domain/input_gateway/input_classification_gateway.dart';
 import '../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../core/domain/personalization/user_profile_context.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/diurnal_service.dart';
 import '../../../core/services/profile_repository.dart';
 import '../../../core/services/task_repository.dart';
 import '../../../core/services/telemetry_service.dart';
 import '../../../core/services/research_pipeline_service.dart';
-import '../../../core/services/auth_service.dart';
 import '../../../core/domain/streak/qualifying_activity_models.dart';
 import '../../../core/services/streak/streak_engine_service.dart';
 import '../../../core/services/search/universal_intelligence_search_engine.dart';
+import '../../onboarding/state/onboarding_journey_state.dart';
 
 class DailyPlanTask {
   final String id;
@@ -52,6 +55,8 @@ class TodayState {
   final DiurnalContext diurnal;
   final TelemetryData telemetry;
   final List<DailyPlanTask> tasks;
+  final bool isTasksLoading;
+  final String? tasksError;
   final bool isResearchLoading;
   final ResearchAnswer? activeAnswer;
   final UniversalIntelligenceAnswer? universalAnswer;
@@ -64,6 +69,8 @@ class TodayState {
     required this.diurnal,
     required this.telemetry,
     required this.tasks,
+    this.isTasksLoading = false,
+    this.tasksError,
     this.isResearchLoading = false,
     this.activeAnswer,
     this.universalAnswer,
@@ -82,6 +89,9 @@ class TodayState {
     DiurnalContext? diurnal,
     TelemetryData? telemetry,
     List<DailyPlanTask>? tasks,
+    bool? isTasksLoading,
+    String? tasksError,
+    bool clearTasksError = false,
     bool? isResearchLoading,
     ResearchAnswer? activeAnswer,
     UniversalIntelligenceAnswer? universalAnswer,
@@ -95,6 +105,8 @@ class TodayState {
       diurnal: diurnal ?? this.diurnal,
       telemetry: telemetry ?? this.telemetry,
       tasks: tasks ?? this.tasks,
+      isTasksLoading: isTasksLoading ?? this.isTasksLoading,
+      tasksError: clearTasksError ? null : (tasksError ?? this.tasksError),
       isResearchLoading: isResearchLoading ?? this.isResearchLoading,
       activeAnswer: clearAnswers ? null : (activeAnswer ?? this.activeAnswer),
       universalAnswer: clearAnswers ? null : (universalAnswer ?? this.universalAnswer),
@@ -107,49 +119,6 @@ class TodayState {
 }
 
 class TodayNotifier extends StateNotifier<TodayState> {
-  static const List<DailyPlanTask> defaultCircadianTasks = [
-    DailyPlanTask(
-      id: 'task-01',
-      title: 'Morning hydration · 500ml water',
-      note: 'Replenished fluid deficit upon waking',
-      timeString: '7:30 AM',
-      isCompleted: true,
-      isUpNext: false,
-    ),
-    DailyPlanTask(
-      id: 'task-02',
-      title: 'Pre-run mobility & dynamic stretching',
-      note: 'Hip opening + ankle dorsiflexion activation',
-      timeString: '11:00 AM',
-      isCompleted: true,
-      isUpNext: false,
-    ),
-    DailyPlanTask(
-      id: 'task-03',
-      title: 'Post-run refuel & electrolytes',
-      note: 'Pair carbohydrates with 20g protein to support glycogen restoration and muscle recovery.',
-      timeString: '1:30 PM',
-      isCompleted: false,
-      isUpNext: true,
-    ),
-    DailyPlanTask(
-      id: 'task-04',
-      title: 'Mid-afternoon fresh air & reset',
-      note: '10-minute walk away from screen',
-      timeString: '3:30 PM',
-      isCompleted: false,
-      isUpNext: false,
-    ),
-    DailyPlanTask(
-      id: 'task-05',
-      title: 'Magnesium-rich dinner & winding down',
-      note: 'Dark leafy greens + seeds for restorative sleep',
-      timeString: '7:30 PM',
-      isCompleted: false,
-      isUpNext: false,
-    ),
-  ];
-
   final ProfileRepository _profileRepository;
   final TaskRepository _taskRepository;
   final StreakEngineService _streakEngineService;
@@ -168,47 +137,133 @@ class TodayNotifier extends StateNotifier<TodayState> {
         _searchEngine = searchEngine ?? DefaultUniversalIntelligenceSearchEngine(),
         super(
           TodayState(
-            diurnal: DiurnalService.getContext(preferredName: 'Sarah'),
+            diurnal: DiurnalService.getContext(),
             telemetry: TelemetryData(
-              formattedTime: '1:15 PM',
-              solarCondition: 'Radiant',
+              formattedTime: DateFormat('h:mm a').format(DateTime.now()),
+              solarCondition: DiurnalService.getContext().solarCondition,
               aqi: 42,
               aqiLabel: 'Good AQI',
               aqiColor: NETokens.aqiGreen,
-              temperatureCelsius: 26.0,
-              weatherCondition: 'Partly cloudy',
-              streakDays: 3,
-              streakLabel: 'Keep going',
+              temperatureCelsius: 0.0,
+              weatherCondition: '',
+              streakDays: 0,
+              streakLabel: 'Fresh start',
               observationTime: DateTime.now(),
+              isDefaultFallback: true,
             ),
-            tasks: defaultCircadianTasks,
+            tasks: const [],
+            isTasksLoading: true,
           ),
         ) {
     _initialize();
   }
 
+  String? get _effectiveUserId {
+    if (userId != null && userId!.trim().isNotEmpty) {
+      return userId!.trim();
+    }
+    final fromState = state.userProfile?.userId.trim() ?? '';
+    if (fromState.isNotEmpty) return fromState;
+    return SupabaseConfig.client?.auth.currentUser?.id;
+  }
+
   Future<void> _initialize() async {
-    await loadUserProfile();
-    await refreshTelemetry();
-    await loadDailyTasks();
+    await Future.wait([
+      loadUserProfile(),
+      refreshTelemetry(),
+      loadDailyTasks(),
+    ]);
   }
 
   Future<void> loadDailyTasks() async {
+    if (!mounted) return;
+    state = state.copyWith(isTasksLoading: true, clearTasksError: true);
     try {
-      final tasks = await _taskRepository.getDailyTasks();
-      if (tasks.isNotEmpty) {
-        state = state.copyWith(tasks: tasks);
-      } else {
-        state = state.copyWith(tasks: defaultCircadianTasks);
-      }
+      final uid = _effectiveUserId;
+      final tasks = await _taskRepository.getDailyTasks(userId: uid);
+      if (!mounted) return;
+      state = state.copyWith(
+        tasks: tasks,
+        isTasksLoading: false,
+        clearTasksError: true,
+      );
     } catch (_) {
-      state = state.copyWith(tasks: defaultCircadianTasks);
+      if (!mounted) return;
+      state = state.copyWith(
+        isTasksLoading: false,
+        tasksError: 'Could not load your daily plan. Pull down or tap Retry.',
+      );
+    }
+  }
+
+  Future<void> generatePlanFromProfile() async {
+    if (!mounted) return;
+    state = state.copyWith(isTasksLoading: true, clearTasksError: true);
+    try {
+      final uid = _effectiveUserId;
+      final profile = state.userProfile ??
+          await _profileRepository.getCurrentUserProfile(explicitUserId: uid);
+      if (!mounted) return;
+
+      final signals = <String>[
+        if (profile != null) ...profile.primaryGoals,
+        if (profile != null) ...profile.knownConditions,
+        if (profile != null) ...profile.difficulties,
+        if (profile != null && profile.dietaryPreference.trim().isNotEmpty)
+          profile.dietaryPreference,
+      ];
+      final goalSignal = signals.isNotEmpty ? signals.join(' ') : 'general metabolic wellness';
+      final templates = OnboardingJourneyNotifier.generateGoalTailoredTasks(goalSignal);
+
+      final existingTitles = state.tasks
+          .map((t) => t.title.trim().toLowerCase())
+          .toSet();
+      final created = <DailyPlanTask>[...state.tasks];
+      var persistedCount = 0;
+
+      for (final template in templates) {
+        if (existingTitles.contains(template.title.trim().toLowerCase())) {
+          continue;
+        }
+        final saved = await _taskRepository.createTask(template, userId: uid);
+        if (!mounted) return;
+        if (saved != null) {
+          created.add(saved);
+          persistedCount++;
+        }
+      }
+
+      if (persistedCount == 0 &&
+          templates.isNotEmpty &&
+          state.tasks.isEmpty &&
+          SupabaseConfig.client?.auth.currentUser != null) {
+        state = state.copyWith(
+          isTasksLoading: false,
+          tasksError: 'Unable to save daily plan tasks. Check your connection and retry.',
+        );
+        return;
+      }
+
+      state = state.copyWith(
+        tasks: created,
+        isTasksLoading: false,
+        clearTasksError: true,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      state = state.copyWith(
+        isTasksLoading: false,
+        tasksError: 'Unable to generate daily plan right now.',
+      );
     }
   }
 
   Future<void> loadUserProfile() async {
     try {
-      final profile = await _profileRepository.getCurrentUserProfile();
+      final profile = await _profileRepository.getCurrentUserProfile(
+        explicitUserId: _effectiveUserId,
+      );
+      if (!mounted) return;
       if (profile != null) {
         final diurnal = DiurnalService.getContext(preferredName: profile.displayName);
         state = state.copyWith(
@@ -217,27 +272,33 @@ class TodayNotifier extends StateNotifier<TodayState> {
         );
       }
     } catch (_) {
-      // Graceful fallback to guest state
+      // Offline/uninitialized fallback preserves current state cleanly
     }
   }
 
   Future<void> refreshTelemetry() async {
+    if (!mounted) return;
     final name = state.userProfile?.displayName;
     final diurnal = DiurnalService.getContext(preferredName: name);
+    final uid = _effectiveUserId;
     UserStreakSummary? streakSummary;
-    try {
-      streakSummary = await _streakEngineService.getStreakSummary(
-        userId: userId ?? 'guest_user',
-      );
-    } catch (_) {}
+    if (uid != null && uid.isNotEmpty) {
+      try {
+        streakSummary = await _streakEngineService.getStreakSummary(
+          userId: uid,
+        );
+      } catch (_) {}
+    }
 
     final telemetry = await TelemetryService.getTelemetry(
       solarConditionOverride: diurnal.solarCondition,
-      streakDaysOverride: streakSummary?.currentStreak,
-      streakLabelOverride: streakSummary?.streakLabel,
+      streakDaysOverride: streakSummary?.currentStreak ?? 0,
+      streakLabelOverride: streakSummary?.streakLabel ?? 'Fresh start',
     );
+    if (!mounted) return;
+    final latestName = state.userProfile?.displayName ?? name;
     state = state.copyWith(
-      diurnal: diurnal,
+      diurnal: DiurnalService.getContext(preferredName: latestName),
       telemetry: telemetry,
     );
   }
@@ -250,6 +311,7 @@ class TodayNotifier extends StateNotifier<TodayState> {
       skinTone: skinTone,
       avatarConfig: avatarConfig,
     );
+    if (!mounted) return success;
     if (success) {
       await loadUserProfile();
     }
@@ -257,49 +319,101 @@ class TodayNotifier extends StateNotifier<TodayState> {
   }
 
   Future<void> toggleTask(int index) async {
-    if (index < 0 || index >= state.tasks.length) return;
+    if (!mounted || index < 0 || index >= state.tasks.length) return;
     final updatedList = List<DailyPlanTask>.from(state.tasks);
     final task = updatedList[index];
     final newStatus = !task.isCompleted;
     updatedList[index] = task.copyWith(isCompleted: newStatus);
-    state = state.copyWith(tasks: updatedList);
+    state = state.copyWith(tasks: updatedList, clearTasksError: true);
 
+    final uid = _effectiveUserId;
     if (task.id.isNotEmpty) {
-      await _taskRepository.toggleTaskCompletion(task.id, newStatus);
+      final persisted = await _taskRepository.toggleTaskCompletion(
+        task.id,
+        newStatus,
+        userId: uid,
+      );
+      if (!mounted) return;
+      if (!persisted && SupabaseConfig.client?.auth.currentUser != null) {
+        updatedList[index] = task;
+        state = state.copyWith(
+          tasks: updatedList,
+          tasksError: 'Could not save task update. Check your connection and retry.',
+        );
+        return;
+      }
     }
 
-    if (newStatus) {
-      try {
-        final streak = await _streakEngineService.recordActivity(
-          userId: userId ?? 'guest_user',
-          activityType: QualifyingActivityType.dailyTaskCompleted,
-          sourceRecordReference: task.id,
-          metadata: {
-            'task_title': task.title,
-            'time_string': task.timeString,
-          },
-        );
-        state = state.copyWith(
-          telemetry: state.telemetry.copyWith(
-            streakDays: streak.currentStreak,
-            streakLabel: streak.streakLabel,
-          ),
-        );
-      } catch (_) {}
+    if (uid != null && uid.isNotEmpty) {
+      if (newStatus) {
+        try {
+          final streak = await _streakEngineService.recordActivity(
+            userId: uid,
+            activityType: QualifyingActivityType.dailyTaskCompleted,
+            sourceRecordReference: task.id,
+            metadata: {
+              'task_title': task.title,
+              'time_string': task.timeString,
+            },
+          );
+          if (!mounted) return;
+          state = state.copyWith(
+            telemetry: state.telemetry.copyWith(
+              streakDays: streak.currentStreak,
+              streakLabel: streak.streakLabel,
+            ),
+          );
+        } catch (_) {}
+      } else {
+        final remainingCompleted = updatedList.where((t) => t.isCompleted).length;
+        try {
+          UserStreakSummary updatedStreak;
+          final service = _streakEngineService;
+          if (service is SupabaseStreakEngineService) {
+            updatedStreak = await service.revertTodayTaskQualification(
+              userId: uid,
+              remainingCompletedTasksToday: remainingCompleted,
+            );
+          } else if (service is InMemoryStreakEngineService) {
+            updatedStreak = await service.revertTodayTaskQualification(
+              userId: uid,
+              remainingCompletedTasksToday: remainingCompleted,
+            );
+          } else {
+            updatedStreak = await service.reconcileStreak(userId: uid);
+          }
+          if (!mounted) return;
+          state = state.copyWith(
+            telemetry: state.telemetry.copyWith(
+              streakDays: updatedStreak.currentStreak,
+              streakLabel: updatedStreak.streakLabel,
+            ),
+          );
+        } catch (_) {}
+      }
     }
   }
 
-  Future<void> addTask(DailyPlanTask task) async {
-    final created = await _taskRepository.createTask(task);
+  Future<bool> addTask(DailyPlanTask task) async {
+    final uid = _effectiveUserId;
+    final created = await _taskRepository.createTask(task, userId: uid);
+    if (!mounted) return created != null;
+    if (created == null && SupabaseConfig.client?.auth.currentUser != null) {
+      state = state.copyWith(
+        tasksError: 'Could not save task right now. Check your connection and retry.',
+      );
+      return false;
+    }
     final newTask = created ?? task;
-    state = state.copyWith(tasks: [...state.tasks, newTask]);
+    state = state.copyWith(tasks: [...state.tasks, newTask], clearTasksError: true);
+    return true;
   }
 
   Future<void> submitUniversalInquiry(
     UniversalInputDescriptor descriptor, {
     UserProfileContext? userProfile,
   }) async {
-    if (state.isResearchLoading) return;
+    if (!mounted || state.isResearchLoading) return;
 
     state = state.copyWith(
       isResearchLoading: true,
@@ -316,6 +430,7 @@ class TodayNotifier extends StateNotifier<TodayState> {
           profile = null;
         }
       }
+      if (!mounted) return;
 
       UniversalIntelligenceAnswer universal;
       try {
@@ -331,6 +446,7 @@ class TodayNotifier extends StateNotifier<TodayState> {
           activeContextTopic: state.activeContextTopic,
         );
       }
+      if (!mounted) return;
       final legacyAnswer = ResearchAnswer.fromUniversalAnswer(universal);
 
       final lower = descriptor.rawPayload.toLowerCase();
@@ -348,9 +464,12 @@ class TodayNotifier extends StateNotifier<TodayState> {
         activeAnswer: legacyAnswer,
         universalAnswer: universal,
         activeContextTopic: newTopic,
-        researchError: null,
+        researchError: universal.responseType == UniversalResponseType.error
+            ? universal.heroAnswer
+            : null,
       );
     } catch (e) {
+      if (!mounted) return;
       final classified = AIProviderException.classify(e);
       state = state.copyWith(
         isResearchLoading: false,

@@ -111,9 +111,12 @@ String? appRouterRedirect(
   }
 
   // 3. Protected Route Rules:
-  // Today Hub, Explore, Multimodal processing & answer routes strictly require an authenticated session
+  // Today Hub, Profile, Workspace, Explore, Multimodal processing & answer routes require authentication
   const protectedRoutes = {
     '/today',
+    '/profile',
+    '/workspace',
+    '/chat',
     '/processing-view',
     '/answer-experience',
     '/explore',
@@ -151,13 +154,25 @@ String? appRouterRedirect(
     final cachedProfile = currentUser != null ? effectiveProfile?.getCachedProfileSync(currentUser.id) : null;
     final onboardingCompleted = cachedProfile?.onboardingCompleted ?? false;
 
-    // Authenticated user attempting to access /today without completed profile is routed to their first incomplete step
-    if (path == '/today' && cachedProfile != null && !onboardingCompleted) {
-      return AuthDestinationResolver.resolveFirstIncompleteStep(cachedProfile);
+    // Authenticated user attempting to access /today without completed profile is routed to their first incomplete step.
+    // On cold start when synchronous cache is empty and onboarding isn't completed in-memory, route via splash coordinator
+    // so remote profile state is fetched rather than failing open into an unpersonalized Today view.
+    if (path == '/today') {
+      if (cachedProfile != null && !onboardingCompleted) {
+        return AuthDestinationResolver.resolveFirstIncompleteStep(cachedProfile);
+      }
+      if (cachedProfile == null && !hasCompletedOnboardingFlow()) {
+        return '/splash';
+      }
     }
 
-    // Authenticated users navigating to /auth or /welcome are automatically redirected forward
-    if (path == '/auth' || path == '/welcome' || path == '/onboarding/completion') {
+    // Authenticated users navigating to /auth or /welcome are automatically redirected forward.
+    // Accounts that already finished onboarding also skip /onboarding/completion straight to /today,
+    // while incomplete authenticated accounts must be allowed into Step 14 (/onboarding/completion)
+    // to finish saving their profile.
+    if (path == '/auth' ||
+        path == '/welcome' ||
+        (path == '/onboarding/completion' && onboardingCompleted)) {
       final returnTo = state.uri.queryParameters['returnTo'];
       if (returnTo != null && returnTo.isNotEmpty) {
         final decoded = Uri.decodeComponent(returnTo);
@@ -188,7 +203,7 @@ GoRouter createAppRouter({
   OnboardingStorageService? storageService,
   OnboardingJourneyState Function()? onboardingStateProvider,
   Listenable? refreshListenable,
-  String initialLocation = '/',
+  String initialLocation = '/splash',
 }) {
   return GoRouter(
     initialLocation: initialLocation,
@@ -222,15 +237,19 @@ GoRouter createAppRouter({
       GoRoute(
         path: '/auth',
         builder: (context, state) => StitchScreenHostWidget(
+          key: ValueKey('stitch_auth_${state.uri.queryParameters['mode'] ?? 'signup'}'),
           screenIndex: 3,
           returnTo: state.uri.queryParameters['returnTo'],
+          authMode: state.uri.queryParameters['mode'],
         ),
       ),
       GoRoute(
         path: '/auth/verify-email',
         builder: (context, state) => StitchScreenHostWidget(
+          key: ValueKey('stitch_verify_${state.uri.queryParameters['mode'] ?? 'signup'}'),
           screenIndex: 3,
           returnTo: state.uri.queryParameters['returnTo'],
+          authMode: state.uri.queryParameters['mode'],
         ),
       ),
       GoRoute(

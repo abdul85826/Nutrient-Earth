@@ -21,10 +21,12 @@ abstract class AuthService {
     required String email,
     required String password,
     Map<String, dynamic>? data,
+    String? captchaToken,
   });
   Future<AuthResponse> signIn({
     required String email,
     required String password,
+    String? captchaToken,
   });
   Future<void> signInWithOtp({
     required String email,
@@ -45,7 +47,11 @@ abstract class AuthService {
   Future<bool> signInWithGoogle({String? redirectTo});
   Future<AuthSessionUrlResponse> exchangeCodeForSession(String code);
   Future<void> signOut();
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo});
+  Future<void> resetPasswordForEmail({
+    required String email,
+    String? redirectTo,
+    String? captchaToken,
+  });
   Future<UserResponse> updatePassword({required String newPassword});
   Stream<AuthState> get authStateChanges;
 }
@@ -62,13 +68,37 @@ class SupabaseAuthService implements AuthService {
   Session? get currentSession => SupabaseConfig.client?.auth.currentSession;
 
   @override
-  bool get isAuthenticated => currentUser != null && currentSession != null;
+  bool get isAuthenticated {
+    final user = currentUser;
+    final session = currentSession;
+    if (user == null || session == null) return false;
+    return !session.isExpired;
+  }
+
+  @visibleForTesting
+  static String? normalizeCaptchaToken(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed.length > 4096 ||
+        trimmed == 'bypass_token' ||
+        trimmed == 'resend_request' ||
+        trimmed == 'turnstile_web_bypass' ||
+        trimmed == 'cf_turnstile_auto_pass') {
+      return null;
+    }
+    return trimmed;
+  }
+
+  static String? _normalizeCaptchaToken(String? raw) =>
+      normalizeCaptchaToken(raw);
 
   @override
   Future<AuthResponse> signUp({
     required String email,
     required String password,
     Map<String, dynamic>? data,
+    String? captchaToken,
   }) async {
     final client = SupabaseConfig.client;
     if (client == null) {
@@ -78,6 +108,7 @@ class SupabaseAuthService implements AuthService {
       email: email.trim().toLowerCase(),
       password: password,
       data: data,
+      captchaToken: _normalizeCaptchaToken(captchaToken),
     );
   }
 
@@ -85,6 +116,7 @@ class SupabaseAuthService implements AuthService {
   Future<AuthResponse> signIn({
     required String email,
     required String password,
+    String? captchaToken,
   }) async {
     final client = SupabaseConfig.client;
     if (client == null) {
@@ -93,6 +125,7 @@ class SupabaseAuthService implements AuthService {
     return client.auth.signInWithPassword(
       email: email.trim().toLowerCase(),
       password: password,
+      captchaToken: _normalizeCaptchaToken(captchaToken),
     );
   }
 
@@ -107,19 +140,10 @@ class SupabaseAuthService implements AuthService {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
     final target = redirectTo ?? AppConfig.authCallbackUrl;
-    final cleanCaptcha = (captchaToken != null &&
-            captchaToken.isNotEmpty &&
-            captchaToken != 'bypass_token' &&
-            captchaToken != 'resend_request' &&
-            captchaToken != 'turnstile_web_bypass' &&
-            captchaToken != 'cf_turnstile_auto_pass')
-        ? captchaToken
-        : null;
-
     await client.auth.signInWithOtp(
       email: email.trim().toLowerCase(),
       emailRedirectTo: target,
-      captchaToken: cleanCaptcha,
+      captchaToken: _normalizeCaptchaToken(captchaToken),
     );
   }
 
@@ -138,7 +162,7 @@ class SupabaseAuthService implements AuthService {
       email: email.trim().toLowerCase(),
       token: token.trim(),
       type: type,
-      captchaToken: captchaToken,
+      captchaToken: _normalizeCaptchaToken(captchaToken),
     );
   }
 
@@ -152,16 +176,17 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
+    final cleanCaptcha = _normalizeCaptchaToken(captchaToken);
     if (type == OtpType.signup || type == OtpType.emailChange) {
       await client.auth.resend(
         email: email.trim().toLowerCase(),
         type: type,
-        captchaToken: captchaToken,
+        captchaToken: cleanCaptcha,
       );
     } else {
       await client.auth.signInWithOtp(
         email: email.trim().toLowerCase(),
-        captchaToken: captchaToken,
+        captchaToken: cleanCaptcha,
       );
     }
   }
@@ -236,11 +261,44 @@ class SupabaseAuthService implements AuthService {
           (pe.message?.toLowerCase().contains('cancel') ?? false)) {
         return false;
       }
+      // Fall back to external Chrome/browser PKCE OAuth when Android keystore/Play Services configuration rejects native sign-in
+      if (defaultTargetPlatform == TargetPlatform.android && _googleSignIn == null) {
+        final msg = '${pe.code} ${pe.message ?? ''}'.toLowerCase();
+        if (msg.contains('sign_in_failed') ||
+            msg.contains('developer_error') ||
+            msg.contains('10:') ||
+            msg.contains('12500')) {
+          return client.auth.signInWithOAuth(
+            OAuthProvider.google,
+            redirectTo: redirectTo ?? AppConfig.authCallbackUrl,
+            authScreenLaunchMode: LaunchMode.externalApplication,
+            queryParams: const {
+              'prompt': 'select_account',
+              'access_type': 'offline',
+            },
+          );
+        }
+      }
       throw AuthException(pe.message ?? 'Native Google Sign-In failed on device.');
     } catch (e) {
       final str = e.toString().toLowerCase();
       if (str.contains('cancel') || str.contains('12501')) {
         return false;
+      }
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          _googleSignIn == null &&
+          (str.contains('sign_in_failed') ||
+              str.contains('developer_error') ||
+              str.contains('10:'))) {
+        return client.auth.signInWithOAuth(
+          OAuthProvider.google,
+          redirectTo: redirectTo ?? AppConfig.authCallbackUrl,
+          authScreenLaunchMode: LaunchMode.externalApplication,
+          queryParams: const {
+            'prompt': 'select_account',
+            'access_type': 'offline',
+          },
+        );
       }
       throw AuthException('Native Google Sign-In failed: $e');
     }
@@ -273,7 +331,11 @@ class SupabaseAuthService implements AuthService {
   }
 
   @override
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo}) async {
+  Future<void> resetPasswordForEmail({
+    required String email,
+    String? redirectTo,
+    String? captchaToken,
+  }) async {
     final client = SupabaseConfig.client;
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
@@ -282,6 +344,7 @@ class SupabaseAuthService implements AuthService {
     await client.auth.resetPasswordForEmail(
       email.trim().toLowerCase(),
       redirectTo: target,
+      captchaToken: _normalizeCaptchaToken(captchaToken),
     );
   }
 

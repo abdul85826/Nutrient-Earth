@@ -146,13 +146,9 @@ export class CentralModelRegistry {
     request: SynthesizerRequest,
     adapters: { groq: GroqProviderAdapter; gemini: GeminiProviderAdapter; openrouter?: OpenRouterProviderAdapter }
   ): { providerId: AIProviderId; modelId: string } {
-    // 1. Strict Data Privacy Enforcement: Personal health context or clinical consultation
-    const isPersonalHealth =
-      request.containsPersonalHealthData === true ||
-      request.taskType === 'personalized_clinical_guidance' ||
-      ServerHealthPrivacyGuard.containsPersonalHealthData(request.query);
-
-    if (isPersonalHealth) {
+    // 1. Strict Data Privacy Enforcement: Raw clinical Rx/biomarker dumps OR unauthenticated personal queries
+    const hasRawClinicalDisclosure = ServerHealthPrivacyGuard.containsClinicalRecordsOrRx(request.query);
+    if (hasRawClinicalDisclosure || (request.containsPersonalHealthData === true && request.isAuthenticatedSession !== true)) {
       return {
         providerId: 'deterministic',
         modelId: 'NutrientEarth-Deterministic-v2026.1',

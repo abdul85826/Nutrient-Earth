@@ -38,9 +38,8 @@ export class ServerHealthPrivacyGuard {
     if (!query || typeof query !== 'string') return false;
     const clean = query.trim();
 
-    // Check biomarker measurements (always personal data when numeric values are present)
-    for (const pattern of this.BIOMARKER_MEASUREMENTS) {
-      if (pattern.test(clean)) return true;
+    if (this.containsClinicalRecordsOrRx(clean)) {
+      return true;
     }
 
     // Check personal health disclosures
@@ -48,10 +47,23 @@ export class ServerHealthPrivacyGuard {
       if (pattern.test(clean)) return true;
     }
 
-    // Check prescription medication mentions in personal context
+    return false;
+  }
+
+  /**
+   * Narrower guard detecting raw numeric lab biomarker values or active prescription
+   * medications requiring strict deterministic/non-diagnostic safety isolation.
+   */
+  public static containsClinicalRecordsOrRx(query: string): boolean {
+    if (!query || typeof query !== 'string') return false;
+    const clean = query.trim();
+
+    for (const pattern of this.BIOMARKER_MEASUREMENTS) {
+      if (pattern.test(clean)) return true;
+    }
+
     for (const medPattern of this.PRESCRIPTION_MEDICATIONS) {
       if (medPattern.test(clean)) {
-        // Any query mentioning a prescription drug with a personal pronoun or action is personal data
         if (/\b(my|i|take|taking|dose|prescribed|started|stopped|side effects)\b/i.test(clean)) {
           return true;
         }

@@ -20,27 +20,30 @@ import '../../services/auth_destination_resolver.dart';
 import '../../services/auth_service.dart';
 import '../../services/profile_repository.dart';
 import '../../domain/personalization/user_profile_context.dart';
-import '../../domain/input_gateway/universal_input_descriptor.dart';
 import '../../services/profile_sync_service.dart';
+import '../../services/session_cleanup_service.dart';
 import '../../services/task_repository.dart';
 import '../../services/learn_repository.dart';
 import '../tokens/ne_tokens.dart';
 import '../../../features/chat/presentation/widgets/intelligence_workspace_sidebar.dart';
 import '../../../features/chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../../../features/today/presentation/widgets/learn_detail_modal.dart';
-import '../../../features/today/presentation/widgets/research_result_modal.dart';
+import '../../../features/auth/presentation/widgets/turnstile_challenge_dialog.dart';
+import '../../../features/today/presentation/widgets/research_submission_helper.dart';
 import 'stitch_view_interface.dart';
 import 'stitch_view_selector.dart';
 
 class StitchScreenHostWidget extends ConsumerStatefulWidget {
   final int screenIndex;
   final String? returnTo;
+  final String? authMode;
   final void Function(String type, Map<String, dynamic> payload)? onAction;
 
   const StitchScreenHostWidget({
     super.key,
     required this.screenIndex,
     this.returnTo,
+    this.authMode,
     this.onAction,
   });
 
@@ -116,13 +119,127 @@ class _StitchScreenHostWidgetState
     super.dispose();
   }
 
+  String _friendlyAuthErrorMessage(Object error) {
+    final raw = error is AuthException ? error.message : error.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('socketexception') ||
+        lower.contains('clientexception') ||
+        lower.contains('failed host lookup') ||
+        lower.contains('connection closed') ||
+        lower.contains('connection refused') ||
+        lower.contains('network')) {
+      return 'No internet connection. Please check your network and retry.';
+    }
+    if (lower.contains('captcha')) {
+      return 'Security verification check failed or expired. Please complete the Cloudflare challenge and try again.';
+    }
+    if (lower.contains('invalid login credentials')) {
+      return 'Incorrect email or password. Please check your credentials and try again.';
+    }
+    if (error is AuthException && raw.trim().isNotEmpty) {
+      return raw.trim();
+    }
+    return 'Authentication failed. Please check your connection and try again.';
+  }
+
+  Future<(bool, String?)> _resolveTurnstileTokenIfNeeded({
+    String? providedToken,
+    required String failureEventType,
+    required String actionLabel,
+  }) async {
+    final clean = providedToken?.trim();
+    if (clean != null && clean.isNotEmpty) {
+      return (true, clean);
+    }
+    final siteKey = AppConfig.turnstileSiteKey;
+    if (kIsWeb || siteKey.isEmpty || !mounted) {
+      return (true, clean);
+    }
+    final token = await TurnstileChallengeDialog.show(
+      context,
+      siteKey: siteKey,
+      actionLabel: actionLabel,
+    );
+    if (token == null || token.trim().isEmpty) {
+      _platformView.sendMessage({
+        'type': failureEventType,
+        'error':
+            'Security verification cancelled. Please complete the Cloudflare check to continue.',
+      });
+      if (mounted) {
+        setState(() => _isAuthenticating = false);
+      }
+      return (false, null);
+    }
+    return (true, token.trim());
+  }
+
+  Future<void> _completeAuthenticatedTransition({
+    required GoRouter? router,
+    required User user,
+    required OnboardingJourneyNotifier notifier,
+    required ProfileRepository profileRepo,
+    required ProfileSyncService profileSync,
+    required String loadingLabel,
+  }) async {
+    if (mounted) {
+      setState(() {
+        _authLoadingMessage = loadingLabel;
+      });
+    }
+    await profileSync.synchronizeStagedOnboarding(
+      user: user,
+      notifier: notifier,
+    );
+    final destination = await AuthDestinationResolver.resolveDestination(
+      profileRepository: profileRepo,
+      userId: user.id,
+      returnTo: widget.returnTo,
+    );
+    router?.go(destination);
+  }
+
   void _navigateBackInFlow() {
     if (!mounted) return;
     if (widget.screenIndex == 18 && _scaffoldKey.currentState?.isDrawerOpen == true) {
       _scaffoldKey.currentState?.closeDrawer();
       return;
     }
+    if (widget.screenIndex == 3) {
+      if (widget.returnTo != null && widget.returnTo!.isNotEmpty) {
+        context.go(widget.returnTo!);
+        return;
+      }
+      String? mode;
+      try {
+        mode = GoRouterState.of(context).uri.queryParameters['mode'];
+      } catch (_) {}
+      if (mode == 'signin') {
+        context.go('/welcome');
+      } else {
+        final journey = ref.read(onboardingJourneyProvider);
+        context.go(
+          journey.onboardingFinished || journey.healthGoals.isNotEmpty
+              ? '/onboarding/completion'
+              : '/welcome',
+        );
+      }
+      return;
+    }
     if (widget.screenIndex >= 2 && widget.screenIndex <= 17) {
+      if (widget.screenIndex == 4 &&
+          (widget.returnTo == null || widget.returnTo!.isEmpty)) {
+        final authService = ref.read(authServiceProvider);
+        final user = authService.currentUser;
+        final cachedProfile = user != null
+            ? ref.read(profileRepositoryProvider).getCachedProfileSync(user.id)
+            : null;
+        if (authService.isAuthenticated &&
+            (cachedProfile == null || !cachedProfile.onboardingCompleted)) {
+          SessionCleanupService.confirmAndSignOut(context, ref);
+          return;
+        }
+      }
       context.go(
         StitchScreenHostWidget.previousRouteForScreen(
           widget.screenIndex,
@@ -140,9 +257,12 @@ class _StitchScreenHostWidgetState
     if (widget.screenIndex != 18 || !mounted) return;
     final todayState = ref.read(todayStateProvider);
     final journey = ref.read(onboardingJourneyProvider);
+    final userId = ref.read(authServiceProvider).currentUser?.id;
     final profileName = todayState.userProfile?.displayName.trim() ?? '';
     final journeyName = journey.firstName.trim();
-    final resolvedName = (profileName.isNotEmpty && profileName != 'User')
+    final resolvedName = (profileName.isNotEmpty &&
+            profileName != 'User' &&
+            profileName != 'Explorer')
         ? profileName
         : (journeyName.isNotEmpty ? journeyName : '');
 
@@ -159,8 +279,14 @@ class _StitchScreenHostWidgetState
 
     _platformView.sendMessage({
       'type': 'SYNC_TODAY_STATE',
-      if (resolvedName.isNotEmpty) 'name': resolvedName,
-      if (tasksPayload.isNotEmpty) 'tasks': tasksPayload,
+      if (userId != null) 'userId': userId,
+      'name': resolvedName,
+      'tasks': tasksPayload,
+      'streakDays': todayState.telemetry.streakDays,
+      'streakLabel': todayState.telemetry.streakLabel,
+      'hasAvatar': todayState.userProfile?.hasAvatar ?? false,
+      if (todayState.userProfile?.skinTone != null)
+        'skinTone': todayState.userProfile!.skinTone,
     });
   }
 
@@ -176,6 +302,9 @@ class _StitchScreenHostWidgetState
     if (widget.screenIndex == 3) {
       final siteKey = AppConfig.turnstileSiteKey;
       if (siteKey.isNotEmpty) params['sitekey'] = siteKey;
+      if (widget.authMode != null && widget.authMode!.isNotEmpty) {
+        params['mode'] = widget.authMode!;
+      }
     } else if (widget.screenIndex == 4) {
       if (journey.healthGoals.isNotEmpty) {
         params['goals'] = journey.healthGoals.join(',');
@@ -405,7 +534,10 @@ class _StitchScreenHostWidgetState
               ? journey.firstName.trim()
               : (existing?.displayName ?? 'Explorer'),
           age: journey.age > 0 ? journey.age : (existing?.age ?? 0),
-          biologicalSex: existing?.biologicalSex ?? 'unspecified',
+          biologicalSex: (journey.biologicalSex.isNotEmpty &&
+                  journey.biologicalSex != 'unspecified')
+              ? journey.biologicalSex
+              : (existing?.biologicalSex ?? 'unspecified'),
           primaryGoals: primaryGoalsList,
           activityLevel: journey.activityLevel.isNotEmpty
               ? journey.activityLevel
@@ -448,6 +580,8 @@ class _StitchScreenHostWidgetState
         );
 
         await profileRepo.saveUserProfile(profile);
+        await ref.read(todayStateProvider.notifier).loadUserProfile();
+        await ref.read(todayStateProvider.notifier).loadDailyTasks();
       } catch (e) {
         debugPrint('[StitchScreenHost] Error synchronizing profile update: $e');
       }
@@ -459,10 +593,31 @@ class _StitchScreenHostWidgetState
     if (mounted) context.go(next);
   }
 
+  Map<String, dynamic> _redactLogPayload(Map<String, dynamic> msg) {
+    const sensitiveKeys = {
+      'password',
+      'token',
+      'accesstoken',
+      'refreshtoken',
+      'otp',
+      'code',
+      'secret',
+    };
+    return msg.map((k, v) {
+      if (sensitiveKeys.contains(k.toLowerCase())) {
+        return MapEntry(k, '[REDACTED]');
+      }
+      if (v is Map<String, dynamic>) {
+        return MapEntry(k, _redactLogPayload(v));
+      }
+      return MapEntry(k, v);
+    });
+  }
+
   Future<void> _handleStitchMessage(Map<String, dynamic> msg) async {
     final type = msg['type'] as String? ?? '';
     debugPrint(
-        '[StitchScreenHost] Screen ${widget.screenIndex} received: $type => $msg');
+        '[StitchScreenHost] Screen ${widget.screenIndex} received: $type => ${_redactLogPayload(msg)}');
 
     if (widget.onAction != null) {
       widget.onAction!(type, msg);
@@ -481,6 +636,33 @@ class _StitchScreenHostWidgetState
                     'signin';
             if (!isSignin) {
               route = '/onboarding/completion';
+            }
+          }
+          if (widget.screenIndex >= 4 &&
+              widget.screenIndex <= 17 &&
+              route == '/today') {
+            if (widget.returnTo != null && widget.returnTo!.isNotEmpty) {
+              route = widget.returnTo!;
+            } else {
+              final authService = ref.read(authServiceProvider);
+              final user = authService.currentUser;
+              final cachedProfile = user != null
+                  ? ref.read(profileRepositoryProvider).getCachedProfileSync(user.id)
+                  : null;
+              if (!authService.isAuthenticated ||
+                  cachedProfile == null ||
+                  !cachedProfile.onboardingCompleted) {
+                await ref
+                    .read(onboardingStorageServiceProvider)
+                    .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
+                if (authService.isAuthenticated) {
+                  if (mounted) {
+                    await SessionCleanupService.confirmAndSignOut(context, ref);
+                  }
+                  break;
+                }
+                route = '/welcome';
+              }
             }
           }
           if (widget.screenIndex == 1 && route == '/welcome') {
@@ -534,9 +716,12 @@ class _StitchScreenHostWidgetState
               : 'Opening Google account chooser...';
         });
 
+        final router = GoRouter.maybeOf(context);
+        final profileSync = ref.read(profileSyncServiceProvider);
+        final profileRepo = ref.read(profileRepositoryProvider);
+
         try {
           final authService = ref.read(authServiceProvider);
-          final profileRepo = ref.read(profileRepositoryProvider);
 
           final success = await authService.signInWithGoogle();
 
@@ -599,29 +784,15 @@ class _StitchScreenHostWidgetState
 
             // Successfully authenticated on mobile
             final user = authService.currentUser;
-            if (user != null && mounted) {
-              setState(() {
-                _authLoadingMessage = 'Opening your personal plan...';
-              });
-
-              // Synchronize staged onboarding answers if present
-              await ref
-                  .read(profileSyncServiceProvider)
-                  .synchronizeStagedOnboarding(
-                    user: user,
-                    notifier: notifier,
-                  );
-
-              final destination =
-                  await AuthDestinationResolver.resolveDestination(
-                profileRepository: profileRepo,
-                userId: user.id,
-                returnTo: widget.returnTo,
+            if (user != null) {
+              await _completeAuthenticatedTransition(
+                router: router,
+                user: user,
+                notifier: notifier,
+                profileRepo: profileRepo,
+                profileSync: profileSync,
+                loadingLabel: 'Opening your personal plan...',
               );
-
-              if (mounted) {
-                context.go(destination);
-              }
             }
           }
         } on AuthException catch (ae) {
@@ -733,11 +904,18 @@ class _StitchScreenHostWidgetState
           _authLoadingMessage = 'Sending secure verification code...';
         });
 
+        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+          providedToken: captchaToken,
+          failureEventType: 'EMAIL_SEND_FAILED',
+          actionLabel: 'Verify you are human before requesting a sign-in code.',
+        );
+        if (!resolvedCaptcha.$1) break;
+
         try {
           final authService = ref.read(authServiceProvider);
           await authService.signInWithOtp(
             email: cleanEmail,
-            captchaToken: captchaToken,
+            captchaToken: resolvedCaptcha.$2,
           );
           _platformView.sendMessage({
             'type': 'EMAIL_SENT_SUCCESS',
@@ -756,10 +934,7 @@ class _StitchScreenHostWidgetState
             );
           }
         } on AuthException catch (ae) {
-          final msg = ae.message.toLowerCase();
-          final displayError = msg.contains('captcha')
-              ? 'Verification check expired or invalid. Please retry the security challenge.'
-              : ae.message;
+          final displayError = _friendlyAuthErrorMessage(ae);
           _platformView.sendMessage({
             'type': 'EMAIL_SEND_FAILED',
             'error': displayError,
@@ -784,7 +959,7 @@ class _StitchScreenHostWidgetState
             );
           }
         } catch (e) {
-          final displayError = 'Failed to send sign-in link: $e';
+          final displayError = _friendlyAuthErrorMessage(e);
           _platformView.sendMessage({
             'type': 'EMAIL_SEND_FAILED',
             'error': displayError,
@@ -838,6 +1013,10 @@ class _StitchScreenHostWidgetState
           _authLoadingMessage = 'Verifying code...';
         });
 
+        final router = GoRouter.maybeOf(context);
+        final profileSync = ref.read(profileSyncServiceProvider);
+        final profileRepo = ref.read(profileRepositoryProvider);
+
         try {
           final authService = ref.read(authServiceProvider);
           final cleanEmail = email.trim().toLowerCase();
@@ -868,30 +1047,21 @@ class _StitchScreenHostWidgetState
           }
 
           final user = res.user ?? authService.currentUser;
-          if (user != null && mounted) {
-            setState(() {
-              _authLoadingMessage = 'Personalizing your plan...';
-            });
-
-            await ref.read(profileSyncServiceProvider).synchronizeStagedOnboarding(
+          if (user != null) {
+            await _completeAuthenticatedTransition(
+              router: router,
               user: user,
               notifier: notifier,
+              profileRepo: profileRepo,
+              profileSync: profileSync,
+              loadingLabel: 'Personalizing your plan...',
             );
-
-            final destination = await AuthDestinationResolver.resolveDestination(
-              profileRepository: ref.read(profileRepositoryProvider),
-              userId: user.id,
-              returnTo: widget.returnTo,
-            );
-
-            if (mounted) {
-              context.go(destination);
-            }
           }
         } on AuthException catch (ae) {
+          final displayError = _friendlyAuthErrorMessage(ae);
           _platformView.sendMessage({
             'type': 'OTP_VERIFICATION_FAILED',
-            'error': ae.message,
+            'error': displayError,
           });
           if (mounted) {
             setState(() {
@@ -899,7 +1069,7 @@ class _StitchScreenHostWidgetState
             });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(ae.message),
+                content: Text(displayError),
                 backgroundColor: const Color(0xFFBA1A1A),
               ),
             );
@@ -933,11 +1103,18 @@ class _StitchScreenHostWidgetState
         final email = msg['email'] as String?;
         if (email == null || email.trim().isEmpty) break;
         final cleanEmail = email.trim().toLowerCase();
+        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+          providedToken: msg['captchaToken'] as String?,
+          failureEventType: 'RESEND_FAILED',
+          actionLabel: 'Verify you are human before resending your code.',
+        );
+        if (!resolvedCaptcha.$1) break;
         try {
           final authService = ref.read(authServiceProvider);
           await authService.resendOtp(
             email: cleanEmail,
             type: OtpType.email,
+            captchaToken: resolvedCaptcha.$2,
           );
           _platformView.sendMessage({'type': 'RESEND_SUCCESS'});
           if (mounted) {
@@ -949,14 +1126,15 @@ class _StitchScreenHostWidgetState
             );
           }
         } on AuthException catch (ae) {
+          final displayError = _friendlyAuthErrorMessage(ae);
           _platformView.sendMessage({
             'type': 'RESEND_FAILED',
-            'error': ae.message,
+            'error': displayError,
           });
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text(ae.message),
+                content: Text(displayError),
                 backgroundColor: const Color(0xFFBA1A1A),
               ),
             );
@@ -965,6 +1143,134 @@ class _StitchScreenHostWidgetState
           _platformView.sendMessage({
             'type': 'RESEND_FAILED',
             'error': 'Failed to resend code: $e',
+          });
+        }
+        break;
+
+      case 'EMAIL_PASSWORD_SIGN_IN':
+      case 'EMAIL_PASSWORD_SIGN_UP':
+        final email = (msg['email'] as String?)?.trim().toLowerCase() ?? '';
+        final password = msg['password'] as String? ?? '';
+        if (email.isEmpty || password.length < 8) {
+          _platformView.sendMessage({
+            'type': 'PASSWORD_AUTH_FAILED',
+            'error': 'Enter a valid email and an 8+ character password.',
+          });
+          break;
+        }
+        if (_isAuthenticating) break;
+        setState(() {
+          _isAuthenticating = true;
+          _authLoadingMessage = type == 'EMAIL_PASSWORD_SIGN_IN'
+              ? 'Signing in to your account...'
+              : 'Creating your account...';
+        });
+        final router = GoRouter.maybeOf(context);
+        final profileSync = ref.read(profileSyncServiceProvider);
+        final profileRepo = ref.read(profileRepositoryProvider);
+        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+          providedToken: msg['captchaToken'] as String?,
+          failureEventType: 'PASSWORD_AUTH_FAILED',
+          actionLabel: type == 'EMAIL_PASSWORD_SIGN_IN'
+              ? 'Verify you are human before signing in.'
+              : 'Verify you are human before creating your account.',
+        );
+        if (!resolvedCaptcha.$1) break;
+        try {
+          final authService = ref.read(authServiceProvider);
+          final res = type == 'EMAIL_PASSWORD_SIGN_IN'
+              ? await authService.signIn(
+                  email: email,
+                  password: password,
+                  captchaToken: resolvedCaptcha.$2,
+                )
+              : await authService.signUp(
+                  email: email,
+                  password: password,
+                  captchaToken: resolvedCaptcha.$2,
+                  data: {
+                    if (ref.read(onboardingJourneyProvider).firstName.isNotEmpty)
+                      'first_name': ref.read(onboardingJourneyProvider).firstName,
+                  },
+                );
+
+          final user = res.user ?? authService.currentUser;
+          if (res.session == null && type == 'EMAIL_PASSWORD_SIGN_UP') {
+            _platformView.sendMessage({
+              'type': 'PASSWORD_SIGNUP_CONFIRM_EMAIL',
+              'email': email,
+              'message':
+                  'Check $email for the 6-digit verification code or confirmation link before signing in.',
+            });
+          } else if (user != null) {
+            await _completeAuthenticatedTransition(
+              router: router,
+              user: user,
+              notifier: notifier,
+              profileRepo: profileRepo,
+              profileSync: profileSync,
+              loadingLabel: 'Personalizing your plan...',
+            );
+          }
+        } on AuthException catch (ae) {
+          final displayError = _friendlyAuthErrorMessage(ae);
+          _platformView.sendMessage({
+            'type': 'PASSWORD_AUTH_FAILED',
+            'error': displayError,
+          });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(displayError),
+                backgroundColor: const Color(0xFFBA1A1A),
+              ),
+            );
+          }
+        } catch (e) {
+          final msgErr = _friendlyAuthErrorMessage(e);
+          _platformView.sendMessage({
+            'type': 'PASSWORD_AUTH_FAILED',
+            'error': msgErr,
+          });
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(msgErr),
+                backgroundColor: const Color(0xFFBA1A1A),
+              ),
+            );
+          }
+        } finally {
+          if (mounted) {
+            setState(() => _isAuthenticating = false);
+          }
+        }
+        break;
+
+      case 'RESET_PASSWORD':
+        final email = (msg['email'] as String?)?.trim().toLowerCase() ?? '';
+        if (email.isEmpty) break;
+        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+          providedToken: msg['captchaToken'] as String?,
+          failureEventType: 'PASSWORD_RESET_FAILED',
+          actionLabel: 'Verify you are human before resetting your password.',
+        );
+        if (!resolvedCaptcha.$1) break;
+        try {
+          await ref.read(authServiceProvider).resetPasswordForEmail(
+                email: email,
+                captchaToken: resolvedCaptcha.$2,
+              );
+          _platformView.sendMessage({'type': 'PASSWORD_RESET_SENT'});
+        } on AuthException catch (ae) {
+          _platformView.sendMessage({
+            'type': 'PASSWORD_RESET_FAILED',
+            'error': _friendlyAuthErrorMessage(ae),
+          });
+        } catch (e) {
+          _platformView.sendMessage({
+            'type': 'PASSWORD_RESET_FAILED',
+            'error': _friendlyAuthErrorMessage(e),
           });
         }
         break;
@@ -1024,7 +1330,7 @@ class _StitchScreenHostWidgetState
             notifier.setImpactFluctuates(false);
           } else {
             notifier.setDailyImpactsSkipped(false);
-            final rawImpacts = msg['impacts'];
+            final rawImpacts = msg['impacts'] ?? msg['dailyImpacts'];
             if (rawImpacts is Map) {
               final parsed = <String, int>{};
               rawImpacts.forEach((k, v) {
@@ -1122,11 +1428,36 @@ class _StitchScreenHostWidgetState
       case 'SAVE_MEASUREMENTS':
       case 'SAVE_STEP_10':
       case 'SAVE_BODY_MEASUREMENTS':
-        final heightCm = (msg['heightCm'] as num?)?.toDouble();
-        final weightKg = (msg['weightKg'] as num?)?.toDouble();
-        final heightUnit = msg['heightUnit'] as String?;
-        final weightUnit = msg['weightUnit'] as String?;
+        double? parseDouble(dynamic v) {
+          if (v is num) return v.toDouble();
+          if (v is String) return double.tryParse(v.trim());
+          return null;
+        }
+
         final weightSkipped = msg['weightSkipped'] == true;
+        final heightUnit = (msg['heightUnit'] as String?) ??
+            ((msg.containsKey('heightFt') || msg.containsKey('heightIn'))
+                ? 'ft'
+                : 'cm');
+        final weightUnit = (msg['weightUnit'] as String?) ??
+            ((msg.containsKey('weight') && !msg.containsKey('weightKg'))
+                ? 'lb'
+                : 'kg');
+        double? heightCm = parseDouble(msg['heightCm']);
+        if (heightCm == null) {
+          final ft = parseDouble(msg['heightFt']);
+          final inches = parseDouble(msg['heightIn']) ?? 0;
+          if (ft != null && ft > 0) {
+            heightCm = ((ft * 12) + inches) * 2.54;
+          }
+        }
+        double? weightKg = weightSkipped ? null : parseDouble(msg['weightKg']);
+        if (!weightSkipped && weightKg == null) {
+          final rawWt = parseDouble(msg['weight']);
+          if (rawWt != null && rawWt > 0) {
+            weightKg = weightUnit == 'lb' ? rawWt * 0.45359237 : rawWt;
+          }
+        }
         notifier.setBodyMeasurements(
           heightCm: heightCm,
           weightKg: weightKg,
@@ -1163,7 +1494,8 @@ class _StitchScreenHostWidgetState
         if (strictlyNoRestrictions) {
           notifier.setStrictlyNoRestrictions(true);
         } else {
-          final rawAllergens = msg['allergens'];
+          final rawAllergens =
+              msg['allergens'] ?? msg['restrictions'] ?? msg['allergyList'];
           if (rawAllergens is List) {
             notifier
                 .setAllergens(rawAllergens.map((e) => e.toString()).toSet());
@@ -1183,8 +1515,10 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_EATING_ROUTINE':
       case 'SAVE_STEP_13':
-        final routine = msg['routine'] as String?;
-        if (routine != null) notifier.setEatingRoutine(routine);
+        final routine = (msg['routine'] ?? msg['eatingRoutine']) as String?;
+        if (routine != null && routine.isNotEmpty) {
+          notifier.setEatingRoutine(routine);
+        }
         await ref
             .read(onboardingStorageServiceProvider)
             .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
@@ -1195,8 +1529,10 @@ class _StitchScreenHostWidgetState
       case 'SAVE_ACTIVITY_LEVEL':
       case 'SAVE_STEP_14':
       case 'SAVE_DAILY_ACTIVITY':
-        final level = msg['level'] as String?;
-        if (level != null) notifier.setActivityLevel(level);
+        final level = (msg['level'] ?? msg['activityLevel']) as String?;
+        if (level != null && level.isNotEmpty) {
+          notifier.setActivityLevel(level);
+        }
         await ref
             .read(onboardingStorageServiceProvider)
             .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
@@ -1207,8 +1543,10 @@ class _StitchScreenHostWidgetState
       case 'SAVE_SLEEP_QUALITY':
       case 'SAVE_STEP_15':
       case 'SAVE_SLEEP_PATTERNS':
-        final quality = msg['quality'] as String?;
-        if (quality != null) notifier.setSleepQuality(quality);
+        final quality = (msg['quality'] ?? msg['sleepQuality']) as String?;
+        if (quality != null && quality.isNotEmpty) {
+          notifier.setSleepQuality(quality);
+        }
         await ref
             .read(onboardingStorageServiceProvider)
             .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
@@ -1218,8 +1556,10 @@ class _StitchScreenHostWidgetState
 
       case 'SAVE_KNOWLEDGE_LEVEL':
       case 'SAVE_STEP_16':
-        final level = msg['level'] as String?;
-        if (level != null) notifier.setKnowledgeLevel(level);
+        final level = (msg['level'] ?? msg['knowledgeLevel']) as String?;
+        if (level != null && level.isNotEmpty) {
+          notifier.setKnowledgeLevel(level);
+        }
         await ref
             .read(onboardingStorageServiceProvider)
             .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
@@ -1238,21 +1578,33 @@ class _StitchScreenHostWidgetState
           if (mounted) context.go('/auth?mode=signup');
         } else {
           // Authenticated user completing onboarding
+          var completedOk = true;
           try {
-            await notifier.completeOnboarding(
+            completedOk = await notifier.completeOnboarding(
               auth: authService,
               profileRepo: ref.read(profileRepositoryProvider),
               taskRepo: ref.read(taskRepositoryProvider),
             );
-            await ref.read(todayStateProvider.notifier).loadUserProfile();
-            await ref.read(todayStateProvider.notifier).loadDailyTasks();
-            await ref
-                .read(onboardingStorageServiceProvider)
-                .clearStagedOnboarding();
+            if (completedOk) {
+              await ref.read(todayStateProvider.notifier).loadUserProfile();
+              await ref.read(todayStateProvider.notifier).loadDailyTasks();
+              await ref
+                  .read(onboardingStorageServiceProvider)
+                  .clearStagedOnboarding();
+            }
           } catch (e) {
+            completedOk = false;
             debugPrint('Onboarding completion persistence note: $e');
           }
-          if (mounted) context.go('/today');
+          if (mounted && completedOk) {
+            context.go('/today');
+          } else if (mounted) {
+            final errMsg = ref.read(onboardingJourneyProvider).saveError ??
+                'Unable to save your onboarding profile right now. Please try again.';
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(errMsg)),
+            );
+          }
         }
         break;
 
@@ -1283,8 +1635,8 @@ class _StitchScreenHostWidgetState
         break;
 
       case 'VIEW_EVIDENCE':
-        final taskId = msg['taskId']?.toString() ?? 'task-03';
-        final title = msg['title']?.toString() ?? 'Post-run refuel & electrolytes';
+        final taskId = msg['taskId']?.toString() ?? '';
+        final title = msg['title']?.toString() ?? 'Evidence Guidance';
         _handleViewEvidenceAction(context, taskId, title);
         break;
 
@@ -1328,6 +1680,14 @@ class _StitchScreenHostWidgetState
         ref.read(todayStateProvider.notifier).toggleTask(index);
         break;
 
+      case 'GENERATE_DAILY_PLAN':
+        await ref.read(todayStateProvider.notifier).generatePlanFromProfile();
+        break;
+
+      case 'REFRESH_DAILY_PLAN':
+        await ref.read(todayStateProvider.notifier).loadDailyTasks();
+        break;
+
       case 'UPDATE_AVATAR':
         final skinTone = msg['skinTone'] as String? ?? msg['tone'] as String? ?? '#E0AC69';
         final avatarConfig = msg['avatarConfig'] is Map<String, dynamic>
@@ -1350,81 +1710,19 @@ class _StitchScreenHostWidgetState
   }
 
   Future<void> _handleCameraAction(BuildContext context) async {
-    final payload = await showMultimodalIntakeSheet(
+    await launchMultimodalResearchIntake(
       context,
+      ref,
       mode: MultimodalIntakeMode.mediaOrDocument,
     );
-    if (payload == null || !context.mounted) return;
-    await _submitMultimodalPayload(context, payload);
   }
 
   Future<void> _handleMicAction(BuildContext context) async {
-    final payload = await showMultimodalIntakeSheet(
+    await launchMultimodalResearchIntake(
       context,
+      ref,
       mode: MultimodalIntakeMode.audioOrVoice,
     );
-    if (payload == null || !context.mounted) return;
-    await _submitMultimodalPayload(context, payload);
-  }
-
-  Future<void> _submitMultimodalPayload(
-    BuildContext context,
-    MultimodalSubmissionPayload payload,
-  ) async {
-    final notifier = ref.read(todayStateProvider.notifier);
-    if (ref.read(todayStateProvider).isResearchLoading) return;
-
-    final rawContent = payload.promptText.trim().isNotEmpty
-        ? payload.promptText.trim()
-        : (payload.fileName ?? 'Uploaded media attachment');
-
-    final metadata = <String, dynamic>{
-      if (payload.fileName != null) 'fileName': payload.fileName,
-      if (payload.imageQuality != null) ...{
-        'blurScore': payload.imageQuality!.blurScore,
-        'exposureScore': payload.imageQuality!.exposureScore,
-        'isSuitableForTask': payload.imageQuality!.isSuitableForTask,
-      },
-    };
-
-    final descriptor = UniversalInputDescriptor(
-      id: DateTime.now().millisecondsSinceEpoch.toString(),
-      type: payload.inputType,
-      source: payload.sourceType,
-      rawContent: rawContent,
-      sanitizedContent: rawContent,
-      fileBytes: payload.fileBytes,
-      mimeType: payload.mimeType,
-      fileSizeBytes: payload.fileBytes?.length,
-      barcodeValue: payload.inputType == UserInputType.barcode ? rawContent : null,
-      metadata: metadata,
-      createdAt: DateTime.now(),
-    );
-
-    await notifier.submitUniversalInquiry(descriptor);
-
-    if (!context.mounted) return;
-    final currentState = ref.read(todayStateProvider);
-    if (currentState.activeAnswer != null) {
-      ResearchResultModal.show(
-        context,
-        currentState.activeAnswer!,
-        onSuggestionTap: (prompt) => _handleChatPromptAction(context, prompt),
-        onRetry: () => _submitMultimodalPayload(context, payload),
-      );
-    } else if (currentState.researchError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(currentState.researchError!),
-          backgroundColor: NETokens.error,
-          action: SnackBarAction(
-            label: 'Retry',
-            textColor: Colors.white,
-            onPressed: () => _submitMultimodalPayload(context, payload),
-          ),
-        ),
-      );
-    }
   }
 
   void _handleViewEvidenceAction(BuildContext context, String taskId, String title) {
@@ -1536,35 +1834,9 @@ class _StitchScreenHostWidgetState
     );
   }
 
-  void _handleChatPromptAction(BuildContext context, String text) async {
+  void _handleChatPromptAction(BuildContext context, String text) {
     if (text.trim().isEmpty) return;
-    final notifier = ref.read(todayStateProvider.notifier);
-    if (ref.read(todayStateProvider).isResearchLoading) return;
-
-    await notifier.submitResearch(text);
-
-    if (!context.mounted) return;
-    final currentState = ref.read(todayStateProvider);
-    if (currentState.activeAnswer != null) {
-      ResearchResultModal.show(
-        context,
-        currentState.activeAnswer!,
-        onSuggestionTap: (prompt) => _handleChatPromptAction(context, prompt),
-        onRetry: () => _handleChatPromptAction(context, text),
-      );
-    } else if (currentState.researchError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(currentState.researchError!),
-          backgroundColor: NETokens.error,
-          action: SnackBarAction(
-            label: 'Retry',
-            textColor: Colors.white,
-            onPressed: () => _handleChatPromptAction(context, text),
-          ),
-        ),
-      );
-    }
+    submitTextResearchQuery(context, ref, text);
   }
 
   @override
@@ -1576,7 +1848,7 @@ class _StitchScreenHostWidgetState
       ref.listen(
         todayStateProvider.select(
           (s) =>
-              '${s.userProfile?.displayName ?? ''}:${s.tasks.length}:${s.completedTaskCount}',
+              '${s.userProfile?.displayName ?? ''}:${s.userProfile?.hasAvatar ?? false}:${s.userProfile?.skinTone ?? ''}:${s.tasks.length}:${s.completedTaskCount}:${s.telemetry.streakDays}:${s.telemetry.streakLabel}:${s.isTasksLoading}',
         ),
         (_, __) => _pushTodayStateToScreen18(),
       );

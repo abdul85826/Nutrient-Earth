@@ -90,31 +90,92 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
             : (AppConfig.fdcApiKey.isNotEmpty ? AppConfig.fdcApiKey : 'DEMO_KEY'),
         _client = client ?? http.Client();
 
+  static const Set<String> _queryStopWords = {
+    'how', 'much', 'many', 'protein', 'calories', 'calorie', 'kcal', 'energy',
+    'carbs', 'carbohydrate', 'carbohydrates', 'fat', 'fats', 'fiber', 'fibre',
+    'sugar', 'sugars', 'is', 'are', 'in', 'per', 'of', 'a', 'an', 'the', 'for',
+    'with', 'what', 'grams', 'gram', 'g', 'gm', 'gms', 'oz', 'ounce', 'ounces',
+    'kg', 'kilogram', 'kilograms', 'cup', 'cups', 'tbsp', 'tsp', '100', '100g',
+    'please', 'tell', 'me', 'about', 'give', 'there', 'does', 'have',
+    'contain', 'contains', 'nutrition', 'nutritional', 'facts', 'profile',
+    'breakdown', 'macros', 'macro',
+  };
+
+  List<String> _extractFoodTokens(String query) {
+    final cleaned = query.toLowerCase().replaceAll(RegExp(r'[^a-z0-9\s\-]'), ' ');
+    final rawTokens = cleaned.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final filtered = <String>[];
+    for (final tok in rawTokens) {
+      if (_queryStopWords.contains(tok)) continue;
+      if (RegExp(r'^\d+$').hasMatch(tok)) continue;
+      filtered.add(tok);
+    }
+    return filtered;
+  }
+
+  static String _singularize(String token) {
+    if (token == 'oatmeal' || token == 'oats') return 'oat';
+    if (token.endsWith('s') && token.length > 3 && !token.endsWith('ss')) {
+      return token.substring(0, token.length - 1);
+    }
+    return token;
+  }
+
+  List<UsdaFoodItem> _matchOfflineFoods(List<String> foodTokens) {
+    if (foodTokens.isEmpty) return const [];
+    final normalizedTokens = foodTokens.map(_singularize).toList();
+    final exactMatches = _offlineRegistry.where((item) {
+      final desc = item.description.toLowerCase();
+      return normalizedTokens.every((t) => desc.contains(t));
+    }).toList();
+    if (exactMatches.isNotEmpty) return exactMatches;
+
+    // Prioritize primary food noun matches while avoiding contradictory preparation states
+    // (e.g. never serve "dry" oats when the user explicitly asks for "cooked" oats).
+    const modifiers = {'cooked', 'raw', 'boiled', 'steamed', 'baked', 'dry', 'large', 'whole'};
+    final primaryTokens = normalizedTokens.where((t) => !modifiers.contains(t)).toList();
+    if (primaryTokens.isEmpty) return const [];
+    final asksCooked = normalizedTokens.any((t) => t == 'cooked' || t == 'boiled' || t == 'steamed');
+    final asksRawOrDry = normalizedTokens.any((t) => t == 'raw' || t == 'dry');
+
+    return _offlineRegistry.where((item) {
+      final desc = item.description.toLowerCase();
+      if (!primaryTokens.any((t) => desc.contains(t))) return false;
+      if (asksCooked && desc.contains(', dry')) return false;
+      if (asksRawOrDry && desc.contains(', cooked')) return false;
+      return true;
+    }).toList();
+  }
+
   @override
   Future<List<UsdaFoodItem>> searchFoods(String query, {int pageSize = 5}) async {
     final cleanQuery = query.trim().toLowerCase();
     if (cleanQuery.isEmpty) return const [];
 
-    // 1. Check local offline cache first for instant sub-5ms response
-    final cachedMatches = _offlineRegistry.where((item) {
-      final desc = item.description.toLowerCase();
-      final words = cleanQuery.split(' ');
-      return words.every((w) => desc.contains(w));
-    }).toList();
+    final foodTokens = _extractFoodTokens(cleanQuery);
+    // Avoid returning unrelated items for conceptual questions like "What is protein?"
+    if (foodTokens.isEmpty) return const [];
 
+    // 1. Check local offline cache first for instant sub-5ms response
+    final cachedMatches = _matchOfflineFoods(foodTokens);
     if (cachedMatches.isNotEmpty) {
       return cachedMatches.take(pageSize).toList();
     }
 
+    final searchPhrase = foodTokens.join(' ');
+
     // 2. Query Supabase food_reference_catalog if connected
+    const catalogColumns =
+        'fdc_id, food_name, food_category, serving_size_g, energy_kcal, '
+        'protein_g, carbohydrate_g, total_fat_g, dietary_fiber_g, micronutrients';
     final sb = SupabaseConfig.client;
     if (sb != null) {
       try {
         final dbResults = await sb
             .from('food_reference_catalog')
-            .select()
-            .ilike('food_name', '%$cleanQuery%')
-            .limit(pageSize);
+            .select(catalogColumns)
+            .ilike('food_name', '%$searchPhrase%')
+            .limit(pageSize.clamp(1, 50));
         if (dbResults.isNotEmpty) {
           final items = dbResults
               .map((row) => _parseDbCatalogItem(Map<String, dynamic>.from(row as Map)))
@@ -130,7 +191,7 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
     try {
       final uri = Uri.parse('$_baseUrl/foods/search').replace(queryParameters: {
         'api_key': apiKey,
-        'query': query,
+        'query': searchPhrase,
         'pageSize': pageSize.toString(),
         'dataType': 'Foundation,SR Legacy',
       });
@@ -145,10 +206,7 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
       // Graceful offline fallback
     }
 
-    // 3. Return partial match from registry if network unavailable
-    return _offlineRegistry.where((item) {
-      return cleanQuery.split(' ').any((w) => item.description.toLowerCase().contains(w));
-    }).take(pageSize).toList();
+    return const [];
   }
 
   @override
@@ -161,12 +219,15 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
     if (cached.fdcId != 0) return cached;
 
     // 2. Query Supabase food_reference_catalog by fdc_id if connected
+    const catalogColumns =
+        'fdc_id, food_name, food_category, serving_size_g, energy_kcal, '
+        'protein_g, carbohydrate_g, total_fat_g, dietary_fiber_g, micronutrients';
     final sb = SupabaseConfig.client;
     if (sb != null) {
       try {
         final dbResult = await sb
             .from('food_reference_catalog')
-            .select()
+            .select(catalogColumns)
             .eq('fdc_id', fdcId)
             .maybeSingle();
         if (dbResult != null) {
@@ -379,6 +440,66 @@ class UsdaFoodDataCentralProvider implements FoodDataCentralProvider {
       micronutrients: {
         'iron_mg': 2.1,
         'calcium_mg': 200.0,
+      },
+      isOfflineCached: true,
+    ),
+    UsdaFoodItem(
+      fdcId: 172421,
+      description: 'Lentils, mature seeds, cooked, boiled, without salt',
+      dataType: 'SR Legacy',
+      foodCategory: 'Legumes and Legume Products',
+      servingSizeGrams: 100.0,
+      caloriesKcal: 116.0,
+      proteinGrams: 9.02,
+      totalFatGrams: 0.38,
+      carbohydrateGrams: 20.13,
+      dietaryFiberGrams: 7.9,
+      totalSugarsGrams: 1.8,
+      micronutrients: {
+        'folate_mcg': 181.0,
+        'iron_mg': 3.33,
+        'potassium_mg': 369.0,
+        'magnesium_mg': 36.0,
+      },
+      isOfflineCached: true,
+    ),
+    UsdaFoodItem(
+      fdcId: 173905,
+      description: 'Cereals, oats, regular and quick, unenriched, cooked with water, without salt',
+      dataType: 'SR Legacy',
+      foodCategory: 'Breakfast Cereals',
+      servingSizeGrams: 100.0,
+      caloriesKcal: 71.0,
+      proteinGrams: 2.54,
+      totalFatGrams: 1.52,
+      carbohydrateGrams: 12.0,
+      dietaryFiberGrams: 1.7,
+      totalSugarsGrams: 0.27,
+      micronutrients: {
+        'calcium_mg': 9.0,
+        'iron_mg': 0.9,
+        'potassium_mg': 70.0,
+        'magnesium_mg': 27.0,
+      },
+      isOfflineCached: true,
+    ),
+    UsdaFoodItem(
+      fdcId: 173904,
+      description: 'Cereals, oats, regular and quick, not fortified, dry',
+      dataType: 'SR Legacy',
+      foodCategory: 'Breakfast Cereals',
+      servingSizeGrams: 100.0,
+      caloriesKcal: 379.0,
+      proteinGrams: 13.15,
+      totalFatGrams: 6.52,
+      carbohydrateGrams: 67.7,
+      dietaryFiberGrams: 10.1,
+      totalSugarsGrams: 0.99,
+      micronutrients: {
+        'magnesium_mg': 138.0,
+        'iron_mg': 4.25,
+        'potassium_mg': 362.0,
+        'zinc_mg': 3.64,
       },
       isOfflineCached: true,
     ),

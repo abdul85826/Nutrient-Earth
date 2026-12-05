@@ -165,6 +165,16 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     }
   }
 
+  static const String _conversationColumns =
+      'id, user_id, title, project_id, categories, is_category_manual, '
+      'is_title_manual, context_summary, last_message_preview, is_pinned, '
+      'is_archived, created_at, updated_at, last_activity_at';
+  static const String _projectColumns =
+      'id, user_id, name, description, color_hex, is_archived, created_at, updated_at';
+  static const String _savedItemColumns =
+      'id, user_id, project_id, title, item_type, content_snippet, payload, '
+      'source_reference, created_at';
+
   // ----------------------------------------------------------------------------
   // Conversations
   // ----------------------------------------------------------------------------
@@ -178,12 +188,14 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     int limit = 50,
     int offset = 0,
   }) async {
+    final safeLimit = limit.clamp(1, 200);
+    final safeOffset = offset < 0 ? 0 : offset;
     final client = _effectiveClient;
     if (client != null && client.auth.currentUser?.id == userId) {
       try {
         var q = client
             .from('ai_conversations')
-            .select()
+            .select(_conversationColumns)
             .eq('user_id', userId);
 
         if (archivedOnly) {
@@ -201,7 +213,7 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
         final List<dynamic> res = await q
             .order('is_pinned', ascending: false)
             .order('updated_at', ascending: false)
-            .range(offset, offset + limit - 1);
+            .range(safeOffset, safeOffset + safeLimit - 1);
 
         final items = res
             .map((r) => WorkspaceConversation.fromJson(r as Map<String, dynamic>))
@@ -372,24 +384,32 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
   // ----------------------------------------------------------------------------
   // Projects
   // ----------------------------------------------------------------------------
+  static final RegExp _uuidPattern = RegExp(
+    r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+  );
+
   @override
   Future<List<WorkspaceProject>> getProjects({
     required String userId,
     bool includeArchived = false,
   }) async {
     final client = _effectiveClient;
-    if (client != null) {
+    if (client != null &&
+        _uuidPattern.hasMatch(userId) &&
+        client.auth.currentUser?.id == userId) {
       try {
         var q = client
             .from('workspace_projects')
-            .select()
+            .select(_projectColumns)
             .eq('user_id', userId);
 
         if (!includeArchived) {
           q = q.eq('is_archived', false);
         }
 
-        final List<dynamic> res = await q.order('updated_at', ascending: false);
+        final List<dynamic> res = await q
+            .order('updated_at', ascending: false)
+            .limit(100);
         final items = res
             .map((r) => WorkspaceProject.fromJson(r as Map<String, dynamic>))
             .toList();
@@ -488,11 +508,13 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     SavedItemType? type,
   }) async {
     final client = _effectiveClient;
-    if (client != null) {
+    if (client != null &&
+        _uuidPattern.hasMatch(userId) &&
+        client.auth.currentUser?.id == userId) {
       try {
         var q = client
             .from('workspace_saved_items')
-            .select()
+            .select(_savedItemColumns)
             .eq('user_id', userId);
 
         if (projectId != null) {
@@ -502,7 +524,9 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
           q = q.eq('item_type', type.value);
         }
 
-        final List<dynamic> res = await q.order('created_at', ascending: false);
+        final List<dynamic> res = await q
+            .order('created_at', ascending: false)
+            .limit(200);
         final items = res
             .map((r) => WorkspaceSavedItem.fromJson(r as Map<String, dynamic>))
             .toList();

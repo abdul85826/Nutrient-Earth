@@ -115,12 +115,12 @@ class LiveTelemetryStripWidget extends ConsumerWidget {
                 size: 15,
                 color: Color(0xFFC85A32),
               ),
-              primaryText: telemetry.streakDays > 0
-                  ? '${telemetry.streakDays} days'
-                  : '1 day',
+              primaryText: telemetry.streakDays == 1
+                  ? '1 day'
+                  : '${telemetry.streakDays} days',
               secondaryText: telemetry.streakLabel.isNotEmpty
                   ? telemetry.streakLabel
-                  : 'Keep going',
+                  : (telemetry.streakDays == 0 ? 'Fresh start' : 'Keep going'),
             ),
           ),
         ],

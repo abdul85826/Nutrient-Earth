@@ -1,9 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:nutrient_earth_client/core/design_system/theme.dart';
 import 'package:nutrient_earth_client/core/services/diurnal_service.dart';
+import 'package:nutrient_earth_client/core/services/streak/streak_engine_service.dart';
+import 'package:nutrient_earth_client/core/services/task_repository.dart';
 import 'package:nutrient_earth_client/core/services/telemetry_service.dart';
 import 'package:nutrient_earth_client/core/services/research_pipeline_service.dart';
 import 'package:nutrient_earth_client/core/services/learn_repository.dart';
@@ -15,8 +18,12 @@ import 'package:nutrient_earth_client/features/today/presentation/widgets/daily_
 import 'package:nutrient_earth_client/features/today/presentation/widgets/learn_today_section.dart';
 import 'package:nutrient_earth_client/features/today/presentation/widgets/feedback_banner.dart';
 
-Widget createTestHost({required Widget child}) {
+Widget createTestHost({
+  required Widget child,
+  List<Override> overrides = const [],
+}) {
   return ProviderScope(
+    overrides: overrides,
     child: MaterialApp(
       theme: NETheme.lightTheme.copyWith(
         splashFactory: NoSplash.splashFactory,
@@ -27,6 +34,9 @@ Widget createTestHost({required Widget child}) {
 }
 
 void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
   group('DiurnalService & Greeting Tests', () {
     test('DiurnalService formats morning greeting correctly', () {
       final morningTime = DateTime(2026, 10, 14, 8, 30);
@@ -118,6 +128,7 @@ void main() {
           child: Scaffold(
             body: DailyPlanSection(
               counterLabel: '3 of 5 completed',
+              goalLabel: 'Endurance Recovery',
               tasks: const [
                 DailyPlanTask(
                   id: 't-1',
@@ -247,12 +258,20 @@ void main() {
   });
 
   group('Master TodayScreen Integration Tests', () {
-    testWidgets('TodayScreen renders all sections, accepts search input, and opens drawer', (tester) async {
+    testWidgets('TodayScreen renders real empty state cleanly without fabricated Sarah mock data, supports task creation, toggle, and opens drawer', (tester) async {
+      final taskRepo = InMemoryTaskRepository();
+      final streakService = InMemoryStreakEngineService();
       await tester.pumpWidget(
         createTestHost(
+          overrides: [
+            taskRepositoryProvider.overrideWithValue(taskRepo),
+            streakEngineServiceProvider.overrideWithValue(streakService),
+          ],
           child: const TodayScreen(),
         ),
       );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
       // Header components
@@ -261,21 +280,47 @@ void main() {
       expect(find.text('EVIDENCE COMPANION'), findsOneWidget);
       expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
 
+      // Zero fabricated prototype identity or fake default streak
+      expect(find.textContaining('Sarah'), findsNothing);
+      expect(find.text('3 days'), findsNothing);
+      expect(find.text('2 of 5 done'), findsNothing);
+      expect(find.text('0 days'), findsOneWidget);
+      expect(find.text('Fresh start'), findsOneWidget);
+
       // Section 1: Greeting
       expect(find.text("Let's find evidence-based answers for a healthier you."), findsOneWidget);
 
       // Section 2: Metrics Strip
       expect(find.text('42'), findsOneWidget);
       expect(find.text('Good AQI'), findsOneWidget);
-      expect(find.text('3 days'), findsOneWidget);
 
       // Section 3: Research Section
       expect(find.text('Get answers. Know the evidence. Make better choices.'), findsOneWidget);
       expect(find.text('Is my diet right for my goal?'), findsOneWidget);
 
-      // Section 4: Daily Plan
+      // Section 4: Daily Plan honest empty state -> Generate from goals -> Toggle completion
       expect(find.text('Your daily plan'), findsOneWidget);
-      expect(find.text('2 of 5 done'), findsOneWidget);
+      expect(find.text('0 of 0 done'), findsOneWidget);
+      expect(find.text('No daily habits generated yet'), findsOneWidget);
+
+      final generateBtn = find.byKey(const Key('daily_plan_generate_btn'));
+      await tester.ensureVisible(generateBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(generateBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 of 3 done'), findsOneWidget);
+      final firstHabit = find.text('Morning Hydration & Mineral Baseline');
+      expect(firstHabit, findsOneWidget);
+      await tester.ensureVisible(firstHabit);
+      await tester.tap(firstHabit);
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 3 done'), findsOneWidget);
+
+      // Undo uncheck restores 0 of 3 done
+      await tester.tap(firstHabit);
+      await tester.pumpAndSettle();
+      expect(find.text('0 of 3 done'), findsOneWidget);
 
       // Section 5: Learn Section
       expect(find.text('Learn for today'), findsOneWidget);
@@ -283,23 +328,15 @@ void main() {
       // Section 6: Feedback Footer
       expect(find.text('Share your feedback'), findsOneWidget);
 
-      // Toggle Daily Plan Task 4 (Mid-afternoon fresh air & reset)
-      final taskFinder = find.text('Mid-afternoon fresh air & reset');
-      await tester.ensureVisible(taskFinder);
-      await tester.pumpAndSettle();
-      await tester.tap(taskFinder);
-      await tester.pumpAndSettle();
-      expect(find.text('3 of 5 done'), findsOneWidget);
-
       // Open Navigation Drawer
       final menuFinder = find.byIcon(Icons.menu_rounded);
       await tester.ensureVisible(menuFinder);
       await tester.pumpAndSettle();
       await tester.tap(menuFinder);
       await tester.pumpAndSettle();
-      expect(find.text('New Research Inquiry'), findsOneWidget);
-      expect(find.text('RECENT INQUIRIES'), findsOneWidget);
-      expect(find.text('Sarah Jenkins'), findsOneWidget);
+      expect(find.text('New Conversation'), findsOneWidget);
+      expect(find.text('CONVERSATIONS'), findsOneWidget);
+      expect(find.textContaining('Sarah Jenkins'), findsNothing);
     });
   });
 }

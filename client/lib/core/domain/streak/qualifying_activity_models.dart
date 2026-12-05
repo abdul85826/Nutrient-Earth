@@ -146,7 +146,7 @@ class UserStreakSummary {
 
   String get streakLabel {
     if (currentStreak == 0) return 'Fresh start';
-    if (currentStreak == 1) return 'Day 1 completed';
+    if (currentStreak == 1) return 'Day 1 · keep going';
     if (currentStreak < 7) return 'Keep going';
     if (currentStreak < 30) return 'Habit forming';
     return 'Consistent flow';

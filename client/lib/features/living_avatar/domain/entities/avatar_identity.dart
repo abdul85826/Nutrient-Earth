@@ -235,16 +235,35 @@ class AvatarIdentity {
       other is AvatarIdentity &&
           runtimeType == other.runtimeType &&
           identityId == other.identityId &&
+          name == other.name &&
           faceGeometry == other.faceGeometry &&
           eyeShape == other.eyeShape &&
+          noseShape == other.noseShape &&
+          mouthShape == other.mouthShape &&
           hairIdentity == other.hairIdentity &&
-          skinToneHex == other.skinToneHex;
+          skinToneHex == other.skinToneHex &&
+          eyeColorHex == other.eyeColorHex &&
+          hairColorHex == other.hairColorHex &&
+          eyeSpacingRatio == other.eyeSpacingRatio &&
+          jawWidthRatio == other.jawWidthRatio &&
+          shoulderWidthRatio == other.shoulderWidthRatio &&
+          characterScale == other.characterScale;
 
   @override
-  int get hashCode =>
-      identityId.hashCode ^
-      faceGeometry.hashCode ^
-      eyeShape.hashCode ^
-      hairIdentity.hashCode ^
-      skinToneHex.hashCode;
+  int get hashCode => Object.hash(
+        identityId,
+        name,
+        faceGeometry,
+        eyeShape,
+        noseShape,
+        mouthShape,
+        hairIdentity,
+        skinToneHex,
+        eyeColorHex,
+        hairColorHex,
+        eyeSpacingRatio,
+        jawWidthRatio,
+        shoulderWidthRatio,
+        characterScale,
+      );
 }

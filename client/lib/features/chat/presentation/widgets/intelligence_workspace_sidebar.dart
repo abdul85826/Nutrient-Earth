@@ -18,6 +18,7 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/domain/health/health_data_types.dart';
 import '../../../../core/domain/workspace/workspace_models.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../../core/services/session_cleanup_service.dart';
 import '../../../../core/services/workspace/workspace_repository.dart';
 import '../../../health_sync/presentation/widgets/health_sync_modal.dart';
 import '../../../health_sync/state/health_sync_state.dart';
@@ -1295,71 +1296,128 @@ class _IntelligenceWorkspaceSidebarState
       }
     }
 
+    void handleSignOutTap() {
+      SessionCleanupService.confirmAndSignOut(
+        context,
+        ref,
+        beforeNavigate: () {
+          if (widget.isDrawer && mounted && Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          }
+        },
+      );
+    }
+
     return Container(
       padding: EdgeInsets.symmetric(
         horizontal: isCompact ? 8 : 14,
         vertical: 10,
       ),
       child: isCompact
-          ? IconButton(
-              icon: const Icon(Icons.person_outline, size: 22, color: Color(0xFF00251D)),
-              tooltip: 'Account & Settings',
-              onPressed: handleProfileTap,
-            )
-          : InkWell(
-              onTap: handleProfileTap,
-              borderRadius: BorderRadius.circular(10),
-              child: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFEAF0EC),
-                  borderRadius: BorderRadius.circular(10),
+          ? Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                IconButton(
+                  icon: const Icon(Icons.person_outline, size: 22, color: Color(0xFF00251D)),
+                  tooltip: 'Account & Settings',
+                  onPressed: handleProfileTap,
                 ),
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      radius: 14,
-                      backgroundColor: const Color(0xFF00251D),
-                      child: Text(
-                        (email != null && email.isNotEmpty)
-                            ? email[0].toUpperCase()
-                            : 'N',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
+                IconButton(
+                  key: const Key('drawer_sign_out_btn'),
+                  icon: const Icon(Icons.logout_rounded, size: 20, color: Color(0xFF9E2A2B)),
+                  tooltip: 'Sign out',
+                  onPressed: handleSignOutTap,
+                ),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                InkWell(
+                  onTap: handleProfileTap,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEAF0EC),
+                      borderRadius: BorderRadius.circular(10),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Control Centre',
-                            style: TextStyle(
+                    child: Row(
+                      children: [
+                        CircleAvatar(
+                          radius: 14,
+                          backgroundColor: const Color(0xFF00251D),
+                          child: Text(
+                            (email != null && email.isNotEmpty)
+                                ? email[0].toUpperCase()
+                                : 'N',
+                            style: const TextStyle(
+                              color: Colors.white,
                               fontSize: 12,
                               fontWeight: FontWeight.bold,
-                              color: Color(0xFF00251D),
                             ),
                           ),
-                          Text(
-                            email ?? 'Account Profile',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF38675A),
-                            ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text(
+                                'Control Centre',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF00251D),
+                                ),
+                              ),
+                              Text(
+                                email ?? 'Account Profile',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Color(0xFF38675A),
+                                ),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
+                        ),
+                        const Icon(Icons.settings_outlined, size: 16, color: Color(0xFF38675A)),
+                      ],
                     ),
-                    const Icon(Icons.settings_outlined, size: 16, color: Color(0xFF38675A)),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(height: 6),
+                InkWell(
+                  key: const Key('drawer_sign_out_btn'),
+                  onTap: handleSignOutTap,
+                  borderRadius: BorderRadius.circular(10),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE3D5D2)),
+                    ),
+                    child: const Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(Icons.logout_rounded, size: 15, color: Color(0xFF9E2A2B)),
+                        SizedBox(width: 6),
+                        Text(
+                          'Sign out',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF9E2A2B),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
             ),
     );
   }

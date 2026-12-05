@@ -495,7 +495,8 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
           .select()
           .eq('user_id', userId)
           .eq('is_archived', false)
-          .order('created_at', ascending: false);
+          .order('created_at', ascending: false)
+          .limit(100);
       final List list = res as List;
       final items = list
           .map((m) =>

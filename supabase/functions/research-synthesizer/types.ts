@@ -35,6 +35,11 @@ export interface AnonymizedUserProfileContext {
   dietary_preference?: string;
   known_conditions?: string[];
   active_supplements?: string[];
+  allergies?: string[];
+  sleep_quality?: string;
+  eating_routine?: string;
+  knowledge_level?: string;
+  memoryNotes?: string[];
 }
 
 export interface MultimodalImagePayload {
@@ -52,11 +57,15 @@ export interface SynthesizerRequest {
   query: string;
   taskType?: TaskType;
   containsPersonalHealthData?: boolean;
+  isAuthenticatedSession?: boolean;
   preferredDomain?: string;
   preferredProvider?: AIProviderId;
   preferredModel?: string;
   referenceId?: string;
+  correlationId?: string;
+  conversationId?: string;
   userContext?: AnonymizedUserProfileContext;
+  memoryContext?: string;
   conversationHistory?: ConversationTurnPayload[];
   image?: MultimodalImagePayload;
 }
@@ -184,6 +193,9 @@ export interface ResearchAnswerPayload {
   provider: string;
   modelUsed?: string;
   latencyMs?: number;
+  retryCount?: number;
+  tokenUsage?: number;
+  correlationId?: string;
   errorCategory?: string;
   diagnostics?: Record<string, unknown>;
   generatedAt: string;

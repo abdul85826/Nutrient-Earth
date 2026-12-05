@@ -26,11 +26,11 @@ class _MockWidgetAuthService implements AuthService {
   Stream<AuthState> get authStateChanges => _authController.stream;
 
   @override
-  Future<AuthResponse> signUp({required String email, required String password, Map<String, dynamic>? data}) async =>
+  Future<AuthResponse> signUp({required String email, required String password, Map<String, dynamic>? data, String? captchaToken}) async =>
       AuthResponse(session: _session, user: _user);
 
   @override
-  Future<AuthResponse> signIn({required String email, required String password}) async =>
+  Future<AuthResponse> signIn({required String email, required String password, String? captchaToken}) async =>
       AuthResponse(session: _session, user: _user);
 
   @override
@@ -62,7 +62,7 @@ class _MockWidgetAuthService implements AuthService {
   Future<void> signOut() async {}
 
   @override
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo}) async {}
+  Future<void> resetPasswordForEmail({required String email, String? redirectTo, String? captchaToken}) async {}
 
   @override
   Future<UserResponse> updatePassword({required String newPassword}) async =>

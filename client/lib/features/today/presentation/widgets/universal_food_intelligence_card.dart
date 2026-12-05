@@ -122,17 +122,21 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // Section Title
-          Row(
-            children: const [
+          const Row(
+            children: [
               Icon(Icons.biotech, color: Color(0xFF00251D), size: 22),
               SizedBox(width: 8),
-              Text(
-                'Living Health & Food Intelligence',
-                style: TextStyle(
-                  fontFamily: 'Serif',
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF00251D),
+              Expanded(
+                child: Text(
+                  'Living Health & Food Intelligence',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Serif',
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold,
+                    color: Color(0xFF00251D),
+                  ),
                 ),
               ),
             ],

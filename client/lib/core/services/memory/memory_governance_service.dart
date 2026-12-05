@@ -247,11 +247,13 @@ class DefaultMemoryGovernanceService implements MemoryGovernanceService {
 
     if (_supabase != null) {
       try {
-        // Cascade deletion through PostgreSQL tables
-        await _supabase.from('bitemporal_personal_facts').delete().eq('user_id', userId);
-        await _supabase.from('personal_observations').delete().eq('user_id', userId);
-        await _supabase.from('decision_records').delete().eq('user_id', userId);
-        await _supabase.from('memory_dependencies').delete().eq('user_id', userId);
+        // Cascade deletion through PostgreSQL tables concurrently
+        await Future.wait<void>([
+          _supabase.from('bitemporal_personal_facts').delete().eq('user_id', userId),
+          _supabase.from('personal_observations').delete().eq('user_id', userId),
+          _supabase.from('decision_records').delete().eq('user_id', userId),
+          _supabase.from('memory_dependencies').delete().eq('user_id', userId),
+        ]);
       } catch (e) {
         debugPrint('[MemoryGovernanceService] Supabase deletion cascade error: $e');
       }

@@ -312,7 +312,7 @@ Funding: Grant from University Department of Pharmacology; commercial raw materi
     final fourMonthsAgo = now.subtract(const Duration(days: 120));
     final historicalFacts = await memoryService.queryAsOf(
       userId: userId,
-      systemTime: now,
+      systemTime: DateTime.now().toUtc(),
       realTime: fourMonthsAgo,
     );
     expect(historicalFacts.any((f) => f.factValue['status'] == 'consumes_dairy'), isTrue);

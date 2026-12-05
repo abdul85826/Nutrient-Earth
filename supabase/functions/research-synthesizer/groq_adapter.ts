@@ -14,6 +14,12 @@ import {
   AdapterOperationalMetrics,
 } from './types.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
+import {
+  buildUnifiedSystemPrompt,
+  isConversationalQuery,
+  parseStructuredModelOutput,
+  sanitizeVerifiedCitations,
+} from './json_extract.ts';
 
 export class GroqCircuitBreakerOpenError extends Error {
   constructor(message = 'Groq circuit breaker is OPEN due to repeated failures or rate limiting.') {
@@ -124,11 +130,9 @@ export class GroqProviderAdapter {
   public async synthesize(request: SynthesizerRequest, modelOverride?: string): Promise<ResearchAnswerPayload> {
     const startTime = Date.now();
 
-    // 1. Pre-Execution Health Privacy Guardrail
-    if (
-      request.containsPersonalHealthData === true ||
-      ServerHealthPrivacyGuard.containsPersonalHealthData(request.query)
-    ) {
+    // 1. Pre-Execution Health Privacy Guardrail: isolate unauthenticated or raw clinical Rx/biomarker dumps
+    const rawClinical = ServerHealthPrivacyGuard.containsClinicalRecordsOrRx(request.query);
+    if (rawClinical || (request.containsPersonalHealthData === true && request.isAuthenticatedSession !== true)) {
       throw new GroqSensitiveDataError();
     }
 
@@ -140,84 +144,31 @@ export class GroqProviderAdapter {
       );
     }
 
-    const modelToUse = modelOverride ?? this.defaultModel;
-
-    // 3. Construct System Prompt & Messages dynamically based on query intent
-    const lower = request.query.toLowerCase().trim();
-    const isGreeting = /^(hi+|hey+|hello+|howdy|hola|greetings|good\s+(morning|afternoon|evening)|hi\s+there|hey\s+there|sup|yo)[!.,\s]*$/i.test(lower);
-    const isCasual = ['how are you', 'how are you doing', 'who are you', 'what is nutrient earth', 'what can you do', 'thank you', 'thanks'].some(
-      p => lower === p || lower.startsWith(`${p} `) || lower.endsWith(` ${p}`)
-    );
-    const isConversational = isGreeting || isCasual || request.taskType === ('conversational' as any);
-
-    let systemPrompt: string;
-    if (isConversational) {
-      systemPrompt = `You are Nutrient Earth, an intelligent, helpful, and friendly health intelligence companion.
-Respond ONLY with a valid JSON object matching this schema exactly without markdown formatting:
-{
-  "referenceId": "REF-CONV-001",
-  "domainCategory": "Nutrient Earth Assistant",
-  "quickAnswer": "<Warm, natural, and helpful direct answer>",
-  "detailedExplanation": "<Helpful conversational response explaining what you can help with or answering their casual question>",
-  "answerSummary": "<Direct answer>",
-  "evidenceBadge": "",
-  "effectivenessAssessment": "neutral",
-  "citations": [],
-  "claims": [],
-  "practicalSteps": [],
-  "uncertaintyDisclaimer": ""
-}
-Never include fake citations or medical disclaimers for friendly greetings and casual conversations.`;
-    } else {
-      systemPrompt = `You are Nutrient Earth's health and science assistant.
-Answer the user's exact question directly in simple, clear, natural English. Put the direct answer in the very first sentence.
-Never use robotic academic templates, filler introductions, or artificial section headers unless the user asks for a detailed breakdown.
-Adapt length to the question: 1–3 sentences for simple questions, structured lists or tables only when comparing or explaining multi-step topics.
-
-Respond ONLY with a valid JSON object matching this schema:
-{
-  "referenceId": "REF-GROQ-001",
-  "domainCategory": "Health & Nutrition Intelligence",
-  "quickAnswer": "<Direct, natural, plain-English answer in 1-2 sentences>",
-  "detailedExplanation": "<Clear, helpful, natural explanation without robotic jargon>",
-  "answerSummary": "<Direct answer>",
-  "evidenceBadge": "",
-  "effectivenessAssessment": "stronglySupported",
-  "citations": [],
-  "claims": [],
-  "practicalSteps": [],
-  "uncertaintyDisclaimer": ""
-}
-Only include citations if the user asked for clinical studies or research papers. Never fabricate citations or study titles.`;
-    }
-
-    const userMessageContent = `User Question: "${request.query}"${request.userContext?.primary_goals ? `\nTarget Goals: ${request.userContext.primary_goals.join(', ')}` : ''
-      }${request.userContext?.dietary_preference ? `\nDietary Preference: ${request.userContext.dietary_preference}` : ''}`;
-
+    let modelToUse = modelOverride ?? this.defaultModel;
+    const systemPrompt = buildUnifiedSystemPrompt(request, 'GROQ');
     const historyMessages = Array.isArray(request.conversationHistory)
       ? request.conversationHistory
           .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
-          .slice(-6)
+          .slice(-8)
           .map((t) => ({ role: t.role, content: t.content.trim() }))
       : [];
-
-    const requestBody = {
-      model: modelToUse,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...historyMessages,
-        { role: 'user', content: userMessageContent },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.3,
-      max_tokens: 1500,
-    };
 
     let attempts = 0;
     let lastError: Error | null = null;
 
     while (attempts <= this.config.maxRetries) {
       attempts++;
+      const requestBody = {
+        model: modelToUse,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...historyMessages,
+          { role: 'user', content: request.query },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.3,
+        max_tokens: 1500,
+      };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
@@ -236,7 +187,6 @@ Only include citations if the user asked for clinical studies or research papers
         clearTimeout(timeoutId);
 
         if (response.status === 429) {
-          // Rate-limited: extract retry-after if provided
           const retryAfterSec = parseInt(response.headers.get('Retry-After') || '2', 10);
           this.recordFailure(true);
           if (attempts <= this.config.maxRetries) {
@@ -248,9 +198,13 @@ Only include citations if the user asked for clinical studies or research papers
 
         if (!response.ok) {
           const errorText = await response.text().catch(() => '');
-          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
+          const isAuthFailure = response.status === 401 || response.status === 403;
+          if (!isAuthFailure && attempts <= this.config.maxRetries && modelToUse !== 'openai/gpt-oss-120b') {
+            modelToUse = 'openai/gpt-oss-120b';
+            continue;
+          }
           const err = new Error(`Groq HTTP ${response.status}: ${errorText.substring(0, 200)}`);
-          (err as any).nonRetriable = nonRetriable;
+          (err as any).nonRetriable = isAuthFailure || response.status === 400 || response.status === 404;
           (err as any).httpStatus = response.status;
           throw err;
         }
@@ -261,11 +215,12 @@ Only include citations if the user asked for clinical studies or research papers
           throw new Error('Groq returned empty response payload');
         }
 
-        const parsed = JSON.parse(contentStr.trim());
+        const parsed = parseStructuredModelOutput(contentStr);
         const latencyMs = Date.now() - startTime;
+        const tokenUsage = typeof data.usage?.total_tokens === 'number' ? data.usage.total_tokens : undefined;
         this.recordSuccess(latencyMs);
 
-        return this.mapToAnswerPayload(parsed, request.query, modelToUse, latencyMs);
+        return this.mapToAnswerPayload(parsed, request, modelToUse, latencyMs, attempts - 1, tokenUsage);
       } catch (err: unknown) {
         clearTimeout(timeoutId);
         lastError = err instanceof Error ? err : new Error(String(err));
@@ -286,52 +241,32 @@ Only include citations if the user asked for clinical studies or research papers
 
   private mapToAnswerPayload(
     parsed: Record<string, unknown>,
-    query: string,
+    request: SynthesizerRequest,
     model: string,
-    latencyMs: number
+    latencyMs: number,
+    retryCount: number,
+    tokenUsage?: number
   ): ResearchAnswerPayload {
-    const rawCitations = Array.isArray(parsed.citations) ? parsed.citations : [];
-    const isConversational = String(parsed.domainCategory || '').toLowerCase().includes('assistant') ||
-      /^(hi+|hey+|hello+|howdy|hola|good\s+(morning|afternoon|evening))/i.test(query.trim());
+    const query = request.query;
+    const isConversational = isConversationalQuery(request) ||
+      String(parsed.domainCategory || '').toLowerCase().includes('assistant');
 
-    // Sanitize citations: strictly validate that PMID or DOI is authentic
-    const citations: ResearchCitationPayload[] = [];
-    if (Array.isArray(parsed.citations)) {
-      for (const item of parsed.citations) {
-        if (!item || typeof item !== 'object') continue;
-        const c = item as Record<string, unknown>;
-        const pmidRaw = c.pmid ? String(c.pmid).trim() : undefined;
-        const validPmid = pmidRaw && /^\d{4,10}$/.test(pmidRaw) ? pmidRaw : undefined;
-        const doiRaw = c.doi ? String(c.doi).trim() : undefined;
-        const validDoi = doiRaw && /^10\.\d{4,9}\//.test(doiRaw) ? doiRaw : undefined;
-
-        // Skip citations that have neither valid numeric PMID nor valid DOI
-        if (validPmid || validDoi) {
-          citations.push({
-            title: String(c.title || 'Peer-Reviewed Clinical Evidence'),
-            authorsOrJournal: String(c.authorsOrJournal || 'Clinical Science Archive'),
-            year: String(c.year || new Date().getFullYear().toString()),
-            evidenceGrade: String(c.evidenceGrade || 'Peer-Reviewed Study'),
-            studyDesign: c.studyDesign ? String(c.studyDesign) : undefined,
-            url: validPmid ? `https://pubmed.ncbi.nlm.nih.gov/${validPmid}/` : (validDoi ? `https://doi.org/${validDoi}` : undefined),
-            pmid: validPmid,
-            doi: validDoi,
-            verificationStatus: 'peerReviewedArchive',
-          });
-        }
-      }
-    }
-
-    const answerSummary = String(parsed.answerSummary || parsed.detailedExplanation || parsed.quickAnswer || '');
+    const citations = sanitizeVerifiedCitations(parsed.citations);
+    const quick = String(parsed.quickAnswer || '').trim();
+    const detailed = String(parsed.detailedExplanation || '').trim();
+    const rawSummary = String(parsed.answerSummary || '').trim();
+    const fullAnswer = detailed.length >= rawSummary.length && detailed.length > 0
+      ? detailed
+      : (rawSummary.length > 0 ? rawSummary : quick);
 
     return {
       contractVersion: '2026.3',
       query: query,
       referenceId: String(parsed.referenceId || `REF-GROQ-${Date.now().toString(36).toUpperCase()}`),
       domainCategory: String(parsed.domainCategory || (isConversational ? 'Nutrient Earth Assistant' : 'Nutritional Biochemistry')),
-      quickAnswer: parsed.quickAnswer ? String(parsed.quickAnswer) : undefined,
-      detailedExplanation: parsed.detailedExplanation ? String(parsed.detailedExplanation) : undefined,
-      answerSummary: answerSummary,
+      quickAnswer: quick || undefined,
+      detailedExplanation: fullAnswer || undefined,
+      answerSummary: fullAnswer,
       evidenceBadge: isConversational ? '' : String(parsed.evidenceBadge || (citations.length > 0 ? 'PEER REVIEWED EVIDENCE' : '')),
       effectivenessAssessment: String(parsed.effectivenessAssessment || (isConversational ? 'neutral' : 'moderatelySupported')),
       comparisonCallout: parsed.comparisonCallout ? String(parsed.comparisonCallout) : undefined,
@@ -343,13 +278,13 @@ Only include citations if the user asked for clinical studies or research papers
         : [],
       uncertaintyDisclaimer: isConversational
         ? ''
-        : String(
-          parsed.uncertaintyDisclaimer ||
-          'Nutrient Earth provides nutritional research syntheses for educational guidance; it does not replace individualized medical diagnoses.'
-        ),
+        : String(parsed.uncertaintyDisclaimer || ''),
       provider: 'Groq Cloud High-Speed Inference',
       modelUsed: model,
       latencyMs: latencyMs,
+      retryCount: retryCount,
+      tokenUsage: tokenUsage,
+      correlationId: request.correlationId,
       generatedAt: new Date().toISOString(),
     };
   }

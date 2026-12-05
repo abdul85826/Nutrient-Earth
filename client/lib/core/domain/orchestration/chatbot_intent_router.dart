@@ -153,11 +153,15 @@ class ChatbotIntentRouter {
       return ChatbotIntent.personalGoalGuidance;
     }
 
-    // 9. Nutrition Calculation
-    if (_nutritionKeywords.any((kw) => trimmed.contains(kw)) ||
-        trimmed.contains('egg') ||
-        trimmed.contains('calories in') ||
-        trimmed.contains('how many calories')) {
+    // 9. Nutrition Calculation (skip advisory/recommendation/reasoning phrasing like "Recommend a balanced meal with protein")
+    final isAdvisoryOrExplanation = RegExp(
+      r'\b(recommend|suggest|should\s+i|what\s+should|explain|compare|why|how\s+should|routine|habit)\b',
+    ).hasMatch(trimmed);
+    if (!isAdvisoryOrExplanation &&
+        (_nutritionKeywords.any((kw) => trimmed.contains(kw)) ||
+            trimmed.contains('egg') ||
+            trimmed.contains('calories in') ||
+            trimmed.contains('how many calories'))) {
       return ChatbotIntent.nutritionCalculation;
     }
 

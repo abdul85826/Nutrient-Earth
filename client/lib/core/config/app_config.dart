@@ -171,7 +171,11 @@ class AppConfig {
     }
 
     final fromConfig = _configMap['AUTH_REDIRECT_URL']?.toString();
-    if (fromConfig != null && fromConfig.isNotEmpty) return fromConfig;
+    if (fromConfig != null &&
+        fromConfig.isNotEmpty &&
+        (kIsWeb || !fromConfig.startsWith('http'))) {
+      return fromConfig;
+    }
 
     if (kIsWeb) {
       return isProduction

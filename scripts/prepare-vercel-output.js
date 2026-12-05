@@ -41,11 +41,9 @@ if (fs.existsSync(nestedConfig)) {
 }
 
 // 2. Ensure .vercel/output/static directory exists and is clean
-try {
-  if (fs.existsSync(vercelOutputDir)) {
-    fs.rmSync(vercelOutputDir, { recursive: true, force: true });
-  }
-} catch (_) { }
+if (fs.existsSync(vercelOutputDir)) {
+  fs.rmSync(vercelOutputDir, { recursive: true, force: true });
+}
 fs.mkdirSync(vercelStaticDir, { recursive: true });
 
 // 3. Recursive copy of static files
@@ -59,10 +57,8 @@ function copyFolderSync(from, to) {
       try {
         fs.copyFileSync(fromPath, toPath);
       } catch (e) {
-        try {
-          if (fs.existsSync(toPath)) fs.unlinkSync(toPath);
-          fs.copyFileSync(fromPath, toPath);
-        } catch (_) { }
+        if (fs.existsSync(toPath)) fs.unlinkSync(toPath);
+        fs.copyFileSync(fromPath, toPath);
       }
     } else if (stat.isDirectory()) {
       copyFolderSync(fromPath, toPath);
@@ -95,6 +91,27 @@ const config = {
       src: '^/assets/(.*)$',
       headers: {
         'cache-control': 'public, max-age=31536000, immutable'
+      },
+      continue: true
+    },
+    {
+      src: '^/assets/(?:assets/)?config\\.json$',
+      headers: {
+        'cache-control': 'public, max-age=0, must-revalidate'
+      },
+      continue: true
+    },
+    {
+      src: '^/assets/(?:AssetManifest\\.bin(?:\\.json)?|FontManifest\\.json)$',
+      headers: {
+        'cache-control': 'public, max-age=0, must-revalidate'
+      },
+      continue: true
+    },
+    {
+      src: '^/(?:flutter_bootstrap\\.js|flutter\\.js|version\\.json)$',
+      headers: {
+        'cache-control': 'public, max-age=0, must-revalidate'
       },
       continue: true
     },
@@ -154,9 +171,7 @@ const config = {
   ]
 };
 
-try {
-  if (fs.existsSync(vercelConfigFile)) fs.unlinkSync(vercelConfigFile);
-} catch (_) { }
+if (fs.existsSync(vercelConfigFile)) fs.unlinkSync(vercelConfigFile);
 fs.writeFileSync(vercelConfigFile, JSON.stringify(config, null, 2), 'utf-8');
 
 // 5. Verification

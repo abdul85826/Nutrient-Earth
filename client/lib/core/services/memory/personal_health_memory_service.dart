@@ -144,8 +144,10 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
       try {
         final response = await client
             .from('personal_health_memory')
-            .select()
-            .eq('user_id', effectiveUserId);
+            .select('id, domain, fact_summary, status, confidence_score')
+            .eq('user_id', effectiveUserId)
+            .order('created_at', ascending: false)
+            .limit(200);
         if (response.isNotEmpty) {
           for (final raw in response) {
             final row = Map<String, dynamic>.from(raw as Map);

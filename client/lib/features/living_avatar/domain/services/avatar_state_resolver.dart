@@ -32,6 +32,7 @@ class AvatarStateResolver {
     bool isReducedMotionEnabled = false,
     bool isStaticFallback = false,
     bool hasAvatar = true,
+    bool preserveCustomSelections = false,
   }) {
     // 1. Calculate continuous deterministic astronomical state
     final astronomy = AstronomicalCalculator.calculate(
@@ -83,6 +84,7 @@ class AvatarStateResolver {
       season: season,
       culturalPreference: culturalPreference,
       occasion: activeOccasion,
+      preserveCustomSelections: preserveCustomSelections,
     );
 
     // 8. Assemble unified WorldState

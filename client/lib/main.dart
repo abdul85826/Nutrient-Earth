@@ -5,6 +5,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'core/config/app_config.dart';
 import 'core/config/supabase_config.dart';
 import 'core/design_system/theme.dart';
+import 'core/services/profile_repository.dart';
 import 'features/onboarding/data/onboarding_storage_service.dart';
 import 'routing/app_router.dart';
 
@@ -20,6 +21,7 @@ void main() async {
 
   try {
     await SupabaseConfig.initialize();
+    await SupabaseProfileRepository.initializeCurrentUserCache();
   } catch (e) {
     debugPrint('[SupabaseConfig] Initialization error: $e');
   }

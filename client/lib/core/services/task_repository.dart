@@ -4,7 +4,9 @@
 // Strictly enforces zero fabricated tasks for fresh user accounts.
 // ==============================================================================
 
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config/supabase_config.dart';
 import '../../features/today/state/today_state.dart';
@@ -19,22 +21,35 @@ abstract class TaskRepository {
 class SupabaseTaskRepository implements TaskRepository {
   const SupabaseTaskRepository();
 
-  @override
-  Future<List<DailyPlanTask>> getDailyTasks({String? userId}) async {
-    final client = SupabaseConfig.client;
-    if (client == null) return const [];
+  static const String _taskColumns =
+      'id, title, note, scheduled_time, is_completed, is_up_next';
+  static const String _taskCachePrefix = 'ne_daily_tasks_cache_';
 
-    final targetUserId = userId ?? client.auth.currentUser?.id;
-    if (targetUserId == null) return const [];
-
+  Future<void> _saveCachedTasks(String userId, List<DailyPlanTask> tasks) async {
     try {
-      final data = await client
-          .from('user_daily_tasks')
-          .select()
-          .eq('user_id', targetUserId)
-          .order('created_at', ascending: true);
+      final prefs = await SharedPreferences.getInstance();
+      final raw = jsonEncode(
+        tasks
+            .map((t) => {
+                  'id': t.id,
+                  'title': t.title,
+                  'note': t.note,
+                  'scheduled_time': t.timeString,
+                  'is_completed': t.isCompleted,
+                  'is_up_next': t.isUpNext,
+                })
+            .toList(),
+      );
+      await prefs.setString('$_taskCachePrefix$userId', raw);
+    } catch (_) {}
+  }
 
-      final list = (data as List<dynamic>?) ?? [];
+  Future<List<DailyPlanTask>?> _loadCachedTasks(String userId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('$_taskCachePrefix$userId');
+      if (raw == null || raw.isEmpty) return null;
+      final list = jsonDecode(raw) as List<dynamic>;
       return list.map((item) {
         final map = Map<String, dynamic>.from(item as Map);
         return DailyPlanTask(
@@ -47,7 +62,44 @@ class SupabaseTaskRepository implements TaskRepository {
         );
       }).toList();
     } catch (_) {
-      return const [];
+      return null;
+    }
+  }
+
+  @override
+  Future<List<DailyPlanTask>> getDailyTasks({String? userId}) async {
+    final client = SupabaseConfig.client;
+    if (client == null) return const [];
+
+    final targetUserId = userId ?? client.auth.currentUser?.id;
+    if (targetUserId == null) return const [];
+
+    try {
+      final data = await client
+          .from('user_daily_tasks')
+          .select(_taskColumns)
+          .eq('user_id', targetUserId)
+          .order('created_at', ascending: true)
+          .limit(200);
+
+      final list = (data as List<dynamic>?) ?? [];
+      final tasks = list.map((item) {
+        final map = Map<String, dynamic>.from(item as Map);
+        return DailyPlanTask(
+          id: map['id']?.toString() ?? '',
+          title: map['title']?.toString() ?? '',
+          note: map['note']?.toString() ?? '',
+          timeString: map['scheduled_time']?.toString() ?? '',
+          isCompleted: map['is_completed'] == true,
+          isUpNext: map['is_up_next'] == true,
+        );
+      }).toList();
+      await _saveCachedTasks(targetUserId, tasks);
+      return tasks;
+    } catch (_) {
+      final cached = await _loadCachedTasks(targetUserId);
+      if (cached != null) return cached;
+      rethrow;
     }
   }
 
@@ -67,7 +119,7 @@ class SupabaseTaskRepository implements TaskRepository {
         'scheduled_time': task.timeString,
         'is_completed': task.isCompleted,
         'is_up_next': task.isUpNext,
-      }).select().maybeSingle();
+      }).select(_taskColumns).maybeSingle();
 
       if (inserted != null) {
         final map = Map<String, dynamic>.from(inserted as Map);
@@ -100,6 +152,15 @@ class SupabaseTaskRepository implements TaskRepository {
           .update({'is_completed': isCompleted, 'updated_at': DateTime.now().toIso8601String()})
           .eq('id', taskId)
           .eq('user_id', targetUserId);
+      final cached = await _loadCachedTasks(targetUserId);
+      if (cached != null) {
+        await _saveCachedTasks(
+          targetUserId,
+          cached
+              .map((t) => t.id == taskId ? t.copyWith(isCompleted: isCompleted) : t)
+              .toList(),
+        );
+      }
       return true;
     } catch (_) {
       return false;

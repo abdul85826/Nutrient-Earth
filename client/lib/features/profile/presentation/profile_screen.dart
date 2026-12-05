@@ -9,6 +9,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 
+import '../../../core/services/auth_service.dart';
+import '../../../core/services/session_cleanup_service.dart';
 import '../../today/presentation/widgets/daily_research_feed_widget.dart';
 import '../../today/presentation/widgets/live_telemetry_strip_widget.dart';
 import '../../today/presentation/widgets/proactive_guidance_card_widget.dart';
@@ -25,7 +27,10 @@ class ProfileScreen extends ConsumerWidget {
     final todayState = ref.watch(todayNotifierProvider);
     final userProfile = todayState.userProfile;
     final displayName = userProfile?.displayName.trim();
-    final effectiveName = (displayName != null && displayName.isNotEmpty && displayName != 'User')
+    final effectiveName = (displayName != null &&
+            displayName.isNotEmpty &&
+            displayName != 'User' &&
+            displayName != 'Explorer')
         ? displayName
         : null;
 
@@ -44,7 +49,61 @@ class ProfileScreen extends ConsumerWidget {
         ? '$greetingTime, $effectiveName.'
         : '$greetingTime.';
 
-    final effectiveUserId = userProfile?.userId ?? 'usr_current_user';
+    final authService = ref.watch(authServiceProvider);
+    final effectiveUserId = userProfile?.userId ?? authService.currentUser?.id ?? '';
+    if (effectiveUserId.trim().isEmpty) {
+      return Scaffold(
+        backgroundColor: const Color(0xFFFAF8F5),
+        appBar: AppBar(
+          backgroundColor: const Color(0xFFFAF8F5),
+          elevation: 0,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back, color: Color(0xFF00251D)),
+            onPressed: () {
+              if (context.canPop()) {
+                context.pop();
+              } else {
+                context.go('/welcome');
+              }
+            },
+          ),
+          title: const Text(
+            'Nutrient Earth',
+            style: TextStyle(color: Color(0xFF00251D), fontWeight: FontWeight.w700),
+          ),
+        ),
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.lock_outline_rounded, size: 42, color: Color(0xFF38675A)),
+                const SizedBox(height: 12),
+                const Text(
+                  'Sign in required to view your profile',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF00251D),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                FilledButton(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF0B2B26),
+                    foregroundColor: Colors.white,
+                  ),
+                  onPressed: () => context.go('/auth?mode=signin'),
+                  child: const Text('Sign in'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
     return PopScope(
       canPop: false,
@@ -64,10 +123,13 @@ class ProfileScreen extends ConsumerWidget {
         scrolledUnderElevation: 0,
         titleSpacing: 16,
         leading: IconButton(
+          tooltip: 'Back',
           icon: const Icon(Icons.arrow_back, color: Color(0xFF00251D), size: 22),
           onPressed: () {
-            if (Navigator.of(context).canPop()) {
-              Navigator.of(context).pop();
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/today');
             }
           },
         ),
@@ -302,6 +364,32 @@ class ProfileScreen extends ConsumerWidget {
 
               // Living Food, Nutrition & Utensil Scientific Intelligence Card
               UniversalFoodIntelligenceCard(userId: effectiveUserId),
+
+              const SizedBox(height: 18),
+
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('profile_sign_out_btn'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: const Color(0xFF9E2A2B),
+                    side: const BorderSide(color: Color(0xFFE3D5D2)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  icon: const Icon(Icons.logout_rounded, size: 18, color: Color(0xFF9E2A2B)),
+                  label: const Text(
+                    'Sign out',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onPressed: () => SessionCleanupService.confirmAndSignOut(context, ref),
+                ),
+              ),
 
               const SizedBox(height: 32),
             ],

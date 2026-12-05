@@ -75,14 +75,20 @@ abstract class MedicalSafetyGuardService {
 class DefaultMedicalSafetyGuardService implements MedicalSafetyGuardService {
   static final List<String> _emergencyTerms = [
     'chest pain',
+    'severe chest',
     'heart attack',
     'stroke',
     'face drooping',
     'severe bleeding',
     'cannot breathe',
+    "can't breathe",
+    'shortness of breath',
+    'trouble breathing',
+    'difficulty breathing',
     'anaphylaxis',
     'suicidal',
     'overdose',
+    'loss of consciousness',
   ];
 
   static final List<String> _oncologyTerms = [

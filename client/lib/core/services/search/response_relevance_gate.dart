@@ -91,21 +91,27 @@ class ResponseRelevanceGate {
       );
     }
 
-    // 2. Emergency Medical Triage
-    if (routing.isSafetyCritical || routing.intent == UniversalIntent.safetyCriticalEmergency) {
+    // 2. Emergency Medical Triage & Clinical Safety Boundaries
+    if (rawAnswer.responseType == UniversalResponseType.safetyResponse ||
+        routing.isSafetyCritical ||
+        routing.intent == UniversalIntent.safetyCriticalEmergency) {
+      final isEmergency = routing.isSafetyCritical ||
+          routing.intent == UniversalIntent.safetyCriticalEmergency;
       final emergencyDisclaimer = rawAnswer.uncertaintyDisclaimer.isNotEmpty
           ? rawAnswer.uncertaintyDisclaimer
           : 'Nutrient Earth does not diagnose or manage acute emergency medical events. Seek immediate emergency medical care.';
 
-      final triageBlocks = <ResponseContentBlock>[
-        SafetyNoticeBlock(
-          severity: SafetySeverity.criticalEmergency,
-          title: 'EMERGENCY MEDICAL TRIAGE',
-          message: rawAnswer.heroAnswer,
-          emergencyActions: rawAnswer.practicalSteps,
-        ),
-        TextBlock(content: rawAnswer.detailedExplanation),
-      ];
+      final triageBlocks = (!isEmergency && rawAnswer.blocks.isNotEmpty)
+          ? rawAnswer.blocks
+          : <ResponseContentBlock>[
+              SafetyNoticeBlock(
+                severity: isEmergency ? SafetySeverity.criticalEmergency : SafetySeverity.caution,
+                title: isEmergency ? 'EMERGENCY MEDICAL TRIAGE' : 'CLINICAL SAFETY BOUNDARY',
+                message: rawAnswer.heroAnswer,
+                emergencyActions: rawAnswer.practicalSteps,
+              ),
+              TextBlock(content: rawAnswer.detailedExplanation),
+            ];
 
       return rawAnswer.copyWith(
         responseType: UniversalResponseType.safetyResponse,

@@ -88,51 +88,52 @@ class _IntelligenceWorkspaceScreenState
           : const Drawer(
               child: IntelligenceWorkspaceSidebar(isDrawer: true),
             ),
-      body: Row(
-        children: [
-          // Persistent Desktop Sidebar
-          if (isDesktop)
-            IntelligenceWorkspaceSidebar(
-              isCollapsed: _isSidebarCollapsed,
-              onToggleCollapse: () {
-                setState(() => _isSidebarCollapsed = !_isSidebarCollapsed);
-              },
-            ),
+      body: SafeArea(
+        child: Row(
+          children: [
+            // Persistent Desktop Sidebar
+            if (isDesktop)
+              IntelligenceWorkspaceSidebar(
+                isCollapsed: _isSidebarCollapsed,
+                onToggleCollapse: () {
+                  setState(() => _isSidebarCollapsed = !_isSidebarCollapsed);
+                },
+              ),
 
-          // Main Intelligence Workspace Center Region
-          Expanded(
-            child: Column(
-              children: [
-                // Top Workspace Navigation Bar
-                _buildTopBar(context, isDesktop, user?.email, chatState),
+            // Main Intelligence Workspace Center Region
+            Expanded(
+              child: Column(
+                children: [
+                  // Top Workspace Navigation Bar
+                  _buildTopBar(context, isDesktop, user?.email, chatState),
 
-                // Conversation Message Stream
-                Expanded(
-                  child: _buildConversationStream(chatState),
-                ),
-
-                // Docked Chat Composer
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 12,
+                  // Conversation Message Stream
+                  Expanded(
+                    child: _buildConversationStream(chatState),
                   ),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFAF8F5),
-                    border: Border(
-                      top: BorderSide(
-                        color: const Color(0xFF00251D).withOpacity(0.06),
+
+                  // Docked Chat Composer
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFAF8F5),
+                      border: Border(
+                        top: BorderSide(
+                          color: const Color(0xFF00251D).withOpacity(0.06),
+                        ),
                       ),
                     ),
-                  ),
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 820),
-                      child: UnifiedChatComposer(
-                        isGenerating: chatState.isGenerating,
-                        onStopTap: () {
-                          ref.read(chatStreamProvider.notifier).stopGeneration();
-                        },
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 820),
+                        child: UnifiedChatComposer(
+                          isGenerating: chatState.isGenerating,
+                          onStopTap: () {
+                            ref.read(chatStreamProvider.notifier).stopGeneration();
+                          },
                         onSubmitted: (text) {
                           ref
                               .read(chatStreamProvider.notifier)
@@ -164,6 +165,7 @@ class _IntelligenceWorkspaceScreenState
         ],
       ),
       ),
+      ),
     );
   }
 
@@ -173,34 +175,14 @@ class _IntelligenceWorkspaceScreenState
     required String hint,
     required String submitLabel,
   }) async {
-    final controller = TextEditingController();
     final submitted = await showDialog<String>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 3,
-          minLines: 1,
-          decoration: InputDecoration(
-            hintText: hint,
-            border: const OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.of(ctx).pop(controller.text.trim()),
-            child: Text(submitLabel),
-          ),
-        ],
+      builder: (_) => _TextPromptDialog(
+        title: title,
+        hint: hint,
+        submitLabel: submitLabel,
       ),
     );
-    controller.dispose();
     if (submitted != null && submitted.isNotEmpty && mounted) {
       ref.read(chatStreamProvider.notifier).sendMessage(submitted);
     }
@@ -568,5 +550,57 @@ class _IntelligenceWorkspaceScreenState
           promptText,
           attachments: attachments,
         );
+  }
+}
+
+class _TextPromptDialog extends StatefulWidget {
+  final String title;
+  final String hint;
+  final String submitLabel;
+
+  const _TextPromptDialog({
+    required this.title,
+    required this.hint,
+    required this.submitLabel,
+  });
+
+  @override
+  State<_TextPromptDialog> createState() => _TextPromptDialogState();
+}
+
+class _TextPromptDialogState extends State<_TextPromptDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        maxLines: 3,
+        minLines: 1,
+        decoration: InputDecoration(
+          hintText: widget.hint,
+          border: const OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
+          child: Text(widget.submitLabel),
+        ),
+      ],
+    );
   }
 }

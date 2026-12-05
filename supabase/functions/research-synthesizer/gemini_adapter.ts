@@ -16,6 +16,12 @@ import {
   AdapterOperationalMetrics,
 } from './types.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
+import {
+  buildUnifiedSystemPrompt,
+  isConversationalQuery,
+  parseStructuredModelOutput,
+  sanitizeVerifiedCitations,
+} from './json_extract.ts';
 
 export class GeminiCircuitBreakerOpenError extends Error {
   constructor(message = 'Gemini circuit breaker is OPEN due to repeated failures.') {
@@ -159,10 +165,8 @@ export class GeminiProviderAdapter {
     const startTime = Date.now();
 
     // 1. Privacy Guardrail Check
-    if (
-      request.containsPersonalHealthData === true ||
-      ServerHealthPrivacyGuard.containsPersonalHealthData(request.query)
-    ) {
+    const rawClinical = ServerHealthPrivacyGuard.containsClinicalRecordsOrRx(request.query);
+    if (rawClinical || (request.containsPersonalHealthData === true && request.isAuthenticatedSession !== true)) {
       throw new GeminiSensitiveDataError();
     }
 
@@ -179,15 +183,13 @@ export class GeminiProviderAdapter {
       GeminiProviderAdapter.validateImagePayload(request.image);
     }
 
-    const modelToUse = modelOverride ?? this.defaultModel;
-    const url = `${this.baseUrl}/${modelToUse}:generateContent?key=${this.apiKey}`;
+    let modelToUse = modelOverride ?? this.defaultModel;
+    const systemPrompt = request.image ? undefined : buildUnifiedSystemPrompt(request, 'GEMINI');
 
-    const parts: Array<Record<string, unknown>> = [];
-
+    const userParts: Array<Record<string, unknown>> = [];
     if (request.image) {
-      // Clean base64 string
       const cleanBase64 = request.image.base64Data.replace(/^data:image\/[a-z]+;base64,/, '');
-      parts.push({
+      userParts.push({
         inlineData: {
           mimeType: request.image.mimeType,
           data: cleanBase64,
@@ -223,82 +225,27 @@ Respond ONLY with a valid JSON object matching this schema:
       { "name": "Magnesium", "amount": 55, "unit": "mg" }
     ],
     "uncertaintyNotes": "<Disclose visual limitations, e.g. unmeasured cooking oils or portion depth>",
-    "healthObservations": ["<E.g., high protein density supports muscle recovery>"]
+    "healthObservations": ["<High protein density supports recovery>"]
   },
-  "citations": [
-    {
-      "title": "Dietary Assessment with Image-Assisted Dietary Records",
-      "authorsOrJournal": "Nutrients",
-      "year": "2022",
-      "evidenceGrade": "Validation Study",
-      "verificationStatus": "peerReviewedArchive"
-    }
-  ],
+  "citations": [],
   "practicalSteps": ["<Meal optimization suggestion>"],
   "uncertaintyDisclaimer": "Visual nutritional estimations are approximate and intended for educational reference, not clinical dosing."
 }`;
-      parts.push({ text: foodPrompt });
+      userParts.push({ text: foodPrompt });
     } else {
-      const lower = request.query.toLowerCase().trim();
-      const isGreeting = /^(hi+|hey+|hello+|howdy|hola|greetings|good\s+(morning|afternoon|evening)|hi\s+there|hey\s+there|sup|yo)[!.,\s]*$/i.test(lower);
-      const isCasual = ['how are you', 'how are you doing', 'who are you', 'what is nutrient earth', 'what can you do', 'thank you', 'thanks'].some(
-        p => lower === p || lower.startsWith(`${p} `) || lower.endsWith(` ${p}`)
-      );
-      const isConversational = isGreeting || isCasual || request.taskType === ('conversational' as any);
-
-      let textPrompt: string;
-      if (isConversational) {
-        textPrompt = `You are Nutrient Earth, an intelligent, helpful, and friendly health intelligence companion.
-Respond ONLY with a valid JSON object matching this schema:
-{
-  "referenceId": "REF-GEMINI-CONV",
-  "domainCategory": "Nutrient Earth Assistant",
-  "quickAnswer": "<Warm, friendly, helpful direct answer>",
-  "detailedExplanation": "<Helpful conversational response explaining what you can help with or answering their casual question>",
-  "answerSummary": "<Direct answer>",
-  "evidenceBadge": "",
-  "effectivenessAssessment": "neutral",
-  "citations": [],
-  "claims": [],
-  "practicalSteps": [],
-  "uncertaintyDisclaimer": ""
-}
-Never include fake citations or medical disclaimers for friendly greetings and casual conversations.`;
-      } else {
-        textPrompt = `You are Nutrient Earth's health and science assistant.
-Answer the user's exact question directly in simple, clear, natural English. Put the direct answer in the very first sentence.
-Never use robotic academic templates, filler introductions, or artificial section headers unless the user asks for a detailed breakdown.
-Adapt length to the question: 1–3 sentences for simple questions, structured lists or tables only when comparing or explaining multi-step topics.
-
-Inquiry: "${request.query}"
-Respond ONLY with a valid JSON object matching this schema:
-{
-  "referenceId": "REF-GEMINI-001",
-  "domainCategory": "Health & Nutrition Intelligence",
-  "quickAnswer": "<Direct, natural, plain-English answer in 1-2 sentences>",
-  "detailedExplanation": "<Clear, helpful, natural explanation without robotic jargon>",
-  "answerSummary": "<Direct answer>",
-  "evidenceBadge": "",
-  "effectivenessAssessment": "stronglySupported",
-  "citations": [],
-  "claims": [],
-  "practicalSteps": [],
-  "uncertaintyDisclaimer": ""
-}
-Only include citations if the user asked for clinical studies or research papers. Never fabricate citations or study titles.`;
-      }
-      parts.push({ text: textPrompt });
+      userParts.push({ text: request.query });
     }
 
     const historyContents = Array.isArray(request.conversationHistory)
       ? request.conversationHistory
           .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
-          .slice(-6)
+          .slice(-8)
           .map((t) => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.content.trim() }] }))
       : [];
 
-    const requestBody = {
-      contents: [...historyContents, { role: 'user', parts }],
+    const requestBody: Record<string, unknown> = {
+      ...(systemPrompt ? { systemInstruction: { parts: [{ text: systemPrompt }] } } : {}),
+      contents: [...historyContents, { role: 'user', parts: userParts }],
       generationConfig: {
         temperature: 0.2,
         maxOutputTokens: 2048,
@@ -311,6 +258,7 @@ Only include citations if the user asked for clinical studies or research papers
 
     while (attempts <= this.config.maxRetries) {
       attempts++;
+      const url = `${this.baseUrl}/${modelToUse}:generateContent?key=${this.apiKey}`;
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
@@ -335,9 +283,13 @@ Only include citations if the user asked for clinical studies or research papers
 
         if (!response.ok) {
           const errBody = await response.text().catch(() => '');
-          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
+          const isAuthFailure = response.status === 401 || response.status === 403;
+          if (!isAuthFailure && attempts <= this.config.maxRetries && modelToUse !== 'gemini-3.5-flash') {
+            modelToUse = 'gemini-3.5-flash';
+            continue;
+          }
           const err = new Error(`Gemini HTTP ${response.status}: ${errBody.substring(0, 250)}`);
-          (err as any).nonRetriable = nonRetriable;
+          (err as any).nonRetriable = isAuthFailure || response.status === 400 || response.status === 404;
           (err as any).httpStatus = response.status;
           throw err;
         }
@@ -348,11 +300,14 @@ Only include citations if the user asked for clinical studies or research papers
           throw new Error('Gemini returned empty candidate content');
         }
 
-        const parsed = JSON.parse(candidateText.trim());
+        const parsed = parseStructuredModelOutput(candidateText);
         const latencyMs = Date.now() - startTime;
+        const tokenUsage = typeof data.usageMetadata?.totalTokenCount === 'number'
+          ? data.usageMetadata.totalTokenCount
+          : undefined;
         this.recordSuccess(latencyMs);
 
-        return this.mapToAnswerPayload(parsed, request.query, modelToUse, latencyMs);
+        return this.mapToAnswerPayload(parsed, request, modelToUse, latencyMs, attempts - 1, tokenUsage);
       } catch (err: unknown) {
         clearTimeout(timeoutId);
         lastError = err instanceof Error ? err : new Error(String(err));
@@ -371,48 +326,33 @@ Only include citations if the user asked for clinical studies or research papers
 
   private mapToAnswerPayload(
     parsed: Record<string, unknown>,
-    query: string,
+    request: SynthesizerRequest,
     model: string,
-    latencyMs: number
+    latencyMs: number,
+    retryCount: number,
+    tokenUsage?: number
   ): ResearchAnswerPayload {
+    const query = request.query;
     const foodAnalysis = parsed.foodAnalysis as FoodAnalysisPayload | undefined;
-    const isConversational = String(parsed.domainCategory || '').toLowerCase().includes('assistant') ||
-      /^(hi+|hey+|hello+|howdy|hola|good\s+(morning|afternoon|evening))/i.test(query.trim());
+    const isConversational = isConversationalQuery(request) ||
+      String(parsed.domainCategory || '').toLowerCase().includes('assistant');
 
-    const citations: ResearchCitationPayload[] = [];
-    if (Array.isArray(parsed.citations)) {
-      for (const item of parsed.citations) {
-        if (!item || typeof item !== 'object') continue;
-        const c = item as Record<string, unknown>;
-        const pmidRaw = c.pmid ? String(c.pmid).trim() : undefined;
-        const validPmid = pmidRaw && /^\d{4,10}$/.test(pmidRaw) ? pmidRaw : undefined;
-        const doiRaw = c.doi ? String(c.doi).trim() : undefined;
-        const validDoi = doiRaw && /^10\.\d{4,9}\//.test(doiRaw) ? doiRaw : undefined;
-
-        if (validPmid || validDoi) {
-          citations.push({
-            title: String(c.title || 'Peer-Reviewed Clinical Evidence'),
-            authorsOrJournal: String(c.authorsOrJournal || 'Clinical Science Archive'),
-            year: String(c.year || new Date().getFullYear().toString()),
-            evidenceGrade: String(c.evidenceGrade || 'Peer-Reviewed Study'),
-            studyDesign: c.studyDesign ? String(c.studyDesign) : undefined,
-            url: validPmid ? `https://pubmed.ncbi.nlm.nih.gov/${validPmid}/` : (validDoi ? `https://doi.org/${validDoi}` : undefined),
-            pmid: validPmid,
-            doi: validDoi,
-            verificationStatus: 'peerReviewedArchive',
-          });
-        }
-      }
-    }
+    const citations = sanitizeVerifiedCitations(parsed.citations);
+    const quick = String(parsed.quickAnswer || '').trim();
+    const detailed = String(parsed.detailedExplanation || '').trim();
+    const rawSummary = String(parsed.answerSummary || '').trim();
+    const fullAnswer = detailed.length >= rawSummary.length && detailed.length > 0
+      ? detailed
+      : (rawSummary.length > 0 ? rawSummary : quick);
 
     return {
       contractVersion: '2026.3',
       query: query,
       referenceId: String(parsed.referenceId || `REF-GEMINI-${Date.now().toString(36).toUpperCase()}`),
       domainCategory: String(parsed.domainCategory || (isConversational ? 'Nutrient Earth Assistant' : 'Multimodal Nutritional Assessment')),
-      quickAnswer: parsed.quickAnswer ? String(parsed.quickAnswer) : undefined,
-      detailedExplanation: parsed.detailedExplanation ? String(parsed.detailedExplanation) : undefined,
-      answerSummary: String(parsed.answerSummary || parsed.detailedExplanation || parsed.quickAnswer || ''),
+      quickAnswer: quick || undefined,
+      detailedExplanation: fullAnswer || undefined,
+      answerSummary: fullAnswer,
       evidenceBadge: isConversational ? '' : String(parsed.evidenceBadge || (citations.length > 0 ? 'PEER REVIEWED EVIDENCE' : '')),
       effectivenessAssessment: String(parsed.effectivenessAssessment || (isConversational ? 'neutral' : 'stronglySupported')),
       citations: citations,
@@ -423,13 +363,13 @@ Only include citations if the user asked for clinical studies or research papers
         : [],
       uncertaintyDisclaimer: isConversational
         ? ''
-        : String(
-          parsed.uncertaintyDisclaimer ||
-          'Nutrient Earth provides nutritional research syntheses for educational guidance.'
-        ),
+        : String(parsed.uncertaintyDisclaimer || ''),
       provider: 'Google Gemini Multimodal AI',
       modelUsed: model,
       latencyMs: latencyMs,
+      retryCount: retryCount,
+      tokenUsage: tokenUsage,
+      correlationId: request.correlationId,
       generatedAt: new Date().toISOString(),
     };
   }

@@ -13,6 +13,12 @@ import {
   AdapterOperationalMetrics,
 } from './types.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
+import {
+  buildUnifiedSystemPrompt,
+  isConversationalQuery,
+  parseStructuredModelOutput,
+  sanitizeVerifiedCitations,
+} from './json_extract.ts';
 
 export class OpenRouterCircuitBreakerOpenError extends Error {
   constructor(message = 'OpenRouter circuit breaker is OPEN due to repeated failures.') {
@@ -128,10 +134,8 @@ export class OpenRouterProviderAdapter {
   public async synthesize(request: SynthesizerRequest, modelOverride?: string): Promise<ResearchAnswerPayload> {
     const startTime = Date.now();
 
-    if (
-      request.containsPersonalHealthData === true ||
-      ServerHealthPrivacyGuard.containsPersonalHealthData(request.query)
-    ) {
+    const rawClinical = ServerHealthPrivacyGuard.containsClinicalRecordsOrRx(request.query);
+    if (rawClinical || (request.containsPersonalHealthData === true && request.isAuthenticatedSession !== true)) {
       throw new OpenRouterSensitiveDataError();
     }
 
@@ -142,53 +146,32 @@ export class OpenRouterProviderAdapter {
       );
     }
 
-    const modelToUse = modelOverride ?? this.defaultModel;
-
-    const systemPrompt = `You are Nutrient Earth's health and science assistant.
-Answer the user's exact question directly in simple, clear, natural English.
-Put the direct answer in the very first sentence.
-Never use robotic academic templates, filler introductions, or artificial section headers unless the user asks for a detailed breakdown.
-Adapt length to the question: 1–3 sentences for simple questions, structured lists or tables only when comparing or explaining multi-step topics.
-
-Respond ONLY with a valid JSON object matching this schema:
-{
-  "referenceId": "REF-OR-${Date.now()}",
-  "domainCategory": "Health Intelligence",
-  "quickAnswer": "<Clear direct 1-sentence answer>",
-  "detailedExplanation": "<Clear natural-language explanation>",
-  "answerSummary": "<Direct answer>",
-  "evidenceBadge": "",
-  "effectivenessAssessment": "neutral",
-  "citations": [],
-  "claims": [],
-  "practicalSteps": [],
-  "uncertaintyDisclaimer": ""
-}`;
+    let modelToUse = modelOverride ?? this.defaultModel;
+    const systemPrompt = buildUnifiedSystemPrompt(request, 'OR');
 
     const historyMessages = Array.isArray(request.conversationHistory)
       ? request.conversationHistory
-          .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
-          .slice(-6)
-          .map((t) => ({ role: t.role, content: t.content.trim() }))
+        .filter((t) => t && (t.role === 'user' || t.role === 'assistant') && typeof t.content === 'string' && t.content.trim().length > 0)
+        .slice(-8)
+        .map((t) => ({ role: t.role, content: t.content.trim() }))
       : [];
-
-    const requestBody = {
-      model: modelToUse,
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...historyMessages,
-        { role: 'user', content: request.query },
-      ],
-      response_format: { type: 'json_object' },
-      temperature: 0.3,
-      max_tokens: 1500,
-    };
 
     let attempts = 0;
     let lastError: Error | null = null;
 
     while (attempts <= this.config.maxRetries) {
       attempts++;
+      const requestBody = {
+        model: modelToUse,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          ...historyMessages,
+          { role: 'user', content: request.query },
+        ],
+        response_format: { type: 'json_object' },
+        temperature: 0.3,
+        max_tokens: 1500,
+      };
       const controller = new AbortController();
       const timeoutId = setTimeout(() => controller.abort(), this.config.timeoutMs);
 
@@ -210,48 +193,68 @@ Respond ONLY with a valid JSON object matching this schema:
         if (response.status === 429) {
           this.recordFailure(true);
           lastError = new Error('OpenRouter 429: Rate limited');
-          await new Promise((r) => setTimeout(r, 1000 * attempts));
-          continue;
+          if (attempts <= this.config.maxRetries && modelToUse !== 'qwen/qwen-2.5-72b-instruct') {
+            modelToUse = 'qwen/qwen-2.5-72b-instruct';
+            await new Promise((r) => setTimeout(r, 800 * attempts));
+            continue;
+          }
+          throw lastError;
         }
 
         if (!response.ok) {
-          const errorText = await response.text();
-          const nonRetriable = response.status === 400 || response.status === 401 || response.status === 403 || response.status === 404;
+          const errorText = await response.text().catch(() => '');
+          const isAuthFailure = response.status === 401 || response.status === 403;
+          if (!isAuthFailure && attempts <= this.config.maxRetries && modelToUse !== 'qwen/qwen-2.5-72b-instruct') {
+            modelToUse = 'qwen/qwen-2.5-72b-instruct';
+            continue;
+          }
           this.recordFailure();
-          const err = new Error(`OpenRouter HTTP ${response.status}: ${errorText}`);
-          (err as any).nonRetriable = nonRetriable;
+          const err = new Error(`OpenRouter HTTP ${response.status}: ${errorText.substring(0, 200)}`);
+          (err as any).nonRetriable = isAuthFailure || response.status === 400 || response.status === 404;
           (err as any).httpStatus = response.status;
           throw err;
         }
 
         const data = await response.json();
         const contentStr = data?.choices?.[0]?.message?.content;
-        if (!contentStr) {
+        if (!contentStr || typeof contentStr !== 'string') {
           this.recordFailure();
           throw new Error('OpenRouter returned an empty choices payload.');
         }
 
-        const parsed = JSON.parse(contentStr);
+        const parsed = parseStructuredModelOutput(contentStr);
         const latencyMs = Date.now() - startTime;
+        const tokenUsage = typeof data.usage?.total_tokens === 'number' ? data.usage.total_tokens : undefined;
+        const isConversational = isConversationalQuery(request);
+        const citations = sanitizeVerifiedCitations(parsed.citations);
+        const quick = String(parsed.quickAnswer || '').trim();
+        const detailed = String(parsed.detailedExplanation || '').trim();
+        const rawSummary = String(parsed.answerSummary || '').trim();
+        const fullAnswer = detailed.length >= rawSummary.length && detailed.length > 0
+          ? detailed
+          : (rawSummary.length > 0 ? rawSummary : quick);
         this.recordSuccess(latencyMs);
 
         return {
           contractVersion: '2026.3',
           query: request.query,
-          referenceId: parsed.referenceId || `REF-OR-${Date.now()}`,
-          domainCategory: parsed.domainCategory || 'Health Intelligence',
-          quickAnswer: parsed.quickAnswer || parsed.answerSummary,
-          detailedExplanation: parsed.detailedExplanation || parsed.quickAnswer || '',
-          answerSummary: parsed.answerSummary || parsed.quickAnswer || '',
-          evidenceBadge: parsed.evidenceBadge || '',
-          effectivenessAssessment: parsed.effectivenessAssessment || 'neutral',
-          citations: parsed.citations || [],
-          claims: parsed.claims || [],
-          practicalSteps: parsed.practicalSteps || [],
-          uncertaintyDisclaimer: parsed.uncertaintyDisclaimer || '',
-          provider: 'OpenRouter Llama-3.3-70B',
+          referenceId: String(parsed.referenceId || `REF-OR-${Date.now()}`),
+          domainCategory: String(parsed.domainCategory || (isConversational ? 'Nutrient Earth Assistant' : 'Health Intelligence')),
+          quickAnswer: quick || undefined,
+          detailedExplanation: fullAnswer || undefined,
+          answerSummary: fullAnswer,
+          evidenceBadge: isConversational ? '' : String(parsed.evidenceBadge || (citations.length > 0 ? 'PEER REVIEWED EVIDENCE' : '')),
+          effectivenessAssessment: String(parsed.effectivenessAssessment || 'neutral'),
+          citations,
+          claims: Array.isArray(parsed.claims) ? (parsed.claims as any) : [],
+          practicalSteps: Array.isArray(parsed.practicalSteps) ? parsed.practicalSteps.map(String) : [],
+          uncertaintyDisclaimer: isConversational ? '' : String(parsed.uncertaintyDisclaimer || ''),
+          provider: 'OpenRouter Gateway',
           modelUsed: modelToUse,
           latencyMs,
+          retryCount: attempts - 1,
+          tokenUsage,
+          correlationId: request.correlationId,
           generatedAt: new Date().toISOString(),
         };
       } catch (e: any) {

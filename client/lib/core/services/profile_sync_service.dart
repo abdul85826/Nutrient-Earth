@@ -102,10 +102,20 @@ class _FixedUserAuthService implements AuthService {
   Future<void> resendOtp({required String email, OtpType type = OtpType.email, String? captchaToken}) => throw UnimplementedError();
 
   @override
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo}) => throw UnimplementedError();
+  Future<void> resetPasswordForEmail({
+    required String email,
+    String? redirectTo,
+    String? captchaToken,
+  }) =>
+      throw UnimplementedError();
 
   @override
-  Future<AuthResponse> signIn({required String email, required String password}) => throw UnimplementedError();
+  Future<AuthResponse> signIn({
+    required String email,
+    required String password,
+    String? captchaToken,
+  }) =>
+      throw UnimplementedError();
 
   @override
   Future<bool> signInWithGoogle({String? redirectTo}) => throw UnimplementedError();
@@ -117,7 +127,13 @@ class _FixedUserAuthService implements AuthService {
   Future<void> signOut() => throw UnimplementedError();
 
   @override
-  Future<AuthResponse> signUp({required String email, required String password, Map<String, dynamic>? data}) => throw UnimplementedError();
+  Future<AuthResponse> signUp({
+    required String email,
+    required String password,
+    Map<String, dynamic>? data,
+    String? captchaToken,
+  }) =>
+      throw UnimplementedError();
 
   @override
   Future<UserResponse> updatePassword({required String newPassword}) => throw UnimplementedError();

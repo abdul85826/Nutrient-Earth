@@ -93,7 +93,11 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
 
     _decisionCache[record.id] = record;
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        userId == currentUid) {
       try {
         await _supabase.from('decision_records').insert(record.toJson());
       } catch (e) {
@@ -103,6 +107,39 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
 
     return record;
   }
+
+  static const String _decisionColumns =
+      'id, trace_id, user_id, recommendation_id, user_objective, '
+      'context_snapshot_ref, personal_state_version, retrieved_evidence_refs, '
+      'applicable_safety_rules, dietary_constraints, relevant_preferences, '
+      'calculation_references, selected_recommendation, alternatives_considered, '
+      'confidence_score, uncertainty_disclosure, decision_policy_version, '
+      'model_execution_ref, final_delivered_output, created_at';
+
+  DecisionRecord _mapDecisionRow(Map<String, dynamic> d) => DecisionRecord(
+        id: d['id'] as String,
+        traceId: d['trace_id'] as String,
+        userId: d['user_id'] as String,
+        recommendationId: d['recommendation_id'] as String,
+        userObjective: d['user_objective'] as String,
+        contextSnapshotRef: (d['context_snapshot_ref'] as Map<String, dynamic>?) ?? {},
+        personalStateVersion: d['personal_state_version'] as String,
+        retrievedEvidenceRefs: List<String>.from(d['retrieved_evidence_refs'] ?? []),
+        applicableSafetyRules: List<String>.from(d['applicable_safety_rules'] ?? []),
+        dietaryConstraints: List<String>.from(d['dietary_constraints'] ?? []),
+        relevantPreferences: List<String>.from(d['relevant_preferences'] ?? []),
+        calculationReferences: (d['calculation_references'] as Map<String, dynamic>?) ?? {},
+        selectedRecommendation: (d['selected_recommendation'] as Map<String, dynamic>?) ?? {},
+        alternativesConsidered: ((d['alternatives_considered'] as List?) ?? [])
+            .map((a) => AlternativeConsidered.fromJson(a as Map<String, dynamic>))
+            .toList(),
+        confidenceScore: (d['confidence_score'] as num?)?.toDouble() ?? 1.0,
+        uncertaintyDisclosure: d['uncertainty_disclosure'] as String,
+        decisionPolicyVersion: d['decision_policy_version'] as String,
+        modelExecutionRef: d['model_execution_ref'] as String?,
+        finalDeliveredOutput: d['final_delivered_output'] as String,
+        createdAt: DateTime.parse(d['created_at'] as String),
+      );
 
   @override
   Future<DecisionRecord?> getDecisionRecord(String decisionId) async {
@@ -114,34 +151,11 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
       try {
         final data = await _supabase
             .from('decision_records')
-            .select()
+            .select(_decisionColumns)
             .eq('id', decisionId)
             .maybeSingle();
         if (data != null) {
-          final record = DecisionRecord(
-            id: data['id'] as String,
-            traceId: data['trace_id'] as String,
-            userId: data['user_id'] as String,
-            recommendationId: data['recommendation_id'] as String,
-            userObjective: data['user_objective'] as String,
-            contextSnapshotRef: (data['context_snapshot_ref'] as Map<String, dynamic>?) ?? {},
-            personalStateVersion: data['personal_state_version'] as String,
-            retrievedEvidenceRefs: List<String>.from(data['retrieved_evidence_refs'] ?? []),
-            applicableSafetyRules: List<String>.from(data['applicable_safety_rules'] ?? []),
-            dietaryConstraints: List<String>.from(data['dietary_constraints'] ?? []),
-            relevantPreferences: List<String>.from(data['relevant_preferences'] ?? []),
-            calculationReferences: (data['calculation_references'] as Map<String, dynamic>?) ?? {},
-            selectedRecommendation: (data['selected_recommendation'] as Map<String, dynamic>?) ?? {},
-            alternativesConsidered: ((data['alternatives_considered'] as List?) ?? [])
-                .map((a) => AlternativeConsidered.fromJson(a as Map<String, dynamic>))
-                .toList(),
-            confidenceScore: (data['confidence_score'] as num?)?.toDouble() ?? 1.0,
-            uncertaintyDisclosure: data['uncertainty_disclosure'] as String,
-            decisionPolicyVersion: data['decision_policy_version'] as String,
-            modelExecutionRef: data['model_execution_ref'] as String?,
-            finalDeliveredOutput: data['final_delivered_output'] as String,
-            createdAt: DateTime.parse(data['created_at'] as String),
-          );
+          final record = _mapDecisionRow(Map<String, dynamic>.from(data));
           _decisionCache[record.id] = record;
           return record;
         }
@@ -159,33 +173,13 @@ class DefaultDecisionTraceabilityService implements DecisionTraceabilityService 
       try {
         final data = await _supabase
             .from('decision_records')
-            .select()
+            .select(_decisionColumns)
             .eq('user_id', userId)
-            .order('created_at', ascending: false);
-        return (data as List).map((d) => DecisionRecord(
-          id: d['id'] as String,
-          traceId: d['trace_id'] as String,
-          userId: d['user_id'] as String,
-          recommendationId: d['recommendation_id'] as String,
-          userObjective: d['user_objective'] as String,
-          contextSnapshotRef: (d['context_snapshot_ref'] as Map<String, dynamic>?) ?? {},
-          personalStateVersion: d['personal_state_version'] as String,
-          retrievedEvidenceRefs: List<String>.from(d['retrieved_evidence_refs'] ?? []),
-          applicableSafetyRules: List<String>.from(d['applicable_safety_rules'] ?? []),
-          dietaryConstraints: List<String>.from(d['dietary_constraints'] ?? []),
-          relevantPreferences: List<String>.from(d['relevant_preferences'] ?? []),
-          calculationReferences: (d['calculation_references'] as Map<String, dynamic>?) ?? {},
-          selectedRecommendation: (d['selected_recommendation'] as Map<String, dynamic>?) ?? {},
-          alternativesConsidered: ((d['alternatives_considered'] as List?) ?? [])
-              .map((a) => AlternativeConsidered.fromJson(a as Map<String, dynamic>))
-              .toList(),
-          confidenceScore: (d['confidence_score'] as num?)?.toDouble() ?? 1.0,
-          uncertaintyDisclosure: d['uncertainty_disclosure'] as String,
-          decisionPolicyVersion: d['decision_policy_version'] as String,
-          modelExecutionRef: d['model_execution_ref'] as String?,
-          finalDeliveredOutput: d['final_delivered_output'] as String,
-          createdAt: DateTime.parse(d['created_at'] as String),
-        )).toList();
+            .order('created_at', ascending: false)
+            .limit(50);
+        return (data as List)
+            .map((d) => _mapDecisionRow(Map<String, dynamic>.from(d as Map)))
+            .toList();
       } catch (e) {
         debugPrint('[DecisionTraceabilityService] Supabase fetch decisions list error: $e');
       }

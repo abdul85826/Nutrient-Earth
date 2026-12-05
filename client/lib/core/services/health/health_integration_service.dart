@@ -581,9 +581,11 @@ class HealthIntegrationService {
       );
     }
 
-    // 6. Query existing external record IDs and fingerprints for deduplication within the window
-    final existingExternalIds = await _fetchExistingExternalIds(start);
-    final existingFingerprints = await _fetchExistingFingerprints(start);
+    // 6. Retrieve existing external IDs and fingerprints in a single indexed,
+    // deterministically ordered scan to eliminate duplicate table passes.
+    final dedupState = await _fetchExistingDeduplicationState(start);
+    final existingExternalIds = dedupState.externalIds;
+    final existingFingerprints = dedupState.fingerprints;
 
     // 7. Deduplicate incoming batch
     final uniqueRecords = _deduplicator.deduplicateBatch(
@@ -650,66 +652,43 @@ class HealthIntegrationService {
     );
   }
 
-  /// Retrieve existing external record IDs to prevent re-inserting duplicates.
-  Future<Set<String>> _fetchExistingExternalIds(DateTime start) async {
-    if (_supabaseClient == null) return {};
+  /// Retrieve existing external record IDs and content fingerprints in one
+  /// deterministically ordered paginated scan for deduplication within [start].
+  Future<({Set<String> externalIds, Set<String> fingerprints})>
+      _fetchExistingDeduplicationState(DateTime start) async {
+    if (_supabaseClient == null) {
+      return (externalIds: <String>{}, fingerprints: <String>{});
+    }
     try {
       final user = _supabaseClient.auth.currentUser;
-      if (user == null) return {};
+      if (user == null) {
+        return (externalIds: <String>{}, fingerprints: <String>{});
+      }
 
       final ids = <String>{};
+      final fingerprints = <String>{};
       const pageSize = 1000;
+      final startIso = start.toUtc().toIso8601String();
       int from = 0;
       bool hasMore = true;
 
       while (hasMore) {
         final res = await _supabaseClient
             .from('health_measurements')
-            .select('source_platform, external_record_id')
+            .select('id, source_platform, external_record_id, metadata')
             .eq('user_id', user.id)
-            .gte('recorded_at', start.toUtc().toIso8601String())
-            .not('external_record_id', 'is', null)
+            .gte('recorded_at', startIso)
+            .order('recorded_at', ascending: true)
+            .order('id', ascending: true)
             .range(from, from + pageSize - 1);
 
         final list = res as List;
         for (final row in list) {
           final platform = row['source_platform'] as String?;
           final extId = row['external_record_id'] as String?;
-          if (platform != null && extId != null) {
+          if (platform != null && extId != null && extId.isNotEmpty) {
             ids.add('$platform:$extId');
           }
-        }
-        hasMore = list.length == pageSize;
-        from += pageSize;
-      }
-      return ids;
-    } catch (_) {
-      return {};
-    }
-  }
-
-  /// Retrieve existing fingerprints for temporal content deduplication within window.
-  Future<Set<String>> _fetchExistingFingerprints(DateTime start) async {
-    if (_supabaseClient == null) return {};
-    try {
-      final user = _supabaseClient.auth.currentUser;
-      if (user == null) return {};
-
-      final fingerprints = <String>{};
-      const pageSize = 1000;
-      int from = 0;
-      bool hasMore = true;
-
-      while (hasMore) {
-        final res = await _supabaseClient
-            .from('health_measurements')
-            .select('metadata')
-            .eq('user_id', user.id)
-            .gte('recorded_at', start.toUtc().toIso8601String())
-            .range(from, from + pageSize - 1);
-
-        final list = res as List;
-        for (final row in list) {
           final meta = row['metadata'];
           if (meta is Map<String, dynamic>) {
             final fp = meta['fingerprint'] as String?;
@@ -721,9 +700,9 @@ class HealthIntegrationService {
         hasMore = list.length == pageSize;
         from += pageSize;
       }
-      return fingerprints;
+      return (externalIds: ids, fingerprints: fingerprints);
     } catch (_) {
-      return {};
+      return (externalIds: <String>{}, fingerprints: <String>{});
     }
   }
 

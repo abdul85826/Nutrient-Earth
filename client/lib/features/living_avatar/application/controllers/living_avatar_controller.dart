@@ -49,6 +49,7 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
     String? timezoneId,
   })  : _userProfile = profile,
         _latestTelemetry = telemetry,
+        _customAppearance = _buildSavedAppearance(profile),
         _latitude = latitude ?? 37.7749,
         _longitude = longitude ?? -122.4194,
         _timezoneId = timezoneId ?? 'America/Los_Angeles',
@@ -64,6 +65,7 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
     String timezoneId,
   ) {
     final identity = _buildIdentity(profile);
+    final savedAppearance = _buildSavedAppearance(profile);
     final weather = telemetry != null
         ? WeatherStateAdapter.fromTelemetry(
             temperatureCelsius: telemetry.temperatureCelsius,
@@ -74,6 +76,7 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
 
     return AvatarStateResolver.resolve(
       identity: identity,
+      requestedAppearance: savedAppearance,
       timeUtc: DateTime.now().toUtc(),
       latitude: latitude,
       longitude: longitude,
@@ -81,6 +84,7 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
       weather: weather,
       culturalPreference: CulturalPresentationPreference.neutralNature,
       hasAvatar: profile?.hasAvatar ?? false,
+      preserveCustomSelections: savedAppearance != null,
     );
   }
 
@@ -115,6 +119,7 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
       weather: weather,
       culturalPreference: _culturalPreference,
       hasAvatar: _userProfile?.hasAvatar ?? state.hasAvatar,
+      preserveCustomSelections: _customAppearance != null,
     );
 
     state = nextScene;
@@ -177,22 +182,94 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
     recalculateWorldState();
   }
 
+  /// Applies a full customized identity + appearance in one atomic update
+  void applyCustomizedAvatar({
+    required AvatarIdentity identity,
+    required AvatarAppearance appearance,
+  }) {
+    _customAppearance = appearance;
+    final weather = _latestTelemetry != null
+        ? WeatherStateAdapter.fromTelemetry(
+            temperatureCelsius: _latestTelemetry!.temperatureCelsius,
+            weatherCondition: _latestTelemetry!.weatherCondition,
+            aqi: _latestTelemetry!.aqi.toDouble(),
+          )
+        : AmbientWeatherState.neutralFallback();
+    state = AvatarStateResolver.resolve(
+      identity: identity,
+      requestedAppearance: appearance,
+      timeUtc: DateTime.now().toUtc(),
+      latitude: _latitude,
+      longitude: _longitude,
+      timezoneId: _timezoneId,
+      weather: weather,
+      culturalPreference: _culturalPreference,
+      hasAvatar: true,
+      preserveCustomSelections: true,
+    );
+  }
+
+  static Map<String, dynamic> _extractSection(
+    Map<String, dynamic> config,
+    String sectionKey,
+  ) {
+    final nested = config[sectionKey];
+    if (nested is Map) {
+      return Map<String, dynamic>.from(nested);
+    }
+    return config;
+  }
+
+  static AvatarAppearance? _buildSavedAppearance(UserProfileContext? profile) {
+    final raw = profile?.avatarConfig ?? const <String, dynamic>{};
+    if (raw.isEmpty) return null;
+    final hasAppearanceKeys = raw['appearance'] is Map ||
+        raw.containsKey('clothing') ||
+        raw.containsKey('outerwear') ||
+        raw.containsKey('accessory') ||
+        raw.containsKey('headwear') ||
+        raw.containsKey('left_hand_attachment') ||
+        raw.containsKey('right_hand_attachment');
+    if (!hasAppearanceKeys) return null;
+    return AvatarAppearance.fromJson(_extractSection(raw, 'appearance'));
+  }
+
   /// Helper to convert UserProfileContext into immutable AvatarIdentity
   static AvatarIdentity _buildIdentity(UserProfileContext? profile) {
-    final hex = profile?.skinTone ?? '#E0AC69';
+    final config = profile?.avatarConfig ?? const <String, dynamic>{};
+    final identityMap = _extractSection(config, 'identity');
+    final hex = profile?.skinTone ??
+        identityMap['skin_tone_hex'] as String? ??
+        '#E0AC69';
     final name = (profile?.displayName.isNotEmpty == true)
         ? profile!.displayName
-        : 'Companion';
+        : (identityMap['name'] as String? ?? 'Companion');
 
-    // Parse additional avatarConfig if present
-    final config = profile?.avatarConfig ?? const {};
-    final faceGeoName = config['face_geometry'] as String?;
+    final faceGeoName = identityMap['face_geometry'] as String?;
     final faceGeometry = FaceGeometryType.values.firstWhere(
       (e) => e.name == faceGeoName,
       orElse: () => FaceGeometryType.oval,
     );
 
-    final hairName = config['hair_identity'] as String?;
+    final eyeName = identityMap['eye_shape'] as String?;
+    final eyeShape = EyeShapeType.values.firstWhere(
+      (e) => e.name == eyeName,
+      orElse: () => EyeShapeType.almond,
+    );
+
+    final noseName = identityMap['nose_shape'] as String?;
+    final noseShape = NoseShapeType.values.firstWhere(
+      (e) => e.name == noseName,
+      orElse: () => NoseShapeType.straight,
+    );
+
+    final mouthName = identityMap['mouth_shape'] as String?;
+    final mouthShape = MouthShapeType.values.firstWhere(
+      (e) => e.name == mouthName,
+      orElse: () => MouthShapeType.neutral,
+    );
+
+    final hairName = identityMap['hair_identity'] as String?;
     final hairIdentity = HairstyleIdentity.values.firstWhere(
       (e) => e.name == hairName,
       orElse: () => HairstyleIdentity.wavyMedium,
@@ -203,9 +280,12 @@ class LivingAvatarController extends StateNotifier<AvatarSceneState> {
       name: name,
       skinToneHex: hex,
       faceGeometry: faceGeometry,
+      eyeShape: eyeShape,
+      noseShape: noseShape,
+      mouthShape: mouthShape,
       hairIdentity: hairIdentity,
-      eyeColorHex: config['eye_color_hex'] as String? ?? '#2C1E14',
-      hairColorHex: config['hair_color_hex'] as String? ?? '#1B1C19',
+      eyeColorHex: identityMap['eye_color_hex'] as String? ?? '#2C1E14',
+      hairColorHex: identityMap['hair_color_hex'] as String? ?? '#1B1C19',
     );
   }
 

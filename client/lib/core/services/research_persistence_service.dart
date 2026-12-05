@@ -153,6 +153,15 @@ class ResearchPersistenceService {
     }
   }
 
+  static const String _conversationMetaColumns =
+      'id, user_id, title, project_id, categories, is_category_manual, '
+      'is_title_manual, context_summary, last_message_preview, is_pinned, '
+      'is_archived, created_at, updated_at, last_activity_at';
+  static const String _messageColumns =
+      'id, conversation_id, user_id, is_user, content, sources, '
+      'evidence_quality, uncertainty, practical_next_steps, '
+      'missing_information_questions, attached_report_id, metadata, created_at';
+
   /// Loads metadata for a single conversation owned by the authenticated user.
   Future<Map<String, dynamic>?> loadConversationMetadata(String conversationId) async {
     final client = _client;
@@ -163,7 +172,7 @@ class ResearchPersistenceService {
     try {
       final data = await client
           .from('ai_conversations')
-          .select()
+          .select(_conversationMetaColumns)
           .eq('id', conversationId)
           .eq('user_id', user.id)
           .maybeSingle();
@@ -249,7 +258,10 @@ class ResearchPersistenceService {
   }
 
   /// Loads messages for an active conversation owned by the authenticated user.
-  Future<List<Map<String, dynamic>>> loadConversationMessages(String conversationId) async {
+  Future<List<Map<String, dynamic>>> loadConversationMessages(
+    String conversationId, {
+    int limit = 200,
+  }) async {
     final client = _client;
     if (client == null) return const [];
 
@@ -259,10 +271,11 @@ class ResearchPersistenceService {
     try {
       final data = await client
           .from('ai_messages')
-          .select()
+          .select(_messageColumns)
           .eq('conversation_id', conversationId)
           .eq('user_id', user.id)
-          .order('created_at', ascending: true);
+          .order('created_at', ascending: true)
+          .limit(limit.clamp(1, 500));
 
       return List<Map<String, dynamic>>.from(data);
     } catch (_) {

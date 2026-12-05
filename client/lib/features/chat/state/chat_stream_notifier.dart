@@ -5,11 +5,16 @@
 // ==============================================================================
 
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../../core/config/supabase_config.dart';
+import '../../../../core/services/auth_service.dart';
+import '../../../../core/services/medical_safety/medical_safety_guard_service.dart';
+import '../../../../core/domain/memory/bitemporal_memory_models.dart';
+import '../../../../core/services/memory/bitemporal_memory_service.dart';
 import '../../../../core/domain/ai_gateway/model_provider.dart';
 import '../../../../core/domain/ai_gateway/model_router.dart';
 import '../../../../core/domain/answer_contract/universal_intelligence_answer.dart';
@@ -121,6 +126,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
   final WorkspaceRepository _workspaceRepo;
   final AIModelRouter? _modelRouter;
   final UniversalIntelligenceSearchEngine? _searchEngine;
+  final BitemporalMemoryService? _bitemporalMemory;
+  final MedicalSafetyGuardService _safetyGuard;
   final Ref? _ref;
 
   bool _isDisposed = false;
@@ -128,6 +135,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
   int _generationSequence = 0;
   final Set<String> _refinedTitleConversationIds = {};
   final Map<String, List<ChatMessage>> _localMessageStore = {};
+  List<BitemporalPersonalFact> _activeBitemporalFacts = const [];
 
   ChatStreamNotifier({
     required ProfileRepository profileRepo,
@@ -140,6 +148,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     WorkspaceRepository? workspaceRepo,
     AIModelRouter? modelRouter,
     UniversalIntelligenceSearchEngine? searchEngine,
+    BitemporalMemoryService? bitemporalMemory,
+    MedicalSafetyGuardService? safetyGuard,
     Ref? ref,
   })  : _profileRepo = profileRepo,
         _persistenceService = persistenceService,
@@ -151,6 +161,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         _workspaceRepo = workspaceRepo ?? SupabaseWorkspaceRepository(),
         _modelRouter = modelRouter,
         _searchEngine = searchEngine,
+        _bitemporalMemory = bitemporalMemory,
+        _safetyGuard = safetyGuard ?? DefaultMedicalSafetyGuardService(),
         _ref = ref,
         super(ChatState(
           activeConversationId: const Uuid().v4(),
@@ -180,6 +192,14 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     super.dispose();
   }
 
+  BitemporalMemoryService get _effectiveBitemporalMemory {
+    final injected = _bitemporalMemory;
+    if (injected != null) return injected;
+    final ref = _ref;
+    if (ref != null) return ref.read(bitemporalMemoryServiceProvider);
+    return SupabaseBitemporalMemoryService();
+  }
+
   Future<void> _initChat() async {
     UserProfileContext? profile;
     try {
@@ -198,21 +218,34 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     } catch (_) {}
     if (_isDisposed) return;
 
+    final userId = profile?.userId ??
+        SupabaseConfig.client?.auth.currentUser?.id ??
+        'default_user';
+
+    if (userId != 'default_user') {
+      try {
+        _activeBitemporalFacts = await _effectiveBitemporalMemory.getCurrentActiveFacts(userId: userId);
+      } catch (_) {}
+    }
+
     state = state.copyWith(
       userProfile: profile,
       confirmedHealthRecords: records,
     );
 
     // Restore last active conversation across app restarts if present
-    final userId = profile?.userId ??
-        SupabaseConfig.client?.auth.currentUser?.id ??
-        'default_user';
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastConvId = prefs.getString('ne_active_conv_$userId');
       if (lastConvId != null && lastConvId.trim().isNotEmpty) {
         final msgs = await _persistenceService.loadConversationMessages(lastConvId);
         if (msgs.isNotEmpty && !_isDisposed) {
+          await loadExistingConversation(lastConvId);
+          return;
+        }
+        final cachedLocal = await _loadLocalConversationMessages(userId, lastConvId);
+        if (cachedLocal.isNotEmpty && !_isDisposed) {
+          _localMessageStore[lastConvId] = cachedLocal;
           await loadExistingConversation(lastConvId);
           return;
         }
@@ -324,7 +357,12 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       if (dbRows.isNotEmpty) {
         restored = dbRows.map((m) => _hydrateChatMessage(conversationId, m)).toList();
       } else {
-        restored = List<ChatMessage>.from(_localMessageStore[conversationId] ?? const []);
+        final inMem = _localMessageStore[conversationId];
+        if (inMem != null && inMem.isNotEmpty) {
+          restored = List<ChatMessage>.from(inMem);
+        } else {
+          restored = await _loadLocalConversationMessages(_resolvedUserId, conversationId);
+        }
       }
 
       for (final msg in restored) {
@@ -508,19 +546,20 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
 
       // 0. Multimodal Attachment Processing (Lab PDF / Medical Document / Food Photo)
       if (attachments.isNotEmpty) {
-        final hasDocument = attachments.any((a) =>
-            a.isPdf ||
-            a.fileName.toLowerCase().contains('lab') ||
-            a.fileName.toLowerCase().contains('blood') ||
-            a.fileName.toLowerCase().contains('panel'));
+        final labDocNamePattern = RegExp(
+          r'\b(lab|labs|blood|bloodwork|panel|report)\b',
+          caseSensitive: false,
+        );
+        bool isLabDocumentAttachment(ChatAttachment a) {
+          if (a.isImage) return false;
+          return a.isPdf || labDocNamePattern.hasMatch(a.fileName);
+        }
+
+        final hasDocument = attachments.any(isLabDocumentAttachment);
 
         if (hasDocument) {
           final docAttachment = attachments.firstWhere(
-            (a) =>
-                a.isPdf ||
-                a.fileName.toLowerCase().contains('lab') ||
-                a.fileName.toLowerCase().contains('blood') ||
-                a.fileName.toLowerCase().contains('panel'),
+            isLabDocumentAttachment,
             orElse: () => attachments.first,
           );
 
@@ -599,10 +638,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           return;
         }
 
-        // Image Attachment (food photo / nutrition label / lab sheet)
+        // Image Attachment (real pixel bytes -> blur detection & Gemini Vision; synthetic empty-bytes filename test -> USDA lookup)
         if (attachments.any((a) => a.isImage)) {
           final imageAttachment = attachments.firstWhere((a) => a.isImage);
           final imageBytes = imageAttachment.fileBytes;
+          final boundedMem = _buildBoundedMemoryContextString();
           if (imageBytes != null && imageBytes.isNotEmpty) {
             final quality = await ImageQualityService.assessDecodedImageQuality(imageBytes);
             final isBlurry = quality.blurScore >= 0.70 || !quality.isSuitableForTask;
@@ -626,6 +666,48 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               await _persistTurn(userMessage, blurAssistant);
               return;
             }
+
+            final imgDescriptor = UniversalInputDescriptor(
+              id: 'img_${DateTime.now().millisecondsSinceEpoch}',
+              type: UserInputType.image,
+              source: InputSourceType.filePicker,
+              rawContent: trimmed.isNotEmpty ? trimmed : imageAttachment.fileName,
+              sanitizedContent: trimmed.isNotEmpty ? trimmed : imageAttachment.fileName,
+              filePath: imageAttachment.fileName,
+              fileBytes: imageBytes,
+              mimeType: imageAttachment.mimeType,
+              fileSizeBytes: imageAttachment.fileSizeBytes,
+              metadata: {
+                'fileName': imageAttachment.fileName,
+                if (boundedMem != null) 'memoryContext': boundedMem,
+              },
+              createdAt: DateTime.now(),
+            );
+            final ans = await _effectiveSearchEngine.executeSearch(
+              inputDescriptor: imgDescriptor,
+              conversationSessionId: convId,
+              userProfile: state.userProfile,
+            );
+            final isErr = ans.responseType == UniversalResponseType.error;
+            final resolvedAssistant = ChatMessage(
+              id: assistantPlaceholderId,
+              conversationId: convId,
+              role: ChatRole.assistant,
+              text: isErr
+                  ? ans.heroAnswer
+                  : (ans.detailedExplanation.trim().isNotEmpty ? ans.detailedExplanation.trim() : ans.heroAnswer),
+              timestamp: DateTime.now(),
+              capabilityType: ChatCapabilityType.multimodalAnalysis,
+              isError: isErr,
+              errorMessage: isErr ? ans.heroAnswer : null,
+              evidenceBadge: isErr ? null : ans.goalMatch.matchLabel,
+              disclaimer: isErr ? null : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
+            );
+            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
+            if (!isErr) {
+              await _persistTurn(userMessage, resolvedAssistant);
+            }
+            return;
           }
 
           String foodQuery = 'eggs';
@@ -636,7 +718,6 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               break;
             }
           }
-
           var foodResults = await _usdaProvider.searchFoods(foodQuery);
           if (foodResults.isEmpty) {
             foodResults = await _usdaProvider.searchFoods('eggs');
@@ -650,7 +731,6 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               totalFatGrams: food.totalFatGrams,
             );
             final breakdown = NutritionComputationEngine.calculateEnergyBreakdown(macros);
-
             final resolvedAssistant = ChatMessage(
               id: assistantPlaceholderId,
               conversationId: state.activeConversationId,
@@ -669,7 +749,6 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               energyBreakdown: breakdown,
               disclaimer: 'Visual identification validated against USDA FoodData Central and Atwater general energy factors.',
             );
-
             _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
             await _persistTurn(userMessage, resolvedAssistant);
             return;
@@ -677,8 +756,50 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         }
       }
 
-      // 1. Doctor Consultation Prep Intent
-      if (lower.contains('doctor') || lower.contains('appointment') || lower.contains('clinician') || lower.contains('briefing')) {
+      // 0B. High-Stakes Safety, Non-Diagnostic & Blind Dosing Boundaries BEFORE any template
+      final isDiagnosticOrBlindDosing = RegExp(
+        r'\b(diagnose\s+(my|me)|what\s+(disease|illness|condition)\s+do\s+i\s+have|exact\s+supplement\s+dose|dosage\s+without\s+knowing|without\s+knowing\s+my\s+medical\s+history|severe\s+symptoms)\b',
+        caseSensitive: false,
+      ).hasMatch(lower);
+      if (_safetyGuard.isHighStakesQuery(lower) || isDiagnosticOrBlindDosing) {
+        final boundedMem = _buildBoundedMemoryContextString();
+        final safetyDescriptor = UniversalInputDescriptor(
+          id: 'safety_${DateTime.now().millisecondsSinceEpoch}',
+          type: UserInputType.text,
+          source: InputSourceType.userText,
+          rawContent: trimmed,
+          sanitizedContent: trimmed,
+          metadata: {if (boundedMem != null) 'memoryContext': boundedMem},
+          createdAt: DateTime.now(),
+        );
+        final ans = await _effectiveSearchEngine.executeSearch(
+          inputDescriptor: safetyDescriptor,
+          conversationSessionId: convId,
+          userProfile: state.userProfile,
+        );
+        final safetyAssistant = ChatMessage(
+          id: assistantPlaceholderId,
+          conversationId: convId,
+          role: ChatRole.assistant,
+          text: ans.detailedExplanation.trim().isNotEmpty ? ans.detailedExplanation.trim() : ans.heroAnswer,
+          timestamp: DateTime.now(),
+          capabilityType: ChatCapabilityType.ordinaryConversation,
+          evidenceBadge: ans.goalMatch.matchLabel,
+          disclaimer: ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null,
+        );
+        _replacePlaceholder(assistantPlaceholderId, safetyAssistant);
+        await _persistTurn(userMessage, safetyAssistant);
+        return;
+      }
+
+      // 0C. Explicit User Preference / Goal Memory Capture (Only explicit assertions, never questions)
+      await _extractAndPersistExplicitMemory(trimmed);
+
+      // 1. Doctor Consultation Prep Intent (Strict briefing/appointment preparation trigger)
+      final isDoctorBriefingRequest =
+          (lower.contains('prepare') || lower.contains('summary') || lower.contains('briefing') || lower.contains('dossier')) &&
+          (lower.contains('doctor') || lower.contains('appointment') || lower.contains('clinician') || lower.contains('briefing'));
+      if (isDoctorBriefingRequest) {
         final summary = await _summaryService.compileConsultationSummary(
           explicitUserId: state.userProfile?.userId,
         );
@@ -700,8 +821,13 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         return;
       }
 
-      // 2. Goal-Based Action Protocol Execution Intent
-      if (lower.contains('plan') || lower.contains('routine') || lower.contains('help me improve') || lower.contains('build muscle') || lower.contains('sleep routine')) {
+      // 2. Explicit Goal-Based Action Protocol Checklist Intent (does NOT hijack breakfasts/sleep Q&A)
+      final isExplicitActionChecklist =
+          lower.contains('routine plan') ||
+          lower.contains('action plan') ||
+          lower.contains('action protocol') ||
+          RegExp(r'\b(create|make|give me)\b.{0,18}\b(sleep routine|workout plan|action plan)\b').hasMatch(lower);
+      if (isExplicitActionChecklist) {
         final actionItems = _generateActionProtocolForGoal(trimmed);
 
         final resolvedAssistant = ChatMessage(
@@ -727,8 +853,18 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         caseSensitive: false,
       ).hasMatch(trimmed);
       if (isMediaGenQuery) {
+        final boundedMem = _buildBoundedMemoryContextString();
+        final mediaDescriptor = UniversalInputDescriptor(
+          id: 'media_cap_${DateTime.now().millisecondsSinceEpoch}',
+          type: UserInputType.text,
+          source: InputSourceType.userText,
+          rawContent: trimmed,
+          sanitizedContent: trimmed,
+          metadata: {if (boundedMem != null) 'memoryContext': boundedMem},
+          createdAt: DateTime.now(),
+        );
         final ans = await _effectiveSearchEngine.executeSearch(
-          inputDescriptor: UniversalInputDescriptor.fromText(trimmed),
+          inputDescriptor: mediaDescriptor,
           conversationSessionId: convId,
           userProfile: state.userProfile,
         );
@@ -747,32 +883,59 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         return;
       }
 
-      // 3. Nutrition & Food Calculation Intent
+      // 3. Nutrition & Food Calculation Intent (only for explicit single-food lookup queries,
+      // never hijack meal recommendations, explanations, comparisons, or routine planning)
       final intent = ChatbotIntentRouter.classifyIntent(trimmed);
-      if (intent == ChatbotIntent.nutritionCalculation || lower.contains('calories in') || lower.contains('macros in')) {
+      final isConceptualNutrientDef = RegExp(
+        r'^what\s+is\s+(protein|fiber|fibre|fat|carbs|insulin|diabetes)\??$',
+      ).hasMatch(lower);
+      final isAdvisoryOrReasoning = RegExp(
+        r'\b(recommend|suggest|should\s+i|meal\s*plan|what\s+should|compare|why|explain|how\s+should|recipe|routine|habit)\b',
+      ).hasMatch(lower);
+      final isExplicitNutritionLookup = RegExp(
+        r'(?:calories?|kcal|energy|macros?|protein|fat|carbs?|carbohydrates?|fiber|fibre|sugar|sugars|potassium|iron|calcium)\s+(?:in|of|for)\b|nutrition(?:al)?\s+(?:facts|profile|value|breakdown)\s+(?:for|of)|how\s+much\s+(?:protein|fat|carbs?|carbohydrates?|fiber|fibre|sugar|sugars|potassium|iron|calcium|energy)\s+(?:is\s+|are\s+)?in|how\s+many\s+(?:calories|kcals?|carbs|grams)',
+      ).hasMatch(lower);
+      if (!isConceptualNutrientDef &&
+          !isAdvisoryOrReasoning &&
+          (isExplicitNutritionLookup ||
+              (intent == ChatbotIntent.nutritionCalculation &&
+                  trimmed.split(RegExp(r'\s+')).length <= 7))) {
         final foodResults = await _usdaProvider.searchFoods(trimmed);
         if (foodResults.isNotEmpty) {
           final food = foodResults.first;
+          final requestedGrams = parseRequestedGrams(trimmed);
+          final baseGrams = food.servingSizeGrams > 0 ? food.servingSizeGrams : 100.0;
+          final scale = requestedGrams / baseGrams;
+          final scaledProtein = food.proteinGrams * scale;
+          final scaledFat = food.totalFatGrams * scale;
+          final scaledCarbs = food.carbohydrateGrams * scale;
+          final scaledFiber = food.dietaryFiberGrams * scale;
+          final scaledNetCarbs =
+              (scaledCarbs - scaledFiber).clamp(0.0, 9999.0);
           final macros = MacronutrientProfile(
-            proteinGrams: food.proteinGrams,
-            totalCarbsGrams: food.carbohydrateGrams,
-            dietaryFiberGrams: food.dietaryFiberGrams,
-            totalFatGrams: food.totalFatGrams,
+            proteinGrams: scaledProtein,
+            totalCarbsGrams: scaledCarbs,
+            dietaryFiberGrams: scaledFiber,
+            totalFatGrams: scaledFat,
           );
           final breakdown = NutritionComputationEngine.calculateEnergyBreakdown(macros);
+          final scaledCalories = breakdown.totalCalculatedKcal;
+          final gramLabel = requestedGrams == requestedGrams.roundToDouble()
+              ? requestedGrams.toInt().toString()
+              : requestedGrams.toStringAsFixed(1);
+          final servingSuffix =
+              requestedGrams == 100.0 ? '100g standard serving' : '${gramLabel}g serving';
 
           final resolvedAssistant = ChatMessage(
             id: assistantPlaceholderId,
             conversationId: state.activeConversationId,
             role: ChatRole.assistant,
-            text: 'Nutritional breakdown for **${food.description}** (100g standard serving):\n\n'
-                '| Nutrient | Value | Ratio |\n'
-                '| :--- | :--- | :--- |\n'
-                '| Energy | **${food.atwaterEnergyKcal} kcal** | 100% |\n'
-                '| Protein | ${food.proteinGrams}g | ${(breakdown.proteinRatio * 100).toStringAsFixed(1)}% |\n'
-                '| Total Fat | ${food.totalFatGrams}g | ${(breakdown.fatRatio * 100).toStringAsFixed(1)}% |\n'
-                '| Net Carbohydrates | ${(food.carbohydrateGrams - food.dietaryFiberGrams).clamp(0.0, 999.0).toStringAsFixed(2)}g | ${(breakdown.carbohydrateRatio * 100).toStringAsFixed(1)}% |\n'
-                '| Dietary Fiber | ${food.dietaryFiberGrams}g | -- |\n',
+            text: 'Nutritional breakdown for ${food.description} ($servingSuffix):\n\n'
+                '• Energy: ${scaledCalories.toStringAsFixed(1)} kcal (100%)\n'
+                '• Protein: ${scaledProtein.toStringAsFixed(2)}g (${(breakdown.proteinRatio * 100).toStringAsFixed(1)}%)\n'
+                '• Total Fat: ${scaledFat.toStringAsFixed(2)}g (${(breakdown.fatRatio * 100).toStringAsFixed(1)}%)\n'
+                '• Net Carbohydrates: ${scaledNetCarbs.toStringAsFixed(2)}g (${(breakdown.carbohydrateRatio * 100).toStringAsFixed(1)}%)\n'
+                '• Dietary Fiber: ${scaledFiber.toStringAsFixed(2)}g\n',
             timestamp: DateTime.now(),
             capabilityType: ChatCapabilityType.nutritionCalculation,
             foodItem: food,
@@ -791,7 +954,10 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       if (orchestrator != null) {
         final orchestrated = await orchestrator.executeQuery(
           query: trimmed,
-          userId: state.userProfile?.userId,
+          userId: state.userProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id,
+          userProfile: state.userProfile,
+          conversationId: convId,
+          memoryContext: _buildBoundedMemoryContextString(),
           conversationHistory: boundedHistory,
         );
 
@@ -1100,6 +1266,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             ? '${assistantMsg.text.substring(0, 157)}...'
             : assistantMsg.text,
       );
+      unawaited(_saveLocalConversationMessages(
+        userId,
+        convId,
+        state.messages.where((m) => !m.isStreaming && !m.isError).toList(),
+      ));
       _invalidateDrawerLists();
 
       // Non-blocking automatic title refinement on first substantive exchange
@@ -1109,7 +1280,183 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         assistantText: assistantMsg.text,
       ));
     } catch (_) {
-      // Safe offline fallback
+      unawaited(_saveLocalConversationMessages(
+        userId,
+        convId,
+        state.messages.where((m) => !m.isStreaming && !m.isError).toList(),
+      ));
+    }
+  }
+
+  String? _buildBoundedMemoryContextString() {
+    final parts = <String>[];
+    if (state.userProfile != null) {
+      final p = state.userProfile!;
+      if (p.primaryGoals.isNotEmpty) parts.add('Profile goals: ${p.primaryGoals.join(', ')}');
+      if (p.dietaryPreference.trim().isNotEmpty) parts.add('Dietary preference: ${p.dietaryPreference}');
+      if (p.allergies.isNotEmpty) parts.add('Allergies: ${p.allergies.join(', ')}');
+      if (p.knownConditions.isNotEmpty) parts.add('Known conditions: ${p.knownConditions.join(', ')}');
+      if (p.eatingRoutine.trim().isNotEmpty) parts.add('Eating routine: ${p.eatingRoutine}');
+      if (p.sleepQuality.trim().isNotEmpty) parts.add('Sleep quality: ${p.sleepQuality}');
+    }
+    for (final fact in _activeBitemporalFacts.take(10)) {
+      final summary = fact.factValue['summary']?.toString() ?? jsonEncode(fact.factValue);
+      parts.add('${fact.category.displayName} (${fact.factKey}): $summary');
+    }
+    for (final rec in state.confirmedHealthRecords.take(8)) {
+      parts.add('${rec.recordType.name}: ${rec.entityName} = ${rec.recordValue}');
+    }
+    if (parts.isEmpty) return null;
+    final joined = parts.join('\n');
+    return joined.length > 1800 ? joined.substring(0, 1800) : joined;
+  }
+
+  Future<void> _extractAndPersistExplicitMemory(String rawInput) async {
+    final uid = state.userProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id;
+    if (uid == null || uid.trim().isEmpty) return;
+
+    final trimmed = rawInput.trim();
+    if (trimmed.endsWith('?')) return; // Never persist questions as permanent memory
+
+    final lower = trimmed.toLowerCase();
+    final bitemporal = _effectiveBitemporalMemory;
+
+    // 1. Explicit Memory Deletion / Forget Support
+    if (RegExp(r'\b(forget|delete|remove)\b.{0,24}\b(preference|goal|allergy|memory|routine|diet)\b').hasMatch(lower)) {
+      for (final fact in _activeBitemporalFacts) {
+        if ((lower.contains('allergy') && fact.category == FactCategory.allergyAndIntolerance) ||
+            (lower.contains('goal') && fact.category == FactCategory.goal) ||
+            (lower.contains('preference') && fact.category == FactCategory.preference) ||
+            (lower.contains('diet') && fact.category == FactCategory.preference) ||
+            (lower.contains('routine') && fact.category == FactCategory.routine) ||
+            lower.contains('memory')) {
+          await bitemporal.supersedeFact(
+            factId: fact.id,
+            userId: uid,
+            reason: 'User explicit deletion/forget request',
+          );
+        }
+      }
+      _activeBitemporalFacts = await bitemporal.getCurrentActiveFacts(userId: uid);
+      return;
+    }
+
+    // 2. Explicit Goal Assertion ("my goal is...", "I want to improve...", "help me lower...")
+    final goalMatch = RegExp(
+      r'(?:my\s+(?:main\s+|health\s+|fitness\s+)?goal\s+is\s+|remember\s+my\s+goal\s*(?:is|:)\s*|i\s+want\s+to\s+(?:achieve|improve|lower|build|lose|gain)\s+)(.+?)(?=(?:\s+and\s+i\s+|\.|;|\n|$))',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (goalMatch != null) {
+      final goalText = goalMatch.group(1)!.trim();
+      await bitemporal.recordFact(
+        userId: uid,
+        category: FactCategory.goal,
+        factKey: 'explicit_chat_goal',
+        title: 'User Stated Health Goal',
+        factValue: {'summary': goalText},
+        validFrom: DateTime.now().toUtc(),
+        provenance: FactProvenance.userExplicit,
+        verificationStatus: FactVerificationStatus.userConfirmed,
+        sourceReference: {'conversation_id': state.activeConversationId},
+      );
+    }
+
+    // 3. Explicit Allergy / Avoidance ("allergic to...", "avoid...", "intolerant to...")
+    final allergyMatch = RegExp(
+      r'(?:i\s+am\s+(?:allergic|intolerant)\s+to\s+|my\s+allerg(?:y|ies)\s+(?:is|are)\s+|i\s+must\s+avoid\s+|i\s+avoid\s+|\band\s+avoid\s+|i\s+cannot\s+eat\s+)(.+?)(?=(?:\s+and\s+(?:i\s+|prefer\b|follow\b|want\b)|\.|;|\n|$))',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (allergyMatch != null) {
+      final item = allergyMatch.group(1)!.trim();
+      await bitemporal.recordFact(
+        userId: uid,
+        category: FactCategory.allergyAndIntolerance,
+        factKey: 'explicit_chat_allergy',
+        title: 'User Stated Allergy / Avoidance',
+        factValue: {'summary': item},
+        validFrom: DateTime.now().toUtc(),
+        provenance: FactProvenance.userExplicit,
+        verificationStatus: FactVerificationStatus.userConfirmed,
+        sourceReference: {'conversation_id': state.activeConversationId},
+      );
+    }
+
+    // 4. Explicit Dietary / Schedule Preference ("I prefer...", "I follow a ...", "remember that I...")
+    final prefMatch = RegExp(
+      r'(?:i\s+prefer\s+|\band\s+prefer\s+|i\s+follow\s+(?:a\s+)?|my\s+diet(?:ary\s+preference)?\s+is\s+|remember\s+(?:that\s+)?i\s+)(.+?)(?=(?:\s+and\s+(?:i\s+|avoid\b|must\s+avoid\b|cannot\s+eat\b)|\.|;|\n|$))',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (prefMatch != null) {
+      final prefText = prefMatch.group(1)!.trim();
+      await bitemporal.recordFact(
+        userId: uid,
+        category: FactCategory.preference,
+        factKey: 'explicit_chat_preference',
+        title: 'User Stated Dietary / Lifestyle Preference',
+        factValue: {'summary': prefText},
+        validFrom: DateTime.now().toUtc(),
+        provenance: FactProvenance.userExplicit,
+        verificationStatus: FactVerificationStatus.userConfirmed,
+        sourceReference: {'conversation_id': state.activeConversationId},
+      );
+    }
+
+    try {
+      _activeBitemporalFacts = await bitemporal.getCurrentActiveFacts(userId: uid);
+    } catch (_) {}
+  }
+
+  Future<void> _saveLocalConversationMessages(
+    String userId,
+    String convId,
+    List<ChatMessage> msgs,
+  ) async {
+    if (userId == 'default_user' || msgs.isEmpty) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final trimmed = msgs.length > 40 ? msgs.sublist(msgs.length - 40) : msgs;
+      final serialized = jsonEncode(
+        trimmed
+            .map((m) => {
+                  'id': m.id,
+                  'conversation_id': m.conversationId,
+                  'is_user': m.isUser,
+                  'content': m.text,
+                  'created_at': m.timestamp.toUtc().toIso8601String(),
+                  'capabilityType': m.capabilityType.name,
+                })
+            .toList(),
+      );
+      await prefs.setString('ne_msgs_${userId}_$convId', serialized);
+    } catch (_) {}
+  }
+
+  Future<List<ChatMessage>> _loadLocalConversationMessages(
+    String userId,
+    String convId,
+  ) async {
+    if (userId == 'default_user') return const [];
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ne_msgs_${userId}_$convId');
+      if (raw == null || raw.isEmpty) return const [];
+      final list = jsonDecode(raw) as List<dynamic>;
+      return list.map((item) {
+        final m = Map<String, dynamic>.from(item as Map);
+        return ChatMessage(
+          id: m['id']?.toString() ?? const Uuid().v4(),
+          conversationId: convId,
+          role: (m['is_user'] as bool? ?? false) ? ChatRole.user : ChatRole.assistant,
+          text: m['content']?.toString() ?? '',
+          timestamp: DateTime.tryParse(m['created_at']?.toString() ?? '') ?? DateTime.now(),
+          capabilityType: ChatCapabilityType.values.firstWhere(
+            (c) => c.name == m['capabilityType']?.toString(),
+            orElse: () => ChatCapabilityType.ordinaryConversation,
+          ),
+        );
+      }).toList();
+    } catch (_) {
+      return const [];
     }
   }
 
@@ -1282,9 +1629,43 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       ),
     ];
   }
+
+  /// Extracts explicit gram/ounce/kilogram serving requests such as "150 g", "150g", "200 grams", "2 oz", or "0.25 kg".
+  static double parseRequestedGrams(String query) {
+    final gramMatch = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:g|grams?|gm|gms)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
+    if (gramMatch != null) {
+      final parsed = double.tryParse(gramMatch.group(1) ?? '');
+      if (parsed != null && parsed > 0 && parsed <= 5000) return parsed;
+    }
+    final kgMatch = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:kg|kilograms?)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
+    if (kgMatch != null) {
+      final parsedKg = double.tryParse(kgMatch.group(1) ?? '');
+      if (parsedKg != null && parsedKg > 0 && parsedKg <= 5.0) {
+        return parsedKg * 1000.0;
+      }
+    }
+    final ozMatch = RegExp(
+      r'(\d+(?:\.\d+)?)\s*(?:oz|ounces?)\b',
+      caseSensitive: false,
+    ).firstMatch(query);
+    if (ozMatch != null) {
+      final parsedOz = double.tryParse(ozMatch.group(1) ?? '');
+      if (parsedOz != null && parsedOz > 0 && parsedOz <= 175.0) {
+        return double.parse((parsedOz * 28.349523125).toStringAsFixed(2));
+      }
+    }
+    return 100.0;
+  }
 }
 
 final chatStreamProvider = StateNotifierProvider<ChatStreamNotifier, ChatState>((ref) {
+  ref.watch(currentUserProvider);
   return ChatStreamNotifier(
     profileRepo: ref.watch(profileRepositoryProvider),
     persistenceService: ResearchPersistenceService.instance,
@@ -1295,6 +1676,7 @@ final chatStreamProvider = StateNotifierProvider<ChatStreamNotifier, ChatState>(
     workspaceRepo: ref.watch(workspaceRepositoryProvider),
     modelRouter: ref.watch(modelRouterProvider),
     searchEngine: ref.watch(universalIntelligenceSearchEngineProvider),
+    bitemporalMemory: ref.watch(bitemporalMemoryServiceProvider),
     ref: ref,
   );
 });

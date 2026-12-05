@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/learn_repository.dart';
+import '../../chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../state/today_state.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/dynamic_greeting_card.dart';
@@ -12,8 +14,8 @@ import 'widgets/daily_plan_section.dart';
 import 'widgets/learn_today_section.dart';
 import 'widgets/feedback_banner.dart';
 import 'widgets/today_drawer.dart';
-import 'widgets/research_result_modal.dart';
 import 'widgets/learn_detail_modal.dart';
+import 'widgets/research_submission_helper.dart';
 import '../../profile/presentation/widgets/avatar_state_switcher.dart';
 
 class TodayScreen extends ConsumerStatefulWidget {
@@ -52,104 +54,124 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
   }
 
   void _openProfile() {
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push('/profile');
+      return;
+    }
     final state = ref.read(todayStateProvider);
-    final name = state.userProfile?.displayName ?? 'Sarah Jenkins';
-    final goal = state.userProfile?.primaryGoal ?? 'Endurance Recovery';
+    final name = state.userProfile?.displayName.trim() ?? '';
+    final goal = state.userProfile?.primaryGoal.trim() ?? '';
+    final summary = name.isNotEmpty
+        ? (goal.isNotEmpty ? 'Profile: $name • Active Goal: $goal' : 'Profile: $name')
+        : 'Sign in to customize your profile and nutrition goals.';
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text('Profile: $name • Active Goal: $goal'),
+        content: Text(summary),
         duration: const Duration(seconds: 2),
       ),
     );
   }
 
-  void _handleResearchSubmit(String query) async {
-    final notifier = ref.read(todayStateProvider.notifier);
-    await notifier.submitResearch(query);
-
-    if (!mounted) return;
-    final currentState = ref.read(todayStateProvider);
-    if (currentState.activeAnswer != null) {
-      ResearchResultModal.show(
-        context,
-        currentState.activeAnswer!,
-        onSuggestionTap: (followUp) => _handleResearchSubmit(followUp),
-      );
-    } else if (currentState.researchError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Research error: ${currentState.researchError}'),
-          backgroundColor: NETokens.error,
-        ),
-      );
-    }
+  Future<void> _handleResearchSubmit(String query) async {
+    await submitTextResearchQuery(context, ref, query);
   }
 
-  void _handleCameraTap() {
-    _showAttachmentDialog(
-      title: 'Scan Meal or Food Label',
-      icon: Icons.camera_alt_rounded,
-      message: 'Take a photo or choose an image from gallery to analyze nutrition with research evidence.',
-      actionText: 'Select Image & Analyze',
-      onConfirm: () {
-        _handleResearchSubmit('Analyze nutritional composition of this meal');
-      },
+  Future<void> _handleCameraTap() async {
+    await launchMultimodalResearchIntake(
+      context,
+      ref,
+      mode: MultimodalIntakeMode.mediaOrDocument,
     );
   }
 
-  void _handleVoiceTap() {
-    _showAttachmentDialog(
-      title: 'Voice Research Input',
-      icon: Icons.mic_rounded,
-      message: 'Tap start to record your scientific inquiry. Speech-to-text will transcribe and verify evidence.',
-      actionText: 'Start Recording',
-      onConfirm: () {
-        _handleResearchSubmit('How does dietary magnesium glycinate compare for sleep quality?');
-      },
+  Future<void> _handleVoiceTap() async {
+    await launchMultimodalResearchIntake(
+      context,
+      ref,
+      mode: MultimodalIntakeMode.audioOrVoice,
     );
   }
 
-  void _showAttachmentDialog({
-    required String title,
-    required IconData icon,
-    required String message,
-    required String actionText,
-    required VoidCallback onConfirm,
-  }) {
-    showDialog(
+  Future<void> _showAddTaskDialog() async {
+    final titleCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    final timeCtrl = TextEditingController(text: '9:00 AM');
+
+    final created = await showDialog<DailyPlanTask>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogCtx) => AlertDialog(
         backgroundColor: NETokens.background,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusLg)),
-        icon: Icon(icon, color: NETokens.emerald, size: 32),
-        title: Text(
-          title,
-          style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18),
+        title: const Text(
+          'Add daily habit',
+          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: NETokens.primary),
         ),
-        content: Text(
-          message,
-          style: const TextStyle(fontSize: 13.5, color: NETokens.textSecondary, height: 1.4),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('add_task_title_field'),
+              controller: titleCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Habit title',
+                hintText: 'e.g. Post-lunch 12-minute walk',
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('add_task_time_field'),
+              controller: timeCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Time slot',
+                hintText: 'e.g. 1:30 PM',
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('add_task_note_field'),
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Optional note',
+                hintText: 'Why or how much',
+              ),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.of(dialogCtx).pop(),
             child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
+          FilledButton(
+            key: const Key('add_task_confirm_btn'),
+            style: FilledButton.styleFrom(
               backgroundColor: NETokens.deepGreen,
               foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusFull)),
             ),
             onPressed: () {
-              Navigator.pop(context);
-              onConfirm();
+              final title = titleCtrl.text.trim();
+              if (title.isEmpty) return;
+              Navigator.of(dialogCtx).pop(
+                DailyPlanTask(
+                  id: 'task_${DateTime.now().millisecondsSinceEpoch}',
+                  title: title,
+                  note: noteCtrl.text.trim(),
+                  timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
+                ),
+              );
             },
-            child: Text(actionText),
+            child: const Text('Add habit'),
           ),
         ],
       ),
     );
+
+    if (created != null && mounted) {
+      await ref.read(todayStateProvider.notifier).addTask(created);
+    }
   }
 
   void _handleViewEvidence(DailyPlanTask task) {
@@ -234,11 +256,28 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     DailyPlanSection(
                       tasks: state.tasks,
                       counterLabel: state.counterBadge,
+                      goalLabel: (state.userProfile != null &&
+                              state.userProfile!.primaryGoals.isNotEmpty)
+                          ? state.userProfile!.primaryGoal
+                          : null,
+                      isLoading: state.isTasksLoading,
+                      errorMessage: state.tasksError,
                       onToggleTask: (index) {
                         notifier.toggleTask(index);
                       },
+                      onRetryTap: () {
+                        notifier.loadDailyTasks();
+                      },
+                      onGeneratePlanTap: () {
+                        notifier.generatePlanFromProfile();
+                      },
+                      onAddTaskTap: _showAddTaskDialog,
                       onWhyRoutineTap: () {
-                        _handleResearchSubmit('Why this daily routine fits my endurance recovery goals');
+                        final goals = state.userProfile?.primaryGoals ?? const [];
+                        final goalDesc = goals.isNotEmpty
+                            ? goals.join(', ')
+                            : 'overall metabolic wellness';
+                        _handleResearchSubmit('Why this daily routine fits my $goalDesc goals');
                       },
                       onViewEvidenceTap: _handleViewEvidence,
                     ),

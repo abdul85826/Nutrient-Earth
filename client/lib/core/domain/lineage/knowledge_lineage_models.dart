@@ -7,42 +7,44 @@
 import 'package:uuid/uuid.dart';
 
 enum LineageNodeType {
-  userInput,
-  extractedFact,
-  personalMemoryVersion,
-  retrievedContext,
-  evidenceDocument,
-  scientificClaim,
-  evidenceAssessment,
-  decisionRecord,
-  recommendationTask,
-  outcomeTelemetry;
+  userInput('user_input'),
+  extractedFact('extracted_fact'),
+  personalMemoryVersion('personal_memory_version'),
+  retrievedContext('retrieved_context'),
+  evidenceDocument('evidence_document'),
+  scientificClaim('scientific_claim'),
+  evidenceAssessment('evidence_assessment'),
+  decisionRecord('decision_record'),
+  recommendationTask('recommendation_task'),
+  outcomeTelemetry('outcome_telemetry');
 
-  String get value => name;
+  final String value;
+  const LineageNodeType(this.value);
 
   static LineageNodeType fromString(String val) {
     return LineageNodeType.values.firstWhere(
-      (e) => e.name == val,
+      (e) => e.value == val || e.name == val,
       orElse: () => LineageNodeType.userInput,
     );
   }
 }
 
 enum LineageRelationshipType {
-  extractedFrom,
-  versionedAs,
-  retrievedFor,
-  corroborates,
-  contradicts,
-  influencedBy,
-  resultedIn,
-  supersededBy;
+  extractedFrom('extracted_from'),
+  versionedAs('versioned_as'),
+  retrievedFor('retrieved_for'),
+  corroborates('corroborates'),
+  contradicts('contradicts'),
+  influencedBy('influenced_by'),
+  resultedIn('resulted_in'),
+  supersededBy('superseded_by');
 
-  String get value => name;
+  final String value;
+  const LineageRelationshipType(this.value);
 
   static LineageRelationshipType fromString(String val) {
     return LineageRelationshipType.values.firstWhere(
-      (e) => e.name == val,
+      (e) => e.value == val || e.name == val,
       orElse: () => LineageRelationshipType.influencedBy,
     );
   }

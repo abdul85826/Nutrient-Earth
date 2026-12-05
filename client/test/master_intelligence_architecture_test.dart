@@ -177,7 +177,7 @@ void main() {
       expect(fermented.length, greaterThanOrEqualTo(2));
 
       final dahi = fermented.firstWhere((f) => f.foodName.contains('Dahi'));
-      expect(dahi.suitabilityForIndianGut, contains('traditional home-set dahi'));
+      expect(dahi.suitabilityForIndianGut.toLowerCase(), contains('traditional home-set dahi'));
       expect(dahi.practicalPreparationTip, contains('mitti handi'));
     });
 

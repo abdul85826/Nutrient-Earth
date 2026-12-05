@@ -98,12 +98,14 @@ class _TestAuthService implements AuthService {
   Future<void> resetPasswordForEmail({
     required String email,
     String? redirectTo,
+    String? captchaToken,
   }) async {}
 
   @override
   Future<AuthResponse> signIn({
     required String email,
     required String password,
+    String? captchaToken,
   }) async =>
       throw UnimplementedError();
 
@@ -117,6 +119,7 @@ class _TestAuthService implements AuthService {
     required String email,
     required String password,
     Map<String, dynamic>? data,
+    String? captchaToken,
   }) async =>
       throw UnimplementedError();
 

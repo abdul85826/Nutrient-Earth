@@ -10,6 +10,12 @@ class DailyPlanSection extends StatelessWidget {
   final ValueChanged<int> onToggleTask;
   final VoidCallback? onWhyRoutineTap;
   final ValueChanged<DailyPlanTask>? onViewEvidenceTap;
+  final String? goalLabel;
+  final bool isLoading;
+  final String? errorMessage;
+  final VoidCallback? onRetryTap;
+  final VoidCallback? onGeneratePlanTap;
+  final VoidCallback? onAddTaskTap;
 
   const DailyPlanSection({
     super.key,
@@ -18,10 +24,18 @@ class DailyPlanSection extends StatelessWidget {
     required this.onToggleTask,
     this.onWhyRoutineTap,
     this.onViewEvidenceTap,
+    this.goalLabel,
+    this.isLoading = false,
+    this.errorMessage,
+    this.onRetryTap,
+    this.onGeneratePlanTap,
+    this.onAddTaskTap,
   });
 
   @override
   Widget build(BuildContext context) {
+    final trimmedGoal = goalLabel?.trim() ?? '';
+
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
@@ -64,7 +78,17 @@ class DailyPlanSection extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              if (onAddTaskTap != null) ...[
+                IconButton(
+                  key: const Key('daily_plan_add_btn'),
+                  tooltip: 'Add daily habit',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: onAddTaskTap,
+                  icon: const Icon(Icons.add_circle_outline_rounded,
+                      size: 20, color: NETokens.emerald),
+                ),
+              ],
+              const SizedBox(width: 4),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                 decoration: BoxDecoration(
@@ -86,20 +110,129 @@ class DailyPlanSection extends StatelessWidget {
           const SizedBox(height: 12),
           const Divider(color: Color(0xFFECEFEA), height: 1),
 
-          // Task List
-          ListView.separated(
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            itemCount: tasks.length,
-            separatorBuilder: (context, index) => const Divider(
-              color: Color(0xFFF1EBE0),
-              height: 1,
+          if (errorMessage != null) ...[
+            Container(
+              margin: const EdgeInsets.only(top: 12),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFEF2F2),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
+              ),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      size: 18, color: NETokens.error),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      errorMessage!,
+                      style: GoogleFonts.manrope(
+                        fontSize: 12.5,
+                        color: NETokens.error,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  if (onRetryTap != null)
+                    TextButton(
+                      onPressed: onRetryTap,
+                      child: const Text('Retry'),
+                    ),
+                ],
+              ),
             ),
-            itemBuilder: (context, index) {
-              final task = tasks[index];
-              return _buildTaskRow(task, index);
-            },
-          ),
+          ],
+
+          if (isLoading && tasks.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 28),
+              child: Center(
+                child: CircularProgressIndicator(
+                  strokeWidth: 2.2,
+                  color: NETokens.emerald,
+                ),
+              ),
+            )
+          else if (tasks.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 4),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'No daily habits generated yet',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.manrope(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: NETokens.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    trimmedGoal.isNotEmpty
+                        ? 'Generate a daily routine tailored to $trimmedGoal or add your own habit.'
+                        : 'Generate a daily routine tailored to your goals or add your own habit.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.manrope(
+                      fontSize: 12.5,
+                      color: NETokens.textSecondary,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    spacing: 10,
+                    runSpacing: 8,
+                    children: [
+                      if (onGeneratePlanTap != null)
+                        FilledButton.icon(
+                          key: const Key('daily_plan_generate_btn'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: NETokens.deepGreen,
+                            foregroundColor: Colors.white,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                          ),
+                          onPressed: onGeneratePlanTap,
+                          icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                          label: const Text('Generate from goals'),
+                        ),
+                      if (onAddTaskTap != null)
+                        OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: NETokens.deepGreen,
+                            side: const BorderSide(color: Color(0xFFD5E2D8)),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(24),
+                            ),
+                          ),
+                          onPressed: onAddTaskTap,
+                          icon: const Icon(Icons.add_rounded, size: 16),
+                          label: const Text('Add habit'),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            )
+          else
+            ListView.separated(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: tasks.length,
+              separatorBuilder: (context, index) => const Divider(
+                color: Color(0xFFF1EBE0),
+                height: 1,
+              ),
+              itemBuilder: (context, index) {
+                final task = tasks[index];
+                return _buildTaskRow(task, index);
+              },
+            ),
           const SizedBox(height: 10),
           const Divider(color: Color(0xFFF1EBE0), height: 1),
           const SizedBox(height: 10),
@@ -129,14 +262,15 @@ class DailyPlanSection extends StatelessWidget {
                   ),
                 ),
               ),
-              Text(
-                'Goal: Endurance Recovery',
-                style: GoogleFonts.manrope(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                  color: NETokens.textMuted,
+              if (trimmedGoal.isNotEmpty)
+                Text(
+                  'Goal: $trimmedGoal',
+                  style: GoogleFonts.manrope(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: NETokens.textMuted,
+                  ),
                 ),
-              ),
             ],
           ),
         ],

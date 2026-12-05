@@ -54,6 +54,8 @@ class DefaultForensicTraceService implements ForensicTraceService {
   // In-memory trace store for offline operation, unit tests, and fast spans
   final Map<String, ForensicTraceContext> _activeTraces = {};
   final Map<String, List<TraceSpan>> _traceSpans = {};
+  final Map<String, String> _remoteTraceOwners = {};
+  final Map<String, Future<void>> _pendingTraceInserts = {};
 
   DefaultForensicTraceService({SupabaseClient? supabase})
       : _supabase = supabase ?? (SupabaseConfig.isInitialized ? Supabase.instance.client : null);
@@ -79,8 +81,13 @@ class DefaultForensicTraceService implements ForensicTraceService {
     _activeTraces[context.traceId] = context;
     _traceSpans[context.traceId] = [];
 
-    if (_supabase != null) {
-      _supabase.from('forensic_traces').insert({
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        context.actorId == currentUid) {
+      _remoteTraceOwners[context.traceId] = currentUid;
+      _pendingTraceInserts[context.traceId] = _supabase.from('forensic_traces').insert({
         'trace_id': context.traceId,
         'request_id': context.requestId,
         'session_id': context.sessionId,
@@ -145,9 +152,14 @@ class DefaultForensicTraceService implements ForensicTraceService {
       }
     }
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        _remoteTraceOwners[span.traceId] == currentUid) {
       try {
-        await _supabase.from('trace_spans').upsert(finishedSpan.toJson());
+        await _pendingTraceInserts[span.traceId];
+        await _supabase.from('trace_spans').upsert(finishedSpan.toJson(), onConflict: 'trace_id,span_id');
       } catch (e) {
         debugPrint('[ForensicTraceService] Supabase upsert span error: $e');
       }
@@ -164,8 +176,13 @@ class DefaultForensicTraceService implements ForensicTraceService {
     final endTime = DateTime.now().toUtc();
     final durationMs = endTime.difference(trace.startTime).inMilliseconds;
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        _remoteTraceOwners[trace.traceId] == currentUid) {
       try {
+        await _pendingTraceInserts.remove(trace.traceId);
         await _supabase.from('forensic_traces').update({
           'status': status,
           'end_time': endTime.toIso8601String(),

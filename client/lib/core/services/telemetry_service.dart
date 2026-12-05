@@ -53,6 +53,9 @@ class TelemetryData {
   });
 
   String get formattedTemperature {
+    if (isDefaultFallback && temperatureCelsius == 0.0) {
+      return '--°C';
+    }
     if (isCelsius) {
       return '${temperatureCelsius.round()}°C';
     } else {
@@ -88,8 +91,8 @@ class TelemetryData {
       aqiColor: _deriveAqiColor(aqiVal),
       temperatureCelsius: (json['temperatureCelsius'] as num?)?.toDouble() ?? 24.0,
       weatherCondition: json['weatherCondition'] as String? ?? 'Partly cloudy',
-      streakDays: json['streakDays'] as int? ?? 3,
-      streakLabel: json['streakLabel'] as String? ?? 'Keep going',
+      streakDays: json['streakDays'] as int? ?? 0,
+      streakLabel: json['streakLabel'] as String? ?? 'Fresh start',
       isCelsius: json['isCelsius'] as bool? ?? true,
       observationTime: json['observationTime'] != null
           ? DateTime.tryParse(json['observationTime'] as String) ?? now
@@ -200,15 +203,14 @@ class TelemetryService {
         final savedTime = DateTime.tryParse(data['observationTime'] as String? ?? '');
         if (savedTime != null) {
           cachedEntry = TelemetryData.fromJson(data, now, solar);
-          // If fresh (< 30 min), return immediately
+          // If fresh (< 30 min), return environmental telemetry with CURRENT clock & caller streak (never stale user streak)
           if (now.difference(savedTime) < _cacheDuration) {
-            if (effectiveStreakDays != null) {
-              return cachedEntry.copyWith(
-                streakDays: effectiveStreakDays,
-                streakLabel: effectiveStreakLabel ?? cachedEntry.streakLabel,
-              );
-            }
-            return cachedEntry;
+            return cachedEntry.copyWith(
+              formattedTime: timeStr,
+              solarCondition: solar,
+              streakDays: effectiveStreakDays ?? 0,
+              streakLabel: effectiveStreakLabel ?? 'Fresh start',
+            );
           }
         }
       }
@@ -274,8 +276,8 @@ class TelemetryService {
           aqiColor: aqiColor,
           temperatureCelsius: tempC,
           weatherCondition: condition,
-          streakDays: effectiveStreakDays ?? cachedEntry?.streakDays ?? 3,
-          streakLabel: effectiveStreakLabel ?? cachedEntry?.streakLabel ?? 'Keep going',
+          streakDays: effectiveStreakDays ?? 0,
+          streakLabel: effectiveStreakLabel ?? 'Fresh start',
           isCelsius: true,
           observationTime: now,
           isDefaultFallback: false,
@@ -308,8 +310,8 @@ class TelemetryService {
         aqiColor: cachedEntry.aqiColor,
         temperatureCelsius: cachedEntry.temperatureCelsius,
         weatherCondition: cachedEntry.weatherCondition,
-        streakDays: effectiveStreakDays ?? cachedEntry.streakDays,
-        streakLabel: effectiveStreakLabel ?? cachedEntry.streakLabel,
+        streakDays: effectiveStreakDays ?? 0,
+        streakLabel: effectiveStreakLabel ?? 'Fresh start',
         isCelsius: cachedEntry.isCelsius,
         observationTime: cachedEntry.observationTime,
         isDefaultFallback: false,
@@ -330,8 +332,8 @@ class TelemetryService {
       aqiColor: NETokens.aqiGreen,
       temperatureCelsius: 22.0,
       weatherCondition: 'Partly cloudy',
-      streakDays: effectiveStreakDays ?? 3,
-      streakLabel: effectiveStreakLabel ?? 'Keep going',
+      streakDays: effectiveStreakDays ?? 0,
+      streakLabel: effectiveStreakLabel ?? 'Fresh start',
       isCelsius: true,
       observationTime: now,
       isDefaultFallback: true,

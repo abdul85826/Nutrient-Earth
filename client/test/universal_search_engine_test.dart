@@ -218,8 +218,8 @@ void main() {
         userProfile: null,
       );
 
-      expect(answer.heroAnswer, contains('Cast Iron Cookware Safety'));
-      expect(answer.detailedExplanation, contains('leaching'));
+      expect(answer.heroAnswer, contains('Seasoned Cast Iron: Safety Evaluation'));
+      expect(answer.detailedExplanation.toLowerCase(), contains('leach'));
       expect(answer.evidence.hasVerifiedSources, isTrue);
       expect(answer.practicalSteps, isNotEmpty);
     });

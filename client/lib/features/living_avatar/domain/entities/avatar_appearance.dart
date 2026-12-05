@@ -44,6 +44,21 @@ enum OuterwearType {
   static const OuterwearType tailoredTrench = OuterwearType.rainWindbreaker;
   static const OuterwearType knittedCardigan = OuterwearType.lightCardigan;
   static const OuterwearType insulatedCoat = OuterwearType.thermalJacket;
+
+  String get displayName {
+    switch (this) {
+      case OuterwearType.none:
+        return 'No Outerwear';
+      case OuterwearType.lightCardigan:
+        return 'Light Cardigan';
+      case OuterwearType.thermalJacket:
+        return 'Thermal Jacket';
+      case OuterwearType.traditionalShawl:
+        return 'Traditional Shawl';
+      case OuterwearType.rainWindbreaker:
+        return 'Rain Windbreaker';
+    }
+  }
 }
 
 enum HandAttachmentType {
@@ -79,12 +94,36 @@ enum AccessoryType {
   minimalistGlasses,
   circadianSmartRing,
   botanicalEarrings;
+
+  String get displayName {
+    switch (this) {
+      case AccessoryType.none:
+        return 'None';
+      case AccessoryType.minimalistGlasses:
+        return 'Minimalist Glasses';
+      case AccessoryType.circadianSmartRing:
+        return 'Circadian Smart Ring';
+      case AccessoryType.botanicalEarrings:
+        return 'Botanical Earrings';
+    }
+  }
 }
 
 enum HeadwearType {
   none,
   sunShadeHat,
   merinoBeanie;
+
+  String get displayName {
+    switch (this) {
+      case HeadwearType.none:
+        return 'None';
+      case HeadwearType.sunShadeHat:
+        return 'Sun Shade Hat';
+      case HeadwearType.merinoBeanie:
+        return 'Merino Beanie';
+    }
+  }
 }
 
 @immutable
@@ -252,4 +291,30 @@ class AvatarAppearance {
       ),
     );
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is AvatarAppearance &&
+          runtimeType == other.runtimeType &&
+          clothing == other.clothing &&
+          clothingColorHex == other.clothingColorHex &&
+          outerwear == other.outerwear &&
+          outerwearColorHex == other.outerwearColorHex &&
+          accessory == other.accessory &&
+          headwear == other.headwear &&
+          leftHandAttachment == other.leftHandAttachment &&
+          rightHandAttachment == other.rightHandAttachment;
+
+  @override
+  int get hashCode => Object.hash(
+        clothing,
+        clothingColorHex,
+        outerwear,
+        outerwearColorHex,
+        accessory,
+        headwear,
+        leftHandAttachment,
+        rightHandAttachment,
+      );
 }

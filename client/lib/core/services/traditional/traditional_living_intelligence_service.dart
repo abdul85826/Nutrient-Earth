@@ -192,7 +192,7 @@ class DefaultTraditionalLivingIntelligenceService implements TraditionalLivingIn
       'core_conclusion': 'Historical claims that ancient humans routinely lived to 100+ years are unsupported by demographic and anthropological records. The reality is characterized by high infant mortality, infectious disease, and survival bias.',
       'anthropological_evidence': [
         'Average life expectancy at birth in ancient and pre-industrial civilizations was 30-38 years, heavily depressed by infant and maternal mortality and infectious diseases (malaria, cholera, dysentery).',
-        'However, individuals who survived past childhood often lived into their 60s and 70s, demonstrating that the human lifespan ceiling has remained relatively constant (~80-90 years) throughout recorded history.',
+        'Apparent ancient 100-year longevity tales reflect demographic survival bias: individuals who survived high childhood mortality often lived into their 60s and 70s, demonstrating that the human lifespan ceiling has remained relatively constant (~80-90 years) throughout recorded history.',
         'Ancient populations possessed lower rates of modern metabolic chronic diseases (type 2 diabetes, obesity, coronary atherosclerosis) due to high daily functional physical exertion, seasonal whole food diversity, and absence of ultra-processed industrial food.',
       ],
       'product_principle':

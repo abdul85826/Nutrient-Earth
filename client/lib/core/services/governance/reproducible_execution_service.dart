@@ -34,7 +34,11 @@ class DefaultReproducibleExecutionService implements ReproducibleExecutionServic
   Future<AiExecutionRecord> recordExecution(AiExecutionRecord record) async {
     _records[record.id] = record;
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        record.userId == currentUid) {
       try {
         await _supabase.from('ai_execution_records').insert(record.toJson());
       } catch (e) {

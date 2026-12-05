@@ -80,7 +80,9 @@ class TelemetryStrip extends StatelessWidget {
                 iconColor: NETokens.weatherTeal,
                 iconBg: NETokens.weatherTealBg,
                 value: telemetry.formattedTemperature,
-                label: telemetry.weatherCondition,
+                label: telemetry.weatherCondition.isNotEmpty
+                    ? telemetry.weatherCondition
+                    : 'Updating...',
               ),
             ),
             const VerticalDivider(color: NETokens.borderSubtle, thickness: 1, width: 1),
@@ -91,8 +93,12 @@ class TelemetryStrip extends StatelessWidget {
                 icon: Icons.local_fire_department_rounded,
                 iconColor: NETokens.streakFlame,
                 iconBg: NETokens.streakFlameBg,
-                value: '${telemetry.streakDays} days',
-                label: telemetry.streakLabel,
+                value: telemetry.streakDays == 1
+                    ? '1 day'
+                    : '${telemetry.streakDays} days',
+                label: telemetry.streakLabel.isNotEmpty
+                    ? telemetry.streakLabel
+                    : (telemetry.streakDays == 0 ? 'Fresh start' : 'Keep going'),
               ),
             ),
           ],

@@ -133,6 +133,7 @@ class MockControlledAuthService implements AuthService {
     required String email,
     required String password,
     Map<String, dynamic>? data,
+    String? captchaToken,
   }) async {
     setAuthenticatedUser(email);
     return AuthResponse(session: _session, user: _user);
@@ -142,6 +143,7 @@ class MockControlledAuthService implements AuthService {
   Future<AuthResponse> signIn({
     required String email,
     required String password,
+    String? captchaToken,
   }) async {
     setAuthenticatedUser(email);
     return AuthResponse(session: _session, user: _user);
@@ -186,7 +188,7 @@ class MockControlledAuthService implements AuthService {
   }
 
   @override
-  Future<void> resetPasswordForEmail({required String email, String? redirectTo}) async {
+  Future<void> resetPasswordForEmail({required String email, String? redirectTo, String? captchaToken}) async {
     resetPasswordCalled = true;
     lastResetEmail = email;
   }

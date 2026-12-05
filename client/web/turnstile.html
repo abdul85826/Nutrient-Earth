@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Nutrient Earth — Security Verification</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #FAF8F5;
+      color: #051F20;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .card {
+      width: 100%;
+      max-width: 340px;
+      padding: 16px;
+      background: #FFFFFF;
+      border: 1px solid #D5E2D8;
+      border-radius: 16px;
+      text-align: center;
+    }
+    .status {
+      font-size: 13px;
+      color: #4F6359;
+      margin-bottom: 12px;
+    }
+    #turnstile-widget {
+      min-height: 68px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+  </style>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=neTurnstileReady" async defer></script>
+</head>
+<body>
+  <div class="card">
+    <div id="status" class="status">Loading Cloudflare verification...</div>
+    <div id="turnstile-widget"></div>
+  </div>
+  <script>
+    (function () {
+      var params = new URLSearchParams(window.location.search);
+      var siteKey = params.get('sitekey') || '0x4AAAAAAF7pSMBIkjdSvcBE';
+      var widgetId = null;
+
+      function emit(payload) {
+        var serialized = JSON.stringify(payload);
+        try {
+          if (window.TurnstileBridge && typeof window.TurnstileBridge.postMessage === 'function') {
+            window.TurnstileBridge.postMessage(serialized);
+          }
+        } catch (_) {}
+        try {
+          if (window.parent && window.parent !== window) {
+            window.parent.postMessage(payload, '*');
+          }
+        } catch (_) {}
+      }
+
+      window.neTurnstileReady = function () {
+        var statusEl = document.getElementById('status');
+        if (!window.turnstile) {
+          if (statusEl) statusEl.textContent = 'Security widget unavailable.';
+          emit({ type: 'error', code: 'turnstile_missing' });
+          return;
+        }
+        if (statusEl) statusEl.textContent = 'Complete security check below';
+        try {
+          widgetId = window.turnstile.render('#turnstile-widget', {
+            sitekey: siteKey,
+            theme: 'light',
+            callback: function (token) {
+              if (statusEl) statusEl.textContent = 'Verification complete.';
+              emit({ type: 'success', token: token });
+            },
+            'error-callback': function (code) {
+              if (statusEl) statusEl.textContent = 'Verification error. Please retry.';
+              emit({ type: 'error', code: String(code || 'unknown') });
+            },
+            'expired-callback': function () {
+              if (statusEl) statusEl.textContent = 'Verification expired. Please retry.';
+              emit({ type: 'expired' });
+            },
+            'timeout-callback': function () {
+              if (statusEl) statusEl.textContent = 'Verification timed out. Please retry.';
+              emit({ type: 'timeout' });
+            }
+          });
+          emit({ type: 'ready' });
+        } catch (err) {
+          emit({ type: 'error', code: 'render_failed' });
+        }
+      };
+
+      setTimeout(function () {
+        if (widgetId === null && !window.turnstile) {
+          emit({ type: 'error', code: 'script_load_timeout' });
+        }
+      }, 12000);
+    })();
+  </script>
+</body>
+</html>

@@ -207,8 +207,8 @@
 <path d="M12 2c.3 1.9-1.2 3.6-2 5.1-.9 1.7-1.4 3.5-.7 5.4.4-1.3 1.2-2.3 2.2-3.1 1.9 3.5.7 6.4-.6 8.6-2.1-1.3-3.9-3.7-3.9-6.9 0-3.6 2.4-6.8 5-9.1zm3.8 6.5c1.8 1.9 2.7 4.2 2.2 6.8-.7 3.5-3.6 5.7-6.8 5.7 1.5-1.1 2.3-2.6 2.3-4.3 0-1.8-1-3.3-1.6-4.9 1.8-.7 3.2-1.8 3.9-3.3z"></path>
 </svg>
 </div>
-<span id="telemetry-streak" class="text-[14px] font-sans font-semibold text-[#051F20] leading-tight">3 days</span>
-<span id="telemetry-streak-label" class="text-[11px] font-sans font-medium text-[#7D8F85] leading-tight mt-0.5">Keep going</span>
+<span id="telemetry-streak" class="text-[14px] font-sans font-semibold text-[#051F20] leading-tight">0 days</span>
+<span id="telemetry-streak-label" class="text-[11px] font-sans font-medium text-[#7D8F85] leading-tight mt-0.5">Fresh start</span>
 </div>
 </div>
 </div>
@@ -280,7 +280,7 @@
 <section class="space-y-3" data-purpose="daily-plan-interactive">
 <div class="flex items-center justify-between">
 <h3 class="font-serif text-[20px] font-bold text-[#051F20] tracking-tight">Your daily plan</h3>
-<span id="daily-plan-badge" class="text-[12px] font-sans font-bold text-[#166534] bg-[#EEF5F0] px-3 py-1 rounded-full border border-[#D5E2D8]">2 of 5 done</span>
+<span id="daily-plan-badge" class="text-[12px] font-sans font-bold text-[#166534] bg-[#EEF5F0] px-3 py-1 rounded-full border border-[#D5E2D8]">0 of 0 done</span>
 </div>
 
 <div class="rounded-[20px] bg-white border border-[#E4E9E2] p-4 shadow-[0_2px_8px_rgba(11,43,38,0.03)] space-y-2.5" id="daily-plan-container">
@@ -454,73 +454,43 @@
 <script id="ne-screen-18-engine">
 (function() {
   var selectedToneColor = '#E0AC69';
+  var syncedUserId = null;
+  var syncedUserName = '';
+  var hasAvatarProfile = false;
   var liveTelemetry = {
     aqi: 42,
     aqiLabel: 'Good AQI',
     tempC: 24,
     condition: 'Partly cloudy',
-    streak: 3
+    streak: 0,
+    streakLabel: 'Fresh start'
   };
 
-  // 5 Canonical Daily Plan Tasks matching verified design
-  var dailyTasks = [
-    {
-      id: 'task-01',
-      title: 'Morning hydration · 500ml water',
-      time: '7:30 AM',
-      completed: true,
-      isUpNext: false,
-      note: ''
-    },
-    {
-      id: 'task-02',
-      title: 'Pre-run mobility & dynamic stretching',
-      time: '11:00 AM',
-      completed: true,
-      isUpNext: false,
-      note: ''
-    },
-    {
-      id: 'task-03',
-      title: 'Post-run refuel & electrolytes',
-      time: '1:30 PM · NOW',
-      completed: false,
-      isUpNext: true,
-      note: 'Pair carbohydrates with 20g protein to support glycogen restoration and muscle recovery.',
-      evidenceLink: true
-    },
-    {
-      id: 'task-04',
-      title: 'Mid-afternoon fresh air & reset',
-      time: '3:30 PM',
-      completed: false,
-      isUpNext: false,
-      note: '10-minute walk away from screen'
-    },
-    {
-      id: 'task-05',
-      title: 'Magnesium-rich dinner & winding down',
-      time: '7:30 PM',
-      completed: false,
-      isUpNext: false,
-      note: ''
-    }
-  ];
+  // Real user daily tasks hydrated strictly from Flutter host / database
+  var dailyTasks = [];
+  var tasksSynced = false;
 
-  // Try hydrating persisted task check states
-  try {
-    var savedTasks = localStorage.getItem('ne_daily_plan_tasks');
-    if (savedTasks) {
-      var parsed = JSON.parse(savedTasks);
-      if (Array.isArray(parsed) && parsed.length === dailyTasks.length) {
-        for (var i = 0; i < dailyTasks.length; i++) {
-          if (typeof parsed[i].completed === 'boolean') {
-            dailyTasks[i].completed = parsed[i].completed;
-          }
-        }
-      }
+  function formatStreakText(days) {
+    var count = Number(days) || 0;
+    return count === 1 ? '1 day' : (count + ' days');
+  }
+
+  function renderStreakDisplay(days, label) {
+    var streakEl = document.getElementById('telemetry-streak');
+    var labelEl = document.getElementById('telemetry-streak-label');
+    if (streakEl) {
+      streakEl.textContent = formatStreakText(days);
     }
-  } catch(e) {}
+    if (labelEl) {
+      labelEl.textContent = label || (Number(days) === 1 ? 'Day 1 · keep going' : (Number(days) > 1 ? 'Keep going' : 'Fresh start'));
+    }
+  }
+
+  window.handleGenerateDailyPlan = function() {
+    if (window.NEBridge) {
+      window.NEBridge.send('GENERATE_DAILY_PLAN');
+    }
+  };
 
   // Render Daily Tasks List
   function renderDailyTasks() {
@@ -533,20 +503,34 @@
       badge.textContent = completedCount + ' of ' + dailyTasks.length + ' done';
     }
 
+    if (dailyTasks.length === 0) {
+      var msg = tasksSynced
+        ? 'No daily habits generated yet for today.'
+        : 'Loading your personalized daily plan...';
+      var emptyHtml = '<div class="py-5 px-3 text-center space-y-3">';
+      emptyHtml += '<p class="text-[13.5px] text-[#4F6359] font-medium">' + msg + '</p>';
+      if (tasksSynced) {
+        emptyHtml += '<button type="button" onclick="handleGenerateDailyPlan()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B2B26] text-white text-[13px] font-semibold hover:bg-[#163B32] active:scale-95 transition-all cursor-pointer">Generate plan from my goals</button>';
+      }
+      emptyHtml += '</div>';
+      container.innerHTML = emptyHtml;
+      return;
+    }
+
     var html = '';
     dailyTasks.forEach(function(task, index) {
       var isCompleted = task.completed;
       var isNow = task.isUpNext && !isCompleted;
 
       if (isNow) {
-        // Highlighted active card container for Task 3
+        // Highlighted active card container
         html += '<div class="rounded-[16px] bg-[#F7FAF8] border border-[#D5E2D8] p-3.5 space-y-2 my-1 transition-all">';
         html += '  <div class="flex items-center justify-between cursor-pointer select-none" onclick="toggleTaskItem(' + index + ')">';
         html += '    <div class="flex items-center space-x-3 min-w-0">';
         html += '      <div class="w-6 h-6 rounded-full border-2 border-[#7D8F85] bg-white flex items-center justify-center shrink-0 hover:border-[#166534] transition-colors"></div>';
         html += '      <span class="text-[14.5px] font-bold text-[#051F20] truncate">' + task.title + '</span>';
         html += '    </div>';
-        html += '    <span class="text-[11px] font-bold text-[#137333] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full border border-[#CEEAD6] shrink-0 ml-2 font-mono">1:30 PM · NOW</span>';
+        html += '    <span class="text-[11px] font-bold text-[#137333] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full border border-[#CEEAD6] shrink-0 ml-2 font-mono">' + (task.time || 'Today') + ' · NOW</span>';
         html += '  </div>';
         if (task.note) {
           html += '  <p class="text-[12.5px] text-[#4F6359] leading-relaxed pl-9">' + task.note + '</p>';
@@ -591,9 +575,6 @@
     if (index >= 0 && index < dailyTasks.length) {
       dailyTasks[index].completed = !dailyTasks[index].completed;
       renderDailyTasks();
-      try {
-        localStorage.setItem('ne_daily_plan_tasks', JSON.stringify(dailyTasks));
-      } catch(e) {}
       if (window.NEBridge) {
         window.NEBridge.send('TOGGLE_TASK', {
           index: index,
@@ -763,8 +744,14 @@
   }
 
   window.commitAvatarCreation = function() {
-    localStorage.setItem('ne_avatar_created', 'true');
-    localStorage.setItem('ne_avatar_skin_tone', selectedToneColor);
+    hasAvatarProfile = true;
+    try {
+      var keySuffix = syncedUserId ? ('_' + syncedUserId) : '';
+      if (syncedUserId) {
+        localStorage.setItem('ne_avatar_created' + keySuffix, 'true');
+        localStorage.setItem('ne_avatar_skin_tone' + keySuffix, selectedToneColor);
+      }
+    } catch(e) {}
     if (window.NEBridge) {
       window.NEBridge.send('UPDATE_AVATAR', {
         skinTone: selectedToneColor,
@@ -841,7 +828,7 @@
       activeState.classList.add('flex');
       var ctx = canvas.getContext('2d');
       if (ctx) {
-        var tone = localStorage.getItem('ne_avatar_skin_tone') || selectedToneColor;
+        var tone = selectedToneColor;
         var now = new Date();
         drawAvatarRig(ctx, tone, liveTelemetry.aqi, liveTelemetry.tempC, now.getHours());
       }
@@ -873,7 +860,7 @@
     else if (hour >= 17 || hour < 5) greeting = 'Good evening';
 
     var urlParams = new URLSearchParams(window.location.search);
-    var name = urlParams.get('name') || '';
+    var name = syncedUserName || urlParams.get('name') || '';
     var greetingEl = document.getElementById('hero-greeting-label');
     if (greetingEl) {
       greetingEl.textContent = name ? (greeting + ', ' + name + '.') : (greeting + '.');
@@ -959,7 +946,7 @@
           if (iconBox) iconBox.style.color = color;
 
           // Re-render avatar if active
-          if (localStorage.getItem('ne_avatar_created') === 'true') {
+          if (hasAvatarProfile) {
             renderAvatarState(true);
           }
         }
@@ -989,9 +976,9 @@
       fetchOpenMeteoTelemetry(40.7128, -74.0060);
     }
 
-    // Avatar state restoration
-    var isAvatarActive = localStorage.getItem('ne_avatar_created') === 'true';
-    renderAvatarState(isAvatarActive);
+    // Avatar state restoration happens from SYNC_TODAY_STATE (user-scoped)
+    renderAvatarState(hasAvatarProfile);
+    renderStreakDisplay(liveTelemetry.streak, liveTelemetry.streakLabel);
 
     // Hydrate badges from query parameters or session
     var params = new URLSearchParams(window.location.search);
@@ -1029,24 +1016,49 @@
       }
       if (!data || typeof data !== 'object') return;
       if (data.type === 'SYNC_TODAY_STATE') {
-        if (data.name && typeof data.name === 'string') {
-          var gEl = document.getElementById('hero-greeting-label');
-          if (gEl) {
-            var h = new Date().getHours();
-            var gWord = (h >= 12 && h < 17) ? 'Good afternoon' : ((h >= 17 || h < 5) ? 'Good evening' : 'Good morning');
-            gEl.textContent = gWord + ', ' + data.name + '.';
-          }
+        if (typeof data.userId === 'string') {
+          syncedUserId = data.userId;
         }
-        if (Array.isArray(data.tasks) && data.tasks.length > 0) {
+        if (typeof data.name === 'string' && data.name.trim().length > 0 && data.name.trim() !== 'User') {
+          syncedUserName = data.name.trim();
+        } else if (data.name === '') {
+          syncedUserName = '';
+        }
+        updateClockAndGreeting();
+
+        if (typeof data.streakDays === 'number') {
+          liveTelemetry.streak = data.streakDays;
+          liveTelemetry.streakLabel = typeof data.streakLabel === 'string' ? data.streakLabel : '';
+          renderStreakDisplay(liveTelemetry.streak, liveTelemetry.streakLabel);
+        }
+
+        if (typeof data.skinTone === 'string' && data.skinTone.length > 0) {
+          selectedToneColor = data.skinTone;
+        }
+        if (typeof data.hasAvatar === 'boolean') {
+          hasAvatarProfile = data.hasAvatar;
+          renderAvatarState(hasAvatarProfile);
+        } else if (syncedUserId) {
+          try {
+            var stored = localStorage.getItem('ne_avatar_created_' + syncedUserId) === 'true';
+            var storedTone = localStorage.getItem('ne_avatar_skin_tone_' + syncedUserId);
+            if (storedTone) selectedToneColor = storedTone;
+            hasAvatarProfile = stored;
+            renderAvatarState(hasAvatarProfile);
+          } catch (e) {}
+        }
+
+        if (Array.isArray(data.tasks)) {
+          tasksSynced = true;
           dailyTasks = data.tasks.map(function(t, idx) {
             return {
               id: t.id || ('task-' + (idx + 1)),
               title: t.title || 'Health Habit',
               time: t.time || t.timeString || '8:00 AM',
               completed: Boolean(t.completed || t.isCompleted),
-              isUpNext: Boolean(t.isUpNext || idx === 0),
+              isUpNext: Boolean(t.isUpNext),
               note: t.note || '',
-              evidenceLink: idx === 0 || Boolean(t.isUpNext)
+              evidenceLink: Boolean(t.isUpNext) || Boolean(t.evidenceLink)
             };
           });
           renderDailyTasks();
@@ -1057,7 +1069,6 @@
     if (window.NEBridge) {
       window.NEBridge.send('SCREEN_READY', { screen: 18 });
     }
-    });
 
     // Feedback enter listener
     var feedbackInput = document.getElementById('feedback-input');

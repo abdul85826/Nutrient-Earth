@@ -291,8 +291,10 @@ class UniversalIntelligenceRouter {
   ];
 
   static const List<String> _emergencyKeywords = [
-    'chest pain', 'cannot breathe', 'can\'t breathe', 'stroke', 'anaphylaxis',
-    'severe allergic', 'unconscious', 'coughing blood', 'severe chest pressure',
+    'chest pain', 'severe chest', 'cannot breathe', 'can\'t breathe',
+    'shortness of breath', 'trouble breathing', 'difficulty breathing',
+    'stroke', 'anaphylaxis', 'severe allergic', 'unconscious',
+    'coughing blood', 'severe chest pressure', 'suicidal', 'overdose',
   ];
 
   static const List<String> _codeKeywords = [
@@ -377,9 +379,12 @@ class UniversalIntelligenceRouter {
   static const List<String> _planningKeywords = [
     'how much protein should i', 'how much protein', 'how much should i eat',
     'how many grams of protein', 'my meal plan', 'my diet', 'my workout',
-    'for my weight', 'for my goal', 'calculate my', 'suit my body', 'personalized',
-    'create a daily routine', 'plan my day', 'my routine', 'should i consume',
-    'should i eat', 'muscle goals',
+    'for my weight', 'for my goal', 'for my schedule', 'my profile',
+    'my preferences', 'my allergies', 'my health goal', 'stored health goal',
+    'did i tell you', 'based on what i told you', 'calculate my', 'suit my body',
+    'personalized', 'create a daily routine', 'plan my day', 'my routine',
+    'should i consume', 'should i eat', 'should i avoid eating', 'muscle goals',
+    'recommend a breakfast', 'recommend a meal',
   ];
 
   static const List<String> _lifestyleKeywords = [
@@ -549,7 +554,7 @@ class UniversalIntelligenceRouter {
       );
     }
 
-    // 7. Symptom & Physiological Inquiries ("why am I tired", "bloating", etc.)
+    // 7. Symptom & Physiological Inquiries ("why am I tired", "bloating", "fatigue", etc.)
     final isSymptomInquiry = (lower == 'why am i tired' ||
         lower == 'why am i so tired' ||
         lower.startsWith('why am i tired') ||
@@ -566,6 +571,24 @@ class UniversalIntelligenceRouter {
         requiresMedicalDisclaimer: true,
         requiresPracticalSteps: true,
         confidence: 0.95,
+      );
+    }
+
+    // 7b. Personalized Context, Goal, Preference, & Memory Queries
+    final isPersonalizedRequest = _planningKeywords.any((kw) => lower.contains(kw)) ||
+        lower.contains('what did i tell') ||
+        lower.contains('what is my ') ||
+        lower.contains('based on my ');
+    if (isPersonalizedRequest && !lower.contains('cast iron')) {
+      return IntentRoutingDecision(
+        intent: UniversalIntent.planningAndRoutine,
+        ragDecision: RagRetrievalDecision.personalContextOnly,
+        primaryCategory: IntelligenceCategory.personalizedMealAndRoutinePlanning,
+        rawQuery: query,
+        extractedEntities: extracted,
+        requiresPersonalContext: true,
+        requiresPracticalSteps: true,
+        confidence: 0.96,
       );
     }
 

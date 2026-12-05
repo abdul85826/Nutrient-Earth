@@ -104,16 +104,18 @@ class _DataExportModalState extends ConsumerState<DataExportModal> {
               children: [
                 const Icon(Icons.shield_outlined, color: Color(0xFF00251D), size: 24),
                 const SizedBox(width: 10),
-                const Text(
-                  'My Data & Long-Term Archive',
-                  style: TextStyle(
-                    fontFamily: 'Serif',
-                    fontSize: 20,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF00251D),
+                const Expanded(
+                  child: Text(
+                    'My Data & Long-Term Archive',
+                    style: TextStyle(
+                      fontFamily: 'Serif',
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: Color(0xFF00251D),
+                    ),
+                    overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(Icons.close, color: Color(0xFF00251D)),
                   onPressed: () => Navigator.of(context).pop(),

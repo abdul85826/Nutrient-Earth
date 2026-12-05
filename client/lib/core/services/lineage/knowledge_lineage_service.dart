@@ -87,9 +87,34 @@ class DefaultKnowledgeLineageService implements KnowledgeLineageService {
 
     _nodes[node.id] = node;
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        node.userId == currentUid) {
       try {
-        await _supabase.from('knowledge_lineage_nodes').upsert(node.toJson());
+        final row = await _supabase
+            .from('knowledge_lineage_nodes')
+            .upsert(node.toJson(), onConflict: 'node_type,entity_id')
+            .select('id')
+            .maybeSingle();
+        final persistedId = row?['id']?.toString();
+        if (persistedId != null && persistedId.isNotEmpty && persistedId != node.id) {
+          final canonical = KnowledgeLineageNode(
+            id: persistedId,
+            nodeType: node.nodeType,
+            entityId: node.entityId,
+            entityTable: node.entityTable,
+            userId: node.userId,
+            contentHashSha256: node.contentHashSha256,
+            transformationVersion: node.transformationVersion,
+            metadata: node.metadata,
+            createdAt: node.createdAt,
+          );
+          _nodes.remove(node.id);
+          _nodes[persistedId] = canonical;
+          return canonical;
+        }
       } catch (e) {
         debugPrint('[KnowledgeLineageService] Supabase upsert node error: $e');
       }
@@ -128,9 +153,18 @@ class DefaultKnowledgeLineageService implements KnowledgeLineageService {
 
     _edges.add(edge);
 
-    if (_supabase != null) {
+    final currentUid = _supabase?.auth.currentUser?.id;
+    final sourceOwner = _nodes[sourceNodeId]?.userId;
+    final targetOwner = _nodes[targetNodeId]?.userId;
+    if (_supabase != null &&
+        currentUid != null &&
+        currentUid.isNotEmpty &&
+        sourceOwner == currentUid &&
+        targetOwner == currentUid) {
       try {
-        await _supabase.from('knowledge_lineage_edges').upsert(edge.toJson());
+        await _supabase
+            .from('knowledge_lineage_edges')
+            .upsert(edge.toJson(), onConflict: 'source_node_id,target_node_id,relationship_type');
       } catch (e) {
         debugPrint('[KnowledgeLineageService] Supabase upsert edge error: $e');
       }

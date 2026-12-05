@@ -24,6 +24,20 @@ class SupabaseProfileRepository implements ProfileRepository {
   static const String _legacyLatestKey = 'ne_cached_profile_latest';
   static final Map<String, UserProfileContext> _memoryCache = {};
 
+  /// Hydrates the synchronous in-memory profile cache at app startup for the
+  /// currently restored Supabase session so GoRouter guards have immediate access.
+  static Future<void> initializeCurrentUserCache() async {
+    final user = SupabaseConfig.client?.auth.currentUser;
+    if (user == null || user.id.trim().isEmpty) return;
+    await const SupabaseProfileRepository()._readFromLocalCache(user.id.trim());
+  }
+
+  /// Removes a single user's entry from the process-wide memory cache.
+  static void clearMemoryCacheForUser(String userId) {
+    if (userId.trim().isEmpty) return;
+    _memoryCache.remove(userId.trim());
+  }
+
   final SharedPreferences? _prefsOverride;
   final SupabaseClient? _clientOverride;
 
@@ -66,7 +80,14 @@ class SupabaseProfileRepository implements ProfileRepository {
       try {
         final data = await client
             .from('profiles')
-            .select()
+            .select(
+              'user_id, display_name, age, biological_sex, primary_goals, '
+              'activity_level, dietary_preference, budget_constraint, '
+              'willingness_to_change, known_conditions, active_supplements, '
+              'allergies, height_cm, weight_kg, eating_routine, sleep_quality, '
+              'knowledge_level, difficulties, difficulties_note, daily_impacts, '
+              'onboarding_completed, has_avatar, skin_tone, avatar_config',
+            )
             .eq('user_id', trimmedUserId)
             .maybeSingle();
 
@@ -169,7 +190,9 @@ class SupabaseProfileRepository implements ProfileRepository {
       await _cacheLocally(trimmedUserId, updated);
     }
 
-    return remoteSuccess || existing != null;
+    return _clientOverride != null || client != null
+        ? remoteSuccess
+        : existing != null;
   }
 
   @override
