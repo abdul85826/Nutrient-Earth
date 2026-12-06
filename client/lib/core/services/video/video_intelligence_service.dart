@@ -92,7 +92,10 @@ class DefaultVideoIntelligenceService implements VideoIntelligenceService {
     // When spoken claim asserts instant cure, but on-screen text explicitly disclaims it
     final lowerTranscript = transcript.toLowerCase();
     if (lowerTranscript.contains('cure') || lowerTranscript.contains('instantly')) {
-      if (onScreenTextList.any((t) => t.contains('Not intended to diagnose or cure') || t.contains('not evaluated'))) {
+      if (onScreenTextList.any((t) {
+        final lt = t.toLowerCase();
+        return lt.contains('not intended to diagnose or cure') || lt.contains('not evaluated');
+      })) {
         discrepancies.add(
           'Audio-Visual Discrepancy detected at t=15s-18s: Speaker verbally claims instant cure/relief, but on-screen fine print disclaimer explicitly states "Not intended to diagnose or cure any disease". Spoken marketing assertion contradicts packaging/regulatory disclaimer.',
         );

@@ -143,6 +143,18 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
     // --------------------------------------------------------------------------
     // STEP 3: Recipient Identity Resolution
     // --------------------------------------------------------------------------
+    // STEP 4 Pre-Check: Hard Account Lifecycle Suppression Check (before device lookup)
+    // Deleted, hard-bounced, or blocked accounts must fail at Step 4 even without push devices.
+    // Unsubscribe suppressions proceed to Step 5 (Consent Verification) so transactional notices work.
+    // --------------------------------------------------------------------------
+    final identifierToCheck = userId ?? recipientEmail ?? installationId ?? '';
+    if (await _isHardAccountSuppressed(identifierToCheck)) {
+      return returnSuppressed(4, 'Recipient is registered in suppression table (account deleted/hard bounced).');
+    }
+
+    // --------------------------------------------------------------------------
+    // STEP 3: Target Installation Resolution & Device Token Verification
+    // --------------------------------------------------------------------------
     AppInstallationEntity? resolvedInstallation;
     if (channel == CommunicationChannel.pushFcm ||
         channel == CommunicationChannel.pushApns) {
@@ -175,10 +187,9 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
     }
 
     // --------------------------------------------------------------------------
-    // STEP 4: Recipient Account Lifecycle Status Check
+    // STEP 4: Recipient Account Lifecycle Status Check (email / installation identifier fallback)
     // --------------------------------------------------------------------------
-    final identifierToCheck = userId ?? recipientEmail ?? installationId ?? '';
-    if (await isSuppressed(identifierToCheck)) {
+    if (await _isHardAccountSuppressed(identifierToCheck)) {
       return returnSuppressed(4, 'Recipient is registered in suppression table (account deleted/hard bounced).');
     }
 
@@ -403,6 +414,27 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
                 e.status == CommunicationDeliveryStatus.delivered) &&
             e.createdAt.isAfter(threshold))
         .length;
+  }
+
+  Future<bool> _isHardAccountSuppressed(String identifier) async {
+    if (identifier.isEmpty) return false;
+    final sup = _suppressionsCache[identifier];
+    if (sup != null) {
+      return sup.suppressionType != 'unsubscribe';
+    }
+    if (_supabase != null) {
+      try {
+        final res = await _supabase
+            .from('communication_suppressions')
+            .select('suppression_type')
+            .eq('recipient_identifier', identifier)
+            .maybeSingle();
+        if (res != null) {
+          return res['suppression_type']?.toString() != 'unsubscribe';
+        }
+      } catch (_) {}
+    }
+    return false;
   }
 
   Future<bool> _isUnsubscribed(String identifier) async {

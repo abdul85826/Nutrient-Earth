@@ -25,6 +25,8 @@ enum ModelTaskType {
   biochemicalMechanisms,
   multimodalMealScan,
   multimodalAudioInquiry,
+  multimodalDocumentInquiry,
+  multimodalVideoInquiry,
   personalHealthConsultation,
 }
 
@@ -48,6 +50,15 @@ class AIModelRequest {
   final String? multimodalImageBase64;
   final String? multimodalImageMimeType;
   final String? multimodalAudioPath;
+  final String? multimodalAudioBase64;
+  final String? multimodalAudioMimeType;
+  final String? multimodalAudioFileName;
+  final String? multimodalDocumentBase64;
+  final String? multimodalDocumentMimeType;
+  final String? multimodalDocumentFileName;
+  final String? multimodalVideoBase64;
+  final String? multimodalVideoMimeType;
+  final String? multimodalVideoFileName;
   final String? systemPromptOverride;
   final List<Map<String, String>> conversationHistory;
   final String? requestId;
@@ -64,6 +75,15 @@ class AIModelRequest {
     this.multimodalImageBase64,
     this.multimodalImageMimeType,
     this.multimodalAudioPath,
+    this.multimodalAudioBase64,
+    this.multimodalAudioMimeType,
+    this.multimodalAudioFileName,
+    this.multimodalDocumentBase64,
+    this.multimodalDocumentMimeType,
+    this.multimodalDocumentFileName,
+    this.multimodalVideoBase64,
+    this.multimodalVideoMimeType,
+    this.multimodalVideoFileName,
     this.systemPromptOverride,
     this.conversationHistory = const [],
     this.requestId,
@@ -374,6 +394,28 @@ class GeminiAIProvider implements AIModelProvider {
               'mimeType': request.multimodalImageMimeType ?? 'image/jpeg',
               'data': request.multimodalImageBase64!.replaceFirst(
                 RegExp(r'^data:image\/[a-zA-Z0-9]+;base64,'),
+                '',
+              ),
+            }
+          },
+        if (request.multimodalDocumentBase64 != null &&
+            request.multimodalDocumentBase64!.trim().isNotEmpty)
+          {
+            'inlineData': {
+              'mimeType': request.multimodalDocumentMimeType ?? 'application/pdf',
+              'data': request.multimodalDocumentBase64!.replaceFirst(
+                RegExp(r'^data:[^;]+;base64,'),
+                '',
+              ),
+            }
+          },
+        if (request.multimodalVideoBase64 != null &&
+            request.multimodalVideoBase64!.trim().isNotEmpty)
+          {
+            'inlineData': {
+              'mimeType': request.multimodalVideoMimeType ?? 'video/mp4',
+              'data': request.multimodalVideoBase64!.replaceFirst(
+                RegExp(r'^data:[^;]+;base64,'),
                 '',
               ),
             }
@@ -726,6 +768,10 @@ class DeepSeekEdgeProvider implements AIModelProvider {
         return 'personalized_clinical_guidance';
       case ModelTaskType.multimodalMealScan:
         return 'food_image_analysis';
+      case ModelTaskType.multimodalDocumentInquiry:
+        return 'document_processing';
+      case ModelTaskType.multimodalVideoInquiry:
+        return 'video_understanding';
       case ModelTaskType.generalScientificResearch:
       case ModelTaskType.biochemicalMechanisms:
       case ModelTaskType.multimodalAudioInquiry:
@@ -886,6 +932,30 @@ class DeepSeekEdgeProvider implements AIModelProvider {
               'base64Data': request.multimodalImageBase64,
               'mimeType': request.multimodalImageMimeType ?? 'image/jpeg',
             },
+          if (request.multimodalAudioBase64 != null &&
+              request.multimodalAudioBase64!.trim().isNotEmpty)
+            'audio': {
+              'base64Data': request.multimodalAudioBase64,
+              'mimeType': request.multimodalAudioMimeType ?? 'audio/wav',
+              if (request.multimodalAudioFileName != null)
+                'fileName': request.multimodalAudioFileName,
+            },
+          if (request.multimodalDocumentBase64 != null &&
+              request.multimodalDocumentBase64!.trim().isNotEmpty)
+            'document': {
+              'base64Data': request.multimodalDocumentBase64,
+              'mimeType': request.multimodalDocumentMimeType ?? 'application/pdf',
+              if (request.multimodalDocumentFileName != null)
+                'fileName': request.multimodalDocumentFileName,
+            },
+          if (request.multimodalVideoBase64 != null &&
+              request.multimodalVideoBase64!.trim().isNotEmpty)
+            'video': {
+              'base64Data': request.multimodalVideoBase64,
+              'mimeType': request.multimodalVideoMimeType ?? 'video/mp4',
+              if (request.multimodalVideoFileName != null)
+                'fileName': request.multimodalVideoFileName,
+            },
         },
       );
 
@@ -978,26 +1048,7 @@ class GeminiMultimodalProvider implements AIModelProvider {
 
   @override
   Future<AIModelResponse> generateResponse(AIModelRequest request) async {
-    try {
-      return await _geminiProvider.generateResponse(request);
-    } catch (e) {
-      if (enableDebugStub) {
-        final stopwatch = Stopwatch()..start();
-        final synthesis = request.multimodalImagePath != null
-            ? 'Meal scan analysis (simulated): whole food meal components detected.'
-            : 'Scientific research inquiry (simulated): "${request.query}".';
-        stopwatch.stop();
-        return AIModelResponse(
-          answerText: synthesis,
-          providerId: providerId,
-          modelName: modelName,
-          latencyMs: stopwatch.elapsedMilliseconds,
-          isFallback: true,
-          rawData: const {'simulated': true, 'debugStub': true},
-        );
-      }
-      rethrow;
-    }
+    return await _geminiProvider.generateResponse(request);
   }
 }
 

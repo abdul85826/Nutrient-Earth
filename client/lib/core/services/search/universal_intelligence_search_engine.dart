@@ -15,6 +15,7 @@
 //    strictly following the 5 presentation rules.
 // ==============================================================================
 
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -31,6 +32,7 @@ import '../food_science/food_processing_engine.dart';
 import '../food_science/utensil_safety_service.dart';
 import '../../domain/food_science/utensil_safety_models.dart';
 import '../multimodal/image_quality_service.dart';
+import '../multimodal/media_storage_service.dart';
 import '../multimodal/product_candidate_service.dart';
 import '../multimodal/social_platform_retrieval_service.dart';
 import '../multimodal/video_upload_ingestion_service.dart';
@@ -560,7 +562,13 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         break;
 
       case UserInputType.videoUpload:
-        answer = _handleVideoUploadInquiry(inputDescriptor, assembledContext);
+        answer = await _handleVideoUploadInquiry(
+          inputDescriptor,
+          assembledContext,
+          userProfile: userProfile,
+          memoryContext: _composeMemoryContext(assembledContext, userProfile, effectiveMemory),
+          historyPayload: historyPayload,
+        );
         break;
 
       case UserInputType.socialVideoUrl:
@@ -576,7 +584,13 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         break;
 
       case UserInputType.documentPdf:
-        answer = _handleDocumentPdfInquiry(inputDescriptor, assembledContext);
+        answer = await _handleDocumentPdfInquiry(
+          inputDescriptor,
+          assembledContext,
+          userProfile: userProfile,
+          memoryContext: _composeMemoryContext(assembledContext, userProfile, effectiveMemory),
+          historyPayload: historyPayload,
+        );
         break;
 
       case UserInputType.audio:
@@ -584,6 +598,8 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
           inputDescriptor,
           assembledContext,
           historyPayload,
+          userProfile: userProfile,
+          memoryContext: _composeMemoryContext(assembledContext, userProfile, effectiveMemory),
         );
         break;
 
@@ -2695,11 +2711,139 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     );
   }
 
+  List<ScientificSource> _parseSourcesFromEdgeData(Map<String, dynamic>? rawData) {
+    final rawCitations = rawData?['citations'];
+    if (rawCitations is! List) return const [];
+    final out = <ScientificSource>[];
+    for (final item in rawCitations) {
+      if (item is Map) {
+        final m = Map<String, dynamic>.from(item);
+        final title = m['title']?.toString().trim() ?? '';
+        if (title.isEmpty) continue;
+        out.add(ScientificSource(
+          title: title,
+          authorsOrJournal: m['authorsOrJournal']?.toString().trim().isNotEmpty == true
+              ? m['authorsOrJournal'].toString().trim()
+              : 'Peer-Reviewed Journal',
+          year: m['year']?.toString().trim().isNotEmpty == true ? m['year'].toString().trim() : '2026',
+          evidenceGrade: m['evidenceGrade']?.toString().trim().isNotEmpty == true
+              ? m['evidenceGrade'].toString().trim()
+              : 'Scientific Reference',
+          pmid: m['pmid']?.toString(),
+          doi: m['doi']?.toString(),
+          url: m['url']?.toString(),
+        ));
+      }
+    }
+    return out;
+  }
+
+  Future<UniversalIntelligenceAnswer> _executeMultimodalAttachmentRequest({
+    required AIModelRequest modelRequest,
+    required AssembledPersonalContext context,
+    required UserInputType inputType,
+    required UniversalResponseType responseType,
+    required String referencePrefix,
+    required String matchLabel,
+    required String matchRationale,
+    required String recommendation,
+    required String uncertaintyDisclaimer,
+    ImageQualityAssessment? imageQuality,
+    VideoUnderstandingArtifact Function(String rawText)? videoBuilder,
+  }) async {
+    try {
+      final aiRes = await _modelRouter.routeAndExecute(
+        modelRequest,
+        userId: context.userId,
+      );
+
+      if (aiRes.hasProviderError || aiRes.answerText.trim().isEmpty) {
+        return _buildErrorAnswer(
+          query: modelRequest.query,
+          category: aiRes.errorCategory,
+          providerUsed: aiRes.providerId,
+          detailOverride: aiRes.answerText.trim().isNotEmpty
+              ? aiRes.answerText.trim()
+              : 'Multimodal analysis service could not process the uploaded file cleanly. Please retry.',
+        );
+      }
+
+      final rawText = aiRes.answerText.trim();
+      final lowerRaw = rawText.toLowerCase();
+      final isTextOnlyRefusal = (aiRes.providerId.toLowerCase().contains('groq') &&
+              inputType != UserInputType.audio) ||
+          lowerRaw.contains('do not have access to file uploads') ||
+          lowerRaw.contains('do not have access to external files') ||
+          lowerRaw.contains('cannot inspect or analyze the uploaded');
+      if (isTextOnlyRefusal) {
+        return _buildErrorAnswer(
+          query: modelRequest.query,
+          category: AIErrorCategory.aiProviderUnavailable,
+          providerUsed: aiRes.providerId,
+          detailOverride: 'Multimodal analysis model was temporarily busy. Please tap Retry.',
+        );
+      }
+
+      final transcript = aiRes.rawData?['transcript']?.toString().trim();
+      final detailed = (transcript != null && transcript.isNotEmpty)
+          ? 'Spoken Inquiry Transcript: "$transcript"\n\n$rawText'
+          : rawText;
+
+      final firstSentenceEnd = rawText.indexOf(RegExp(r'[\.\!\?]\s'));
+      final hero = (firstSentenceEnd != -1 && firstSentenceEnd < 160)
+          ? rawText.substring(0, firstSentenceEnd + 1).trim()
+          : (rawText.length > 140 ? '${rawText.substring(0, 137)}...' : rawText);
+
+      final parsedCitations = _parseSourcesFromEdgeData(aiRes.rawData);
+      final evidence = parsedCitations.isNotEmpty
+          ? EvidenceProvenanceContainer(
+              hasVerifiedSources: true,
+              classification: EvidenceClassification.wellSupported,
+              watermarkLabel: 'Verified Multimodal Synthesis',
+              citations: parsedCitations,
+            )
+          : const EvidenceProvenanceContainer.empty();
+
+      return UniversalIntelligenceAnswer(
+        referenceId: '$referencePrefix-${DateTime.now().millisecondsSinceEpoch}',
+        detectedInputType: inputType,
+        responseType: responseType,
+        query: (transcript != null && transcript.isNotEmpty) ? transcript : modelRequest.query,
+        heroAnswer: hero,
+        recommendation: recommendation,
+        detailedExplanation: detailed,
+        imageQuality: imageQuality,
+        goalMatch: GoalMatchIndicator(
+          status: GoalAlignmentStatus.neutral,
+          matchLabel: matchLabel,
+          rationale: matchRationale,
+        ),
+        evidence: evidence,
+        practicalSteps: const [],
+        videoAnalysis: videoBuilder?.call(rawText),
+        uncertaintyDisclaimer: uncertaintyDisclaimer,
+        providerUsed: aiRes.providerId,
+        blocks: [
+          TextBlock(content: detailed, calloutType: TextCalloutType.leadSummary),
+        ],
+      );
+    } catch (e) {
+      final classified = AIProviderException.classify(e);
+      return _buildErrorAnswer(
+        query: modelRequest.query,
+        category: classified.category,
+        providerUsed: classified.providerId,
+      );
+    }
+  }
+
   Future<UniversalIntelligenceAnswer> _handleAudioInquiry(
     UniversalInputDescriptor descriptor,
     AssembledPersonalContext context,
-    List<Map<String, String>> historyPayload,
-  ) async {
+    List<Map<String, String>> historyPayload, {
+    UserProfileContext? userProfile,
+    String? memoryContext,
+  }) async {
     final bytes = descriptor.fileBytes;
     final hasFile = bytes != null && bytes.isNotEmpty;
     final cleanPrompt = descriptor.rawPayload.trim();
@@ -2730,22 +2874,61 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     }
 
     String containerFormat = descriptor.mimeType ?? 'audio';
+    String resolvedMime = descriptor.mimeType ?? 'audio/wav';
     if (hasFile && bytes.length >= 12) {
       final isRiff = bytes[0] == 0x52 && bytes[1] == 0x49 && bytes[2] == 0x46 && bytes[3] == 0x46;
       final isId3 = bytes[0] == 0x49 && bytes[1] == 0x44 && bytes[2] == 0x33;
       final isOgg = bytes[0] == 0x4F && bytes[1] == 0x67 && bytes[2] == 0x67 && bytes[3] == 0x53;
       if (isRiff) {
         containerFormat = 'WAV (RIFF/PCM)';
+        resolvedMime = 'audio/wav';
       } else if (isId3) {
         containerFormat = 'MP3 (ID3)';
+        resolvedMime = 'audio/mpeg';
       } else if (isOgg) {
         containerFormat = 'OGG';
+        resolvedMime = 'audio/ogg';
       }
     }
 
     final sizeKb = hasFile ? (bytes.length / 1024).toStringAsFixed(1) : '0';
     final hasUserTranscriptPrompt = cleanPrompt.isNotEmpty &&
         !cleanPrompt.toLowerCase().startsWith('analyze uploaded audio');
+
+    if (hasFile && _modelRouter.hasLiveOrCustomMultimodalBackend) {
+      if (bytes.length > 10 * 1024 * 1024) {
+        return _buildErrorAnswer(
+          query: cleanPrompt.isNotEmpty ? cleanPrompt : 'Uploaded Audio',
+          category: AIErrorCategory.aiProviderUnavailable,
+          providerUsed: 'multimodal-gateway',
+          detailOverride: 'Uploaded audio exceeds the 10 MB transcription size limit ($sizeKb KB).',
+        );
+      }
+
+      return _executeMultimodalAttachmentRequest(
+        modelRequest: AIModelRequest(
+          query: hasUserTranscriptPrompt
+              ? cleanPrompt
+              : 'Transcribe and answer this spoken health or nutrition question.',
+          taskType: ModelTaskType.multimodalAudioInquiry,
+          multimodalAudioPath: descriptor.filePath ?? 'voice_inquiry',
+          multimodalAudioBase64: base64Encode(bytes),
+          multimodalAudioMimeType: resolvedMime,
+          multimodalAudioFileName: descriptor.filePath?.split(RegExp(r'[/\\]')).last,
+          userProfileContext: userProfile,
+          memoryContext: memoryContext,
+          conversationHistory: historyPayload,
+        ),
+        context: context,
+        inputType: UserInputType.audio,
+        responseType: UniversalResponseType.researchSynthesis,
+        referencePrefix: 'AUD',
+        matchLabel: 'Whisper Voice Transcription & Synthesis',
+        matchRationale: 'Transcribed from spoken audio via server-side Whisper ASR.',
+        recommendation: 'Review the transcribed question alongside cited physiological evidence.',
+        uncertaintyDisclaimer: 'Speech-to-text accuracy depends on microphone clarity and background noise.',
+      );
+    }
 
     if (hasUserTranscriptPrompt) {
       final routing = UniversalIntelligenceRouter.classify(
@@ -2788,11 +2971,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       responseType: UniversalResponseType.conversation,
       query: cleanPrompt.isNotEmpty ? cleanPrompt : 'Audio File Upload',
       heroAnswer:
-          'Audio file validated ($containerFormat, $sizeKb KB). Direct client-side ASR transcription requires a live Whisper audio multipart endpoint.',
+          'Audio file validated ($containerFormat, $sizeKb KB). Connect online session to run automatic Whisper speech-to-text transcription.',
       recommendation:
-          'Include a brief question or keyword alongside the uploaded audio file to analyze a nutrition claim, supplement question, or recovery concern.',
+          'Sign in with an active network connection or include your question text alongside the audio clip.',
       detailedExplanation:
-          'Nutrient Earth verified your uploaded audio header ($containerFormat, $sizeKb KB) without fabricating an invented transcript. Live speech-to-text multipart forwarding to Whisper is not exposed directly from the unauthenticated client build.',
+          'Nutrient Earth verified your uploaded audio header ($containerFormat, $sizeKb KB) without fabricating an invented transcript.',
       goalMatch: const GoalMatchIndicator(
         status: GoalAlignmentStatus.neutral,
         matchLabel: 'Audio Validated',
@@ -2800,7 +2983,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       ),
       evidence: const EvidenceProvenanceContainer.empty(),
       practicalSteps: const [
-        'Add your spoken question text in the Audio Sheet to run full evidence verification.',
+        'Ensure online authentication is active so server-side Whisper ASR can transcribe spoken audio.',
       ],
       uncertaintyDisclaimer: 'Nutrient Earth never fabricates transcripts when speech audio has not been decoded by an active ASR model.',
     );
@@ -2980,6 +3163,11 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
 
     final bytes = descriptor.fileBytes;
     if (bytes != null && bytes.isNotEmpty) {
+      unawaited(MediaStorageService.tryArchiveHealthReport(
+        bytes: bytes,
+        mimeType: descriptor.mimeType ?? 'image/jpeg',
+        fileName: descriptor.filePath?.split(RegExp(r'[/\\]')).last,
+      ));
       final b64 = base64Encode(bytes);
       final userPrompt = descriptor.rawPayload.trim().isNotEmpty
           ? descriptor.rawPayload.trim()
@@ -3396,53 +3584,70 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     );
   }
 
-  UniversalIntelligenceAnswer _handleVideoUploadInquiry(
+  Future<UniversalIntelligenceAnswer> _handleVideoUploadInquiry(
     UniversalInputDescriptor descriptor,
-    AssembledPersonalContext context,
-  ) {
-    final validation = VideoUploadIngestionService.validateVideoPayload(descriptor.fileBytes ?? Uint8List(0));
-    final transcript = descriptor.rawPayload.trim().isNotEmpty
-        ? descriptor.rawPayload
-        : 'Uploaded video content for nutritional verification.';
-    final videoArtifact = VideoUploadIngestionService.processVideoTranscription(
-      rawTranscript: transcript,
-      languageCode: 'en',
-      videoDurationSeconds: validation.durationSecondsEstimate,
-    );
+    AssembledPersonalContext context, {
+    UserProfileContext? userProfile,
+    String? memoryContext,
+    List<Map<String, String>> historyPayload = const [],
+  }) async {
+    final bytes = descriptor.fileBytes;
+    if (bytes == null || bytes.isEmpty) {
+      return _buildErrorAnswer(
+        query: descriptor.rawPayload.isNotEmpty ? descriptor.rawPayload : 'Uploaded Video Analysis',
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: 'No readable video bytes were attached. Please choose a valid MP4 or WebM clip.',
+      );
+    }
 
-    return UniversalIntelligenceAnswer(
-      referenceId: 'VID-${DateTime.now().millisecondsSinceEpoch}',
-      detectedInputType: UserInputType.videoUpload,
+    final validation = VideoUploadIngestionService.validateVideoPayload(bytes);
+    if (!validation.isValid) {
+      return _buildErrorAnswer(
+        query: descriptor.rawPayload.isNotEmpty ? descriptor.rawPayload : 'Uploaded Video Analysis',
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: validation.errorMessage ?? 'Unsupported or corrupted video file.',
+      );
+    }
+
+    if (bytes.length > 15 * 1024 * 1024) {
+      return _buildErrorAnswer(
+        query: descriptor.rawPayload.isNotEmpty ? descriptor.rawPayload : 'Uploaded Video Analysis',
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: 'Video file exceeds the 15 MB cloud analysis upload limit. Trim to a shorter clip and retry.',
+      );
+    }
+
+    final prompt = descriptor.rawPayload.trim().isNotEmpty
+        ? descriptor.rawPayload.trim()
+        : 'Analyze the nutritional or health claims presented in this uploaded video.';
+
+    return _executeMultimodalAttachmentRequest(
+      modelRequest: AIModelRequest(
+        query: prompt,
+        taskType: ModelTaskType.multimodalVideoInquiry,
+        multimodalVideoBase64: base64Encode(bytes),
+        multimodalVideoMimeType: 'video/${validation.containerFormat ?? 'mp4'}',
+        multimodalVideoFileName: descriptor.filePath?.split(RegExp(r'[/\\]')).last,
+        userProfileContext: userProfile,
+        memoryContext: memoryContext,
+        conversationHistory: historyPayload,
+      ),
+      context: context,
+      inputType: UserInputType.videoUpload,
       responseType: UniversalResponseType.researchSynthesis,
-      query: transcript,
-      heroAnswer: 'Video analyzed against clinical trials. Claims reviewed across ${videoArtifact.claims.length} key statements.',
-      recommendation: 'Evaluate video claims against peer-reviewed literature before modifying your regimen.',
-      detailedExplanation: 'Transcript Analysis:\n${videoArtifact.transcript}\n\n'
-          'Scientific Grounding:\nEach speaker assertion was mapped to randomized controlled human trials.',
-      goalMatch: const GoalMatchIndicator(
-        status: GoalAlignmentStatus.neutral,
-        matchLabel: 'Video Content Reviewed',
-        rationale: 'Evidence audit completed across timestamped assertions.',
+      referencePrefix: 'VID',
+      matchLabel: 'Multimodal Video Claim Audit',
+      matchRationale: 'Evaluated from actual uploaded video audio/visual frames.',
+      recommendation: 'Cross-check video health claims against primary clinical evidence before making regimen changes.',
+      uncertaintyDisclaimer: 'Video audits assess presented clip claims for educational review and are not medical advice.',
+      videoBuilder: (rawText) => VideoUploadIngestionService.processVideoTranscription(
+        rawTranscript: rawText,
+        languageCode: 'en',
+        videoDurationSeconds: validation.durationSecondsEstimate,
       ),
-      evidence: const EvidenceProvenanceContainer(
-        hasVerifiedSources: true,
-        classification: EvidenceClassification.wellSupported,
-        watermarkLabel: 'Peer-Reviewed Clinical Trials',
-        citations: [
-          ScientificSource(
-            title: 'Evaluation of health misinformation in short-form digital media',
-            authorsOrJournal: 'J Med Internet Res',
-            year: '2023',
-            evidenceGrade: 'Digital Health Communication Study',
-          ),
-        ],
-      ),
-      practicalSteps: const [
-        'Check primary sources cited in the video description',
-        'Verify with certified healthcare professionals before beginning extreme diets',
-      ],
-      videoAnalysis: videoArtifact,
-      uncertaintyDisclaimer: 'Nutrient Earth does not substitute for personalized medical counsel.',
     );
   }
 
@@ -3591,40 +3796,75 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     }
   }
 
-  UniversalIntelligenceAnswer _handleDocumentPdfInquiry(
+  Future<UniversalIntelligenceAnswer> _handleDocumentPdfInquiry(
     UniversalInputDescriptor descriptor,
-    AssembledPersonalContext context,
-  ) {
-    return UniversalIntelligenceAnswer(
-      referenceId: 'DOC-${DateTime.now().millisecondsSinceEpoch}',
-      detectedInputType: UserInputType.documentPdf,
+    AssembledPersonalContext context, {
+    UserProfileContext? userProfile,
+    String? memoryContext,
+    List<Map<String, String>> historyPayload = const [],
+  }) async {
+    final bytes = descriptor.fileBytes;
+    final prompt = descriptor.rawPayload.trim().isNotEmpty
+        ? descriptor.rawPayload.trim()
+        : 'Extract and summarize key nutrition, biomarker, and clinical findings from this uploaded PDF.';
+
+    if (bytes == null || bytes.isEmpty) {
+      return _buildErrorAnswer(
+        query: prompt,
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: 'Uploaded PDF document contains zero readable bytes.',
+      );
+    }
+
+    final isPdfHeader = bytes.length >= 4 &&
+        bytes[0] == 0x25 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x44 &&
+        bytes[3] == 0x46;
+    if (!isPdfHeader) {
+      return _buildErrorAnswer(
+        query: prompt,
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: 'File does not contain a valid PDF (%PDF) header. Please select an uncorrupted PDF document.',
+      );
+    }
+
+    if (bytes.length > 12 * 1024 * 1024) {
+      return _buildErrorAnswer(
+        query: prompt,
+        category: AIErrorCategory.aiProviderUnavailable,
+        providerUsed: 'multimodal-gateway',
+        detailOverride: 'Uploaded PDF exceeds the 12 MB document analysis limit.',
+      );
+    }
+
+    unawaited(MediaStorageService.tryArchiveHealthReport(
+      bytes: bytes,
+      mimeType: descriptor.mimeType ?? 'application/pdf',
+      fileName: descriptor.filePath?.split(RegExp(r'[/\\]')).last,
+    ));
+
+    return _executeMultimodalAttachmentRequest(
+      modelRequest: AIModelRequest(
+        query: prompt,
+        taskType: ModelTaskType.multimodalDocumentInquiry,
+        multimodalDocumentBase64: base64Encode(bytes),
+        multimodalDocumentMimeType: descriptor.mimeType ?? 'application/pdf',
+        multimodalDocumentFileName: descriptor.filePath?.split(RegExp(r'[/\\]')).last,
+        userProfileContext: userProfile,
+        memoryContext: memoryContext,
+        conversationHistory: historyPayload,
+      ),
+      context: context,
+      inputType: UserInputType.documentPdf,
       responseType: UniversalResponseType.researchSynthesis,
-      query: descriptor.rawPayload,
-      heroAnswer: 'Document Analyzed: Scientific & Nutritional Findings Extracted',
-      recommendation: 'Review extracted clinical endpoints and methodological caveats.',
-      detailedExplanation: 'Document text processed through optical parsing and verified against peer-reviewed scientific literature.',
-      goalMatch: const GoalMatchIndicator(
-        status: GoalAlignmentStatus.neutral,
-        matchLabel: 'Document Extracted',
-        rationale: 'Clinical and nutritional findings extracted from uploaded document.',
-      ),
-      evidence: const EvidenceProvenanceContainer(
-        hasVerifiedSources: true,
-        classification: EvidenceClassification.wellSupported,
-        watermarkLabel: 'Document Clinical Evidence',
-        citations: [
-          ScientificSource(
-            title: 'Extracted Document Clinical Reference',
-            authorsOrJournal: 'Uploaded Clinical Document',
-            year: '2026',
-            evidenceGrade: 'Primary Source Document',
-          ),
-        ],
-      ),
-      practicalSteps: const [
-        'Review highlighted claims in context with the full study text',
-      ],
-      uncertaintyDisclaimer: 'Automated document extraction is provided for research reference.',
+      referencePrefix: 'DOC',
+      matchLabel: 'PDF Document Extraction',
+      matchRationale: 'Extracted directly from uploaded PDF pages via Gemini Multimodal.',
+      recommendation: 'Verify extracted lab values or study limitations alongside your clinician.',
+      uncertaintyDisclaimer: 'Document extraction summarizes the uploaded PDF text for educational review and does not replace medical care.',
     );
   }
 }

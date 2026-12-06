@@ -562,8 +562,58 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             isLabDocumentAttachment,
             orElse: () => attachments.first,
           );
+          final docBytes = docAttachment.fileBytes;
+          final boundedMem = _buildBoundedMemoryContextString();
 
-          // Extract candidate biomarker records into draft status under clinical governance
+          if (docBytes != null && docBytes.isNotEmpty) {
+            final docDescriptor = UniversalInputDescriptor(
+              id: 'doc_${DateTime.now().millisecondsSinceEpoch}',
+              type: UserInputType.documentPdf,
+              source: InputSourceType.filePicker,
+              rawContent: trimmed.isNotEmpty ? trimmed : docAttachment.fileName,
+              sanitizedContent: trimmed.isNotEmpty ? trimmed : docAttachment.fileName,
+              filePath: docAttachment.fileName,
+              fileBytes: docBytes,
+              mimeType: docAttachment.mimeType,
+              fileSizeBytes: docAttachment.fileSizeBytes ?? docBytes.length,
+              metadata: {
+                'fileName': docAttachment.fileName,
+                if (boundedMem != null) 'memoryContext': boundedMem,
+              },
+              createdAt: DateTime.now(),
+            );
+            final ans = await _effectiveSearchEngine.executeSearch(
+              inputDescriptor: docDescriptor,
+              conversationSessionId: convId,
+              userProfile: state.userProfile,
+            );
+            final isErr = ans.responseType == UniversalResponseType.error;
+            final resolvedAssistant = ChatMessage(
+              id: assistantPlaceholderId,
+              conversationId: convId,
+              role: ChatRole.assistant,
+              text: isErr
+                  ? ans.heroAnswer
+                  : (ans.detailedExplanation.trim().isNotEmpty
+                      ? ans.detailedExplanation.trim()
+                      : ans.heroAnswer),
+              timestamp: DateTime.now(),
+              capabilityType: ChatCapabilityType.multimodalAnalysis,
+              isError: isErr,
+              errorMessage: isErr ? ans.heroAnswer : null,
+              evidenceBadge: isErr ? null : ans.goalMatch.matchLabel,
+              disclaimer: isErr
+                  ? null
+                  : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
+            );
+            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
+            if (!isErr) {
+              await _persistTurn(userMessage, resolvedAssistant);
+            }
+            return;
+          }
+
+          // Offline governance test fallback when metadata-only ChatAttachment (null bytes) is supplied
           final draftBiomarker = HealthMemoryRecord.draftExtraction(
             userId: state.userProfile?.userId ?? 'current_user',
             recordType: HealthRecordType.labResult,
@@ -601,16 +651,21 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         // Audio / Video Attachments -> validate binary headers & delegate through SearchEngine
         if (attachments.any((a) => a.isAudio || a.isVideo)) {
           final mediaAtt = attachments.firstWhere((a) => a.isAudio || a.isVideo);
+          final boundedMem = _buildBoundedMemoryContextString();
           final descriptor = UniversalInputDescriptor(
             id: 'media_${DateTime.now().millisecondsSinceEpoch}',
             type: mediaAtt.isAudio ? UserInputType.audio : UserInputType.videoUpload,
             source: mediaAtt.isAudio ? InputSourceType.audioFile : InputSourceType.filePicker,
             rawContent: trimmed.isNotEmpty ? trimmed : mediaAtt.fileName,
             sanitizedContent: trimmed.isNotEmpty ? trimmed : mediaAtt.fileName,
+            filePath: mediaAtt.fileName,
             fileBytes: mediaAtt.fileBytes,
             mimeType: mediaAtt.mimeType,
             fileSizeBytes: mediaAtt.fileSizeBytes ?? mediaAtt.fileBytes?.length,
-            metadata: {'fileName': mediaAtt.fileName},
+            metadata: {
+              'fileName': mediaAtt.fileName,
+              if (boundedMem != null) 'memoryContext': boundedMem,
+            },
             createdAt: DateTime.now(),
           );
           final ans = await _effectiveSearchEngine.executeSearch(
@@ -619,9 +674,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             userProfile: state.userProfile,
           );
           final isErr = ans.responseType == UniversalResponseType.error;
-          final body = ans.detailedExplanation.trim().isNotEmpty
-              ? '**${ans.heroAnswer}**\n\n${ans.detailedExplanation}'
-              : ans.heroAnswer;
+          final body = isErr
+              ? ans.heroAnswer
+              : (ans.detailedExplanation.trim().isNotEmpty
+                  ? ans.detailedExplanation.trim()
+                  : ans.heroAnswer);
           final resolvedAssistant = ChatMessage(
             id: assistantPlaceholderId,
             conversationId: convId,
@@ -631,10 +688,15 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             capabilityType: ChatCapabilityType.multimodalAnalysis,
             isError: isErr,
             errorMessage: isErr ? ans.heroAnswer : null,
-            disclaimer: ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null,
+            evidenceBadge: isErr ? null : ans.goalMatch.matchLabel,
+            disclaimer: isErr
+                ? null
+                : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
           );
           _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-          await _persistTurn(userMessage, resolvedAssistant);
+          if (!isErr) {
+            await _persistTurn(userMessage, resolvedAssistant);
+          }
           return;
         }
 

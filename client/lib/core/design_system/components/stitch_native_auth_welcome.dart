@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../services/startup_coordinator.dart';
+import '../../widgets/legal_policy_dialogs.dart';
 import '../tokens/ne_tokens.dart';
 import 'stitch_view_interface.dart';
 
@@ -667,44 +668,6 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
     });
   }
 
-  void _showPolicyDialog(String title, String body) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(
-          title,
-          style: GoogleFonts.newsreader(
-            fontSize: 20,
-            fontWeight: FontWeight.w700,
-            color: NETokens.darkEvergreen,
-          ),
-        ),
-        content: SingleChildScrollView(
-          child: Text(
-            body,
-            style: GoogleFonts.manrope(
-              fontSize: 13.5,
-              height: 1.5,
-              color: NETokens.textSecondary,
-            ),
-          ),
-        ),
-        actions: [
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: NETokens.darkEvergreen,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -1123,19 +1086,18 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                     spacing: 12,
                     children: [
                       TextButton(
-                        onPressed: () => _showPolicyDialog(
-                          'Data Sovereignty',
-                          'Your onboarding responses, daily plan tasks, and streak history remain strictly scoped to your authenticated user ID with Postgres Row-Level Security.',
-                        ),
-                        child: const Text('Data Sovereignty',
+                        onPressed: () => LegalPolicyDialogs.showPrivacyPolicy(context),
+                        child: const Text('Privacy Policy',
                             style: TextStyle(fontSize: 12)),
                       ),
                       TextButton(
-                        onPressed: () => _showPolicyDialog(
-                          'AI Transparency & Disclaimer',
-                          'Nutrient Earth provides educational nutrition synthesis paired with clinical citations. It does not replace diagnosis or personalized medical care from your physician.',
-                        ),
-                        child: const Text('Privacy & AI Terms',
+                        onPressed: () => LegalPolicyDialogs.showTermsAndDisclaimer(context),
+                        child: const Text('Terms & Health Disclaimer',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                      TextButton(
+                        onPressed: () => LegalPolicyDialogs.showSupportAndDeletionInfo(context),
+                        child: const Text('Account Deletion & Support',
                             style: TextStyle(fontSize: 12)),
                       ),
                     ],

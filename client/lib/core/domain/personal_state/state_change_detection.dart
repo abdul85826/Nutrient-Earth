@@ -96,9 +96,17 @@ class StateChangeDetection {
 
     final baseVal = baseline.baselineValue;
     final stdDev = baseline.standardDeviation ?? 0.0;
+    final relDelta =
+        baseVal != 0 ? (observedValue - baseVal).abs() / baseVal.abs() : 1.0;
 
     // 2. Outlier / Sensor Artifact detection
-    if (stdDev > 0 && (observedValue - baseVal).abs() > (outlierThresholdMultiplier * stdDev)) {
+    // Genuine clinical dips (e.g., 5.2h sleep vs 7.5h baseline = -30.7%) can exceed 4x tight SDs;
+    // require both statistical extreme (> threshold * SD) and large relative deviation (>= 55%) or negative value.
+    if (observedValue < 0 ||
+        (stdDev > 0 &&
+            (observedValue - baseVal).abs() >
+                (outlierThresholdMultiplier * stdDev) &&
+            relDelta >= 0.55)) {
       return StateChangeDetection(
         id: const Uuid().v4(),
         userId: userId,

@@ -11,6 +11,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/session_cleanup_service.dart';
+import '../../../core/widgets/legal_policy_dialogs.dart';
 import '../../today/presentation/widgets/daily_research_feed_widget.dart';
 import '../../today/presentation/widgets/live_telemetry_strip_widget.dart';
 import '../../today/presentation/widgets/proactive_guidance_card_widget.dart';
@@ -391,7 +392,64 @@ class ProfileScreen extends ConsumerWidget {
                 ),
               ),
 
-              const SizedBox(height: 32),
+              const SizedBox(height: 12),
+
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  key: const Key('profile_delete_account_btn'),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: const Color(0xFFFEF2F2),
+                    foregroundColor: const Color(0xFF9E2A2B),
+                    side: const BorderSide(color: Color(0xFFF3C6C6)),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                    padding: const EdgeInsets.symmetric(vertical: 14),
+                  ),
+                  icon: const Icon(Icons.delete_forever_outlined, size: 18, color: Color(0xFF9E2A2B)),
+                  label: const Text(
+                    'Delete Account Permanently',
+                    style: TextStyle(
+                      fontFamily: 'Manrope',
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  onPressed: () => SessionCleanupService.confirmAndDeleteAccount(context, ref),
+                ),
+              ),
+
+              const SizedBox(height: 14),
+
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  TextButton(
+                    onPressed: () => LegalPolicyDialogs.showPrivacyPolicy(context),
+                    child: const Text(
+                      'Privacy Policy',
+                      style: TextStyle(fontFamily: 'Manrope', fontSize: 12, color: Color(0xFF38675A)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => LegalPolicyDialogs.showTermsAndDisclaimer(context),
+                    child: const Text(
+                      'Terms & Disclaimer',
+                      style: TextStyle(fontFamily: 'Manrope', fontSize: 12, color: Color(0xFF38675A)),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () => LegalPolicyDialogs.showSupportAndDeletionInfo(context),
+                    child: const Text(
+                      'Support',
+                      style: TextStyle(fontFamily: 'Manrope', fontSize: 12, color: Color(0xFF38675A)),
+                    ),
+                  ),
+                ],
+              ),
+
+              const SizedBox(height: 28),
             ],
           ),
         ),

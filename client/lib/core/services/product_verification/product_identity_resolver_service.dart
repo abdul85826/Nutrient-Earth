@@ -295,7 +295,11 @@ class DefaultProductIdentityResolverService implements ProductIdentityResolverSe
             }
           }
           final ingScoreRatio = matchedIngs / visibleIngredients.length;
-          score = (0.70 + (ingScoreRatio * 0.28)).clamp(0.0, 0.98);
+          final formulationCoverage = candIngs.isNotEmpty
+              ? (matchedIngs / candIngs.length).clamp(0.0, 1.0)
+              : ingScoreRatio;
+          score = (0.55 + (ingScoreRatio * 0.25) + (formulationCoverage * 0.18))
+              .clamp(0.0, 0.98);
         }
 
         matchedCandidates.add(ProductIdentityCandidate(

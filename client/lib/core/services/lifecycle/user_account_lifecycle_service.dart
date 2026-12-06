@@ -3,6 +3,7 @@
 // Part of God Mode User Lifecycle, Retention & Communication Intelligence
 // ==============================================================================
 
+import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/communication/communication_models.dart';
 import 'installation_lifecycle_service.dart';
@@ -110,7 +111,46 @@ class DefaultUserAccountLifecycleService implements UserAccountLifecycleService 
     final now = DateTime.now().toUtc();
     final requestId = 'del_${now.millisecondsSinceEpoch}_${userId.hashCode.abs()}';
 
-    // 1. Instantly register hard suppression for userId to block all retention & communication
+    final client = _supabase;
+    if (client != null) {
+      final response = await client.functions.invoke(
+        'delete-account',
+        body: {
+          'confirm': 'DELETE',
+          'reason': reason,
+        },
+      );
+
+      final dynamic payload = response.data is String
+          ? (() {
+              try {
+                return jsonDecode(response.data as String);
+              } catch (_) {
+                return null;
+              }
+            })()
+          : response.data;
+
+      if (response.status != 200 || (payload is Map && payload['deleted'] != true)) {
+        final errDetail = payload is Map ? (payload['error'] ?? payload['details']) : null;
+        throw Exception(
+          errDetail?.toString() ?? 'Account deletion failed (HTTP ${response.status}).',
+        );
+      }
+
+      final result = AccountDeletionResult(
+        requestId: requestId,
+        userId: userId,
+        status: AccountDeletionStatus.completed,
+        suppressionApplied: true,
+        cryptoShredded: true,
+        requestedAt: now,
+      );
+      _deletionRequests[userId] = result;
+      return result;
+    }
+
+    // Offline unit-test mode: record local suppression + detach mock devices
     await _communicationEngine.recordSuppression(CommunicationSuppressionRecord(
       suppressionId: 'sup_user_$userId',
       recipientIdentifier: userId,
@@ -119,7 +159,6 @@ class DefaultUserAccountLifecycleService implements UserAccountLifecycleService 
       createdAt: now,
     ));
 
-    // 2. Also register suppression for email if provided
     if (email != null && email.isNotEmpty) {
       await _communicationEngine.recordSuppression(CommunicationSuppressionRecord(
         suppressionId: 'sup_email_${email.hashCode.abs()}',
@@ -130,7 +169,6 @@ class DefaultUserAccountLifecycleService implements UserAccountLifecycleService 
       ));
     }
 
-    // 3. Detach all registered installations for this user
     final installations = await _installationService.getUserInstallations(userId);
     for (final inst in installations) {
       await _installationService.detachUserOnLogout(
@@ -138,7 +176,6 @@ class DefaultUserAccountLifecycleService implements UserAccountLifecycleService 
       );
     }
 
-    // 4. Record deletion request
     final result = AccountDeletionResult(
       requestId: requestId,
       userId: userId,
@@ -149,23 +186,38 @@ class DefaultUserAccountLifecycleService implements UserAccountLifecycleService 
     );
 
     _deletionRequests[userId] = result;
-
-    if (_supabase != null) {
-      try {
-        await _supabase.from('account_deletion_requests').insert({
-          'request_id': requestId,
-          'user_id': userId,
-          'status': result.status.toDbValue(),
-          'suppression_applied': true,
-          'crypto_shredded': true,
-          'reason': reason,
-          'requested_at': now.toIso8601String(),
-          'completed_at': now.toIso8601String(),
-        });
-      } catch (_) {}
-    }
-
     return result;
+  }
+
+  /// Executes server-side permanent deletion via Supabase Edge Function `delete-account`.
+  static Future<void> executeLiveAccountDeletion({
+    required SupabaseClient client,
+    String reason = 'User requested permanent in-app account deletion',
+  }) async {
+    final response = await client.functions.invoke(
+      'delete-account',
+      body: {
+        'confirm': 'DELETE',
+        'reason': reason,
+      },
+    );
+
+    final dynamic payload = response.data is String
+        ? (() {
+            try {
+              return jsonDecode(response.data as String);
+            } catch (_) {
+              return null;
+            }
+          })()
+        : response.data;
+
+    if (response.status != 200 || (payload is Map && payload['deleted'] != true)) {
+      final errDetail = payload is Map ? (payload['error'] ?? payload['details']) : null;
+      throw StateError(
+        errDetail?.toString() ?? 'Permanent deletion failed (HTTP ${response.status}).',
+      );
+    }
   }
 
   @override

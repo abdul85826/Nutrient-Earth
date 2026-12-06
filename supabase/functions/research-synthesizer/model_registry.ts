@@ -155,8 +155,15 @@ export class CentralModelRegistry {
       };
     }
 
-    // 2. Multimodal Image Analysis: Must route to Gemini
-    if (request.image || request.taskType === 'food_image_analysis') {
+    // 2. Multimodal Image / PDF Document / Video Analysis: Must route to Gemini
+    if (
+      request.image ||
+      request.document ||
+      request.video ||
+      request.taskType === 'food_image_analysis' ||
+      request.taskType === 'document_processing' ||
+      request.taskType === 'video_understanding'
+    ) {
       if (adapters.gemini.isProviderAvailable()) {
         return {
           providerId: 'gemini',

@@ -7,8 +7,8 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.8';
-import { GroqProviderAdapter } from './groq_adapter.ts';
-import { GeminiProviderAdapter } from './gemini_adapter.ts';
+import { GroqProviderAdapter, AudioValidationError } from './groq_adapter.ts';
+import { GeminiProviderAdapter, GeminiValidationError } from './gemini_adapter.ts';
 import { OpenRouterProviderAdapter } from './openrouter_adapter.ts';
 import { CentralModelRegistry } from './model_registry.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
@@ -99,15 +99,38 @@ serve(async (req: Request) => {
 
     // 3. Parse and Validate Request Payload
     const body = (await req.json()) as SynthesizerRequest;
-    if (!body || typeof body.query !== 'string' || body.query.trim().length === 0) {
+    const hasUploadedMedia = Boolean(body?.image || body?.audio || body?.document || body?.video);
+    const rawQuery = typeof body?.query === 'string' ? body.query.trim() : '';
+
+    if (!body || (!rawQuery && !hasUploadedMedia)) {
       return new Response(
         JSON.stringify({ error: 'Bad Request: Missing required research query string.', correlationId }),
         { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
 
-    const query = body.query.trim();
     const effectiveCorrelationId = body.correlationId?.trim() || correlationId;
+
+    // Require an authenticated Supabase session for uploaded media payloads
+    if (hasUploadedMedia && !authenticatedUserId) {
+      return new Response(
+        JSON.stringify({
+          error: 'Unauthorized: Uploaded image, audio, document, or video analysis requires an authenticated session.',
+          code: 'AUTH_REQUIRED_FOR_MEDIA_UPLOAD',
+          errorCategory: 'aiProviderAuthenticationFailed',
+          correlationId: effectiveCorrelationId,
+        }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    let query = rawQuery || (body.audio
+      ? 'Transcribe and answer this spoken health/nutrition question.'
+      : body.document
+      ? 'Extract key scientific or clinical findings from this uploaded PDF.'
+      : body.video
+      ? 'Audit health and nutrition claims in this uploaded video.'
+      : 'Analyze this uploaded food or nutrition image.');
 
     // 4. Server-Side Health Data Privacy Guardrail & Personalization Gating
     const isPersonalHealthData =
@@ -200,6 +223,40 @@ serve(async (req: Request) => {
       }
     }
 
+    // Handle audio speech transcription via Groq Whisper before text synthesis
+    let transcribedSpeech: string | undefined = undefined;
+    if (body.audio) {
+      try {
+        transcribedSpeech = await groqAdapter.transcribeAudio(body.audio);
+        const isGenericPrompt = rawQuery.length === 0 ||
+          rawQuery.toLowerCase().startsWith('analyze uploaded audio') ||
+          rawQuery.toLowerCase().startsWith('transcribe and answer');
+        query = isGenericPrompt
+          ? transcribedSpeech
+          : `${rawQuery}\n\n[Spoken Audio Transcript]: ${transcribedSpeech}`;
+      } catch (audioErr: unknown) {
+        if (audioErr instanceof AudioValidationError) {
+          return new Response(
+            JSON.stringify({
+              error: audioErr.message,
+              errorCategory: 'invalidInput',
+              correlationId: effectiveCorrelationId,
+            }),
+            { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            error: 'Speech transcription service was unable to process the uploaded audio.',
+            details: String(audioErr).substring(0, 200),
+            errorCategory: 'aiProviderUnavailable',
+            correlationId: effectiveCorrelationId,
+          }),
+          { status: 502, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+    }
+
     const enrichedRequest: SynthesizerRequest = {
       ...body,
       query,
@@ -241,8 +298,8 @@ serve(async (req: Request) => {
     // 7. Route Execution with Cascading Failover (respecting optimal route order, no duplicate calls)
     const providerFailures: Array<{ provider: string; error: string; category: string; httpStatus?: number }> = [];
     const providerOrder: Array<'groq' | 'gemini' | 'openrouter'> = (() => {
-      // Never fall back to text-only Groq/OpenRouter when an image payload requires Gemini Vision.
-      if (enrichedRequest.image) return ['gemini'];
+      // Never fall back to text-only Groq/OpenRouter when media requires Gemini multimodal understanding.
+      if (enrichedRequest.image || enrichedRequest.document || enrichedRequest.video) return ['gemini'];
       if (route.providerId === 'gemini') return ['gemini', 'groq', 'openrouter'];
       if (route.providerId === 'openrouter') return ['openrouter', 'groq', 'gemini'];
       return ['groq', 'gemini', 'openrouter'];
@@ -252,6 +309,7 @@ serve(async (req: Request) => {
       if (p === 'groq' && groqAdapter.isProviderAvailable()) {
         try {
           const answer = await groqAdapter.synthesize(enrichedRequest, route.providerId === 'groq' ? route.modelId : undefined);
+          if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
             correlationId: effectiveCorrelationId,
@@ -278,6 +336,7 @@ serve(async (req: Request) => {
         try {
           const geminiModel = route.providerId === 'gemini' ? route.modelId : geminiAdapter.getModelId();
           const answer = await geminiAdapter.synthesize(enrichedRequest, geminiModel);
+          if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
             correlationId: effectiveCorrelationId,
@@ -294,6 +353,16 @@ serve(async (req: Request) => {
             headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
           });
         } catch (err: unknown) {
+          if (err instanceof GeminiValidationError) {
+            return new Response(
+              JSON.stringify({
+                error: err.message,
+                errorCategory: 'invalidInput',
+                correlationId: effectiveCorrelationId,
+              }),
+              { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId } }
+            );
+          }
           const msg = String(err);
           const status = (err as any)?.httpStatus;
           providerFailures.push({ provider: 'gemini', error: msg.substring(0, 180), category: classifyUpstreamError(msg, status), httpStatus: status });
@@ -303,6 +372,7 @@ serve(async (req: Request) => {
       if (p === 'openrouter' && openrouterAdapter.isProviderAvailable()) {
         try {
           const answer = await openrouterAdapter.synthesize(enrichedRequest);
+          if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
             correlationId: effectiveCorrelationId,
@@ -326,14 +396,15 @@ serve(async (req: Request) => {
       }
     }
 
-    // 8. Pure greetings or genuine deterministic calculation may still resolve offline;
+    // 8. Pure greetings or genuine deterministic calculation may still resolve offline (never for uploaded media);
     // all other AI synthesis failures MUST return an explicit, honest error (HTTP 503).
     const lowerQ = query.toLowerCase();
-    const isDeterministicCapable =
+    const isDeterministicCapable = !hasUploadedMedia && (
       isConversationalQuery(enrichedRequest) ||
       lowerQ.includes('bmr') ||
       lowerQ.includes('tdee') ||
-      lowerQ.includes('bmi');
+      lowerQ.includes('bmi')
+    );
 
     if (isDeterministicCapable) {
       const deterministicAnswer = generateDeterministicEvidenceFallback(query, verifiedUserContext);

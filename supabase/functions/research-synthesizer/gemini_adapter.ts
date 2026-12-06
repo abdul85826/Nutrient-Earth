@@ -10,6 +10,7 @@ import {
   CircuitState,
   FoodAnalysisPayload,
   MultimodalImagePayload,
+  MultimodalMediaPayload,
   ResearchAnswerPayload,
   ResearchCitationPayload,
   SynthesizerRequest,
@@ -50,9 +51,17 @@ export class GeminiProviderAdapter {
   private readonly defaultModel: string;
   private readonly config: CircuitBreakerConfig;
 
-  // Image validation constraints
+  // Media validation constraints
   private static readonly MAX_IMAGE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
+  private static readonly MAX_DOCUMENT_SIZE_BYTES = 12 * 1024 * 1024; // 12MB
+  private static readonly MAX_VIDEO_SIZE_BYTES = 15 * 1024 * 1024; // 15MB
   private static readonly ALLOWED_MIME_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
+  private static readonly ALLOWED_DOC_MIME_TYPES = new Set(['application/pdf']);
+  private static readonly ALLOWED_VIDEO_MIME_TYPES = new Set([
+    'video/mp4',
+    'video/webm',
+    'video/quicktime',
+  ]);
 
   // Circuit breaker state
   private circuitState: CircuitState = 'CLOSED';
@@ -136,26 +145,61 @@ export class GeminiProviderAdapter {
   }
 
   /**
-   * Validates image MIME type, payload structure, and estimated size.
+   * Validates image, PDF document, or video MIME type, payload structure, and size.
    */
+  public static validateMediaPayload(
+    media: MultimodalMediaPayload | MultimodalImagePayload,
+    allowedMimes: Set<string>,
+    maxBytes: number,
+    label: string
+  ): string {
+    if (!media.base64Data || media.base64Data.trim().length === 0) {
+      throw new GeminiValidationError(`${label} base64 data cannot be empty.`);
+    }
+
+    const mime = (media.mimeType || '').toLowerCase().split(';')[0].trim();
+    if (!allowedMimes.has(mime)) {
+      throw new GeminiValidationError(`Unsupported ${label.toLowerCase()} MIME type: ${media.mimeType}.`);
+    }
+
+    const cleanBase64 = media.base64Data.replace(/^data:[^;]+;base64,/, '').trim();
+    const estimatedBytes = Math.ceil((cleanBase64.length * 3) / 4);
+    if (estimatedBytes < 16) {
+      throw new GeminiValidationError(`${label} payload is empty or corrupted.`);
+    }
+    if (estimatedBytes > maxBytes) {
+      throw new GeminiValidationError(
+        `${label} size (${(estimatedBytes / (1024 * 1024)).toFixed(1)}MB) exceeds maximum allowed ${Math.round(maxBytes / (1024 * 1024))}MB limit.`
+      );
+    }
+    return cleanBase64;
+  }
+
   public static validateImagePayload(image: MultimodalImagePayload): void {
-    if (!image.base64Data || image.base64Data.trim().length === 0) {
-      throw new GeminiValidationError('Image base64 data cannot be empty.');
-    }
+    GeminiProviderAdapter.validateMediaPayload(
+      image,
+      GeminiProviderAdapter.ALLOWED_MIME_TYPES,
+      GeminiProviderAdapter.MAX_IMAGE_SIZE_BYTES,
+      'Image'
+    );
+  }
 
-    if (!GeminiProviderAdapter.ALLOWED_MIME_TYPES.has(image.mimeType)) {
-      throw new GeminiValidationError(
-        `Unsupported image MIME type: ${image.mimeType}. Allowed: JPEG, PNG, WEBP.`
-      );
-    }
+  public static validateDocumentPayload(doc: MultimodalMediaPayload): void {
+    GeminiProviderAdapter.validateMediaPayload(
+      doc,
+      GeminiProviderAdapter.ALLOWED_DOC_MIME_TYPES,
+      GeminiProviderAdapter.MAX_DOCUMENT_SIZE_BYTES,
+      'PDF document'
+    );
+  }
 
-    // Estimate decoded bytes: 4 base64 chars = 3 bytes
-    const estimatedBytes = Math.ceil((image.base64Data.length * 3) / 4);
-    if (estimatedBytes > GeminiProviderAdapter.MAX_IMAGE_SIZE_BYTES) {
-      throw new GeminiValidationError(
-        `Image size (${(estimatedBytes / (1024 * 1024)).toFixed(1)}MB) exceeds maximum allowed 10MB limit.`
-      );
-    }
+  public static validateVideoPayload(video: MultimodalMediaPayload): void {
+    GeminiProviderAdapter.validateMediaPayload(
+      video,
+      GeminiProviderAdapter.ALLOWED_VIDEO_MIME_TYPES,
+      GeminiProviderAdapter.MAX_VIDEO_SIZE_BYTES,
+      'Video'
+    );
   }
 
   /**
@@ -178,16 +222,92 @@ export class GeminiProviderAdapter {
       );
     }
 
-    // 3. Image Validation if Image is Present
+    // 3. Multimodal Payload Validation
     if (request.image) {
       GeminiProviderAdapter.validateImagePayload(request.image);
     }
+    if (request.document) {
+      GeminiProviderAdapter.validateDocumentPayload(request.document);
+    }
+    if (request.video) {
+      GeminiProviderAdapter.validateVideoPayload(request.video);
+    }
 
     let modelToUse = modelOverride ?? this.defaultModel;
-    const systemPrompt = request.image ? undefined : buildUnifiedSystemPrompt(request, 'GEMINI');
+    const isMediaAttachment = Boolean(request.image || request.document || request.video);
+    const systemPrompt = isMediaAttachment ? undefined : buildUnifiedSystemPrompt(request, 'GEMINI');
 
     const userParts: Array<Record<string, unknown>> = [];
-    if (request.image) {
+    if (request.document) {
+      const cleanBase64 = GeminiProviderAdapter.validateMediaPayload(
+        request.document,
+        GeminiProviderAdapter.ALLOWED_DOC_MIME_TYPES,
+        GeminiProviderAdapter.MAX_DOCUMENT_SIZE_BYTES,
+        'PDF document'
+      );
+      userParts.push({
+        inlineData: {
+          mimeType: 'application/pdf',
+          data: cleanBase64,
+        },
+      });
+      userParts.push({
+        text: `Analyze this uploaded PDF document for the Nutrient Earth scientific & health intelligence platform.
+User request: ${request.query}
+Instructions:
+- Extract concrete numerical values, reference ranges, study design, sample size (N), outcomes, and methodological limitations directly from the PDF.
+- If any pages, tables, or values are illegible, incomplete, or missing, explicitly note the limitation instead of guessing.
+- NEVER fabricate PMIDs, DOIs, lab readings, or study statistics that do not appear in the document.
+Respond ONLY with valid JSON matching:
+{
+  "referenceId": "REF-DOC-ANALYSIS",
+  "domainCategory": "Document & Clinical PDF Extraction",
+  "quickAnswer": "<Direct 1-sentence summary of document findings>",
+  "detailedExplanation": "<Structured extraction of key findings, numeric values/units, methodology, and context>",
+  "answerSummary": "<Summary of primary findings and limitations>",
+  "evidenceBadge": "DOCUMENT ANALYSIS",
+  "studyLimitations": "<Limitations or unclear sections noted in the PDF>",
+  "citations": [],
+  "practicalSteps": ["<Actionable next check or question for clinician/research review>"],
+  "uncertaintyDisclaimer": "Document extractions summarize uploaded text and do not replace clinical diagnosis or independent peer review."
+}`,
+      });
+    } else if (request.video) {
+      const cleanBase64 = GeminiProviderAdapter.validateMediaPayload(
+        request.video,
+        GeminiProviderAdapter.ALLOWED_VIDEO_MIME_TYPES,
+        GeminiProviderAdapter.MAX_VIDEO_SIZE_BYTES,
+        'Video'
+      );
+      userParts.push({
+        inlineData: {
+          mimeType: request.video.mimeType,
+          data: cleanBase64,
+        },
+      });
+      userParts.push({
+        text: `Analyze this uploaded health/nutrition video for the Nutrient Earth platform.
+User request: ${request.query}
+Instructions:
+- Identify spoken and visual health/nutrition claims made in the video.
+- Distinguish established human clinical consensus from unsupported or exaggerated claims.
+- Explicitly note audio/visual quality limits or unverified claims rather than inventing evidence.
+- NEVER fabricate fake PMIDs or DOIs.
+Respond ONLY with valid JSON matching:
+{
+  "referenceId": "REF-VIDEO-AUDIT",
+  "domainCategory": "Multimodal Video Claim & Evidence Audit",
+  "quickAnswer": "<1-sentence direct assessment of the video's main claims>",
+  "detailedExplanation": "<Detailed breakdown of claims heard/seen in the video and scientific accuracy>",
+  "answerSummary": "<Overall evidence-based summary>",
+  "evidenceBadge": "MULTIMODAL VIDEO AUDIT",
+  "studyLimitations": "<Audio/video limits or lack of cited clinical evidence in clip>",
+  "citations": [],
+  "practicalSteps": ["<Practical evidence-based guidance or verification step>"],
+  "uncertaintyDisclaimer": "Video audits evaluate claims presented in uploaded clips for educational review and are not medical advice."
+}`,
+      });
+    } else if (request.image) {
       const cleanBase64 = request.image.base64Data.replace(/^data:image\/[a-z]+;base64,/, '');
       userParts.push({
         inlineData: {
@@ -196,7 +316,8 @@ export class GeminiProviderAdapter {
         },
       });
 
-      const foodPrompt = `Analyze this food image scientifically for the Nutrient Earth clinical platform.
+      const foodPrompt = `Analyze this food or nutrition label image scientifically for the Nutrient Earth clinical platform.
+User prompt: ${request.query}
 Identify visible ingredients, estimate total meal weight (grams), macronutrient breakdown, and key micronutrients.
 CRITICAL NUTRITIONAL HONESTY & ACCURACY:
 - If portion sizes, hidden fats, or ingredients are ambiguous, explicitly state uncertainties in "uncertaintyNotes" and mark portionConfidence as "low" or "medium".
@@ -255,12 +376,15 @@ Respond ONLY with a valid JSON object matching this schema:
 
     let attempts = 0;
     let lastError: Error | null = null;
+    const effectiveTimeoutMs = isMediaAttachment
+      ? Math.max(this.config.timeoutMs, 25000)
+      : this.config.timeoutMs;
 
     while (attempts <= this.config.maxRetries) {
       attempts++;
       const url = `${this.baseUrl}/${modelToUse}:generateContent?key=${this.apiKey}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), this.config.timeoutMs);
+      const timeoutId = setTimeout(() => controller.abort(), effectiveTimeoutMs);
 
       try {
         const response = await fetch(url, {

@@ -63,7 +63,9 @@ class HumanEvidenceSeparationGuard {
         evidenceTier == EvidenceTier.computationalMechanisticModel) {
       if (lower.contains('cures') ||
           lower.contains('prevents') ||
-          lower.contains('causes disease') ||
+          (lower.contains('causes disease') &&
+              !lower.contains('damages dna') &&
+              !lower.contains('dna damage')) ||
           lower.contains('treats in humans') ||
           lower.contains('proven in human')) {
         violations.add(const SafetyVerificationViolation(

@@ -111,8 +111,22 @@ class DefaultFoodHazardsAndCancerService implements FoodHazardsAndCancerService 
 
   @override
   FoodSafetyHazardRecord? getHazardRecord(String hazardId) {
+    final q = hazardId.toLowerCase().trim();
     return _hazards.cast<FoodSafetyHazardRecord?>().firstWhere(
-          (h) => h != null && (h.id == hazardId || h.hazardName.toLowerCase().contains(hazardId.toLowerCase())),
+          (h) {
+            if (h == null) return false;
+            if (h.id == hazardId || h.hazardName.toLowerCase().contains(q)) {
+              return true;
+            }
+            if (q.contains('acrylamide') && h.id == 'haz_acrylamide') return true;
+            if ((q.contains('hca') || q.contains('pah') || q.contains('heterocyclic') || q.contains('charred')) &&
+                h.id == 'haz_hca_pah') {
+              return true;
+            }
+            if (q.contains('arsenic') && h.id == 'haz_inorganic_arsenic') return true;
+            if (q.contains('aflatoxin') && h.id == 'haz_aflatoxins') return true;
+            return false;
+          },
           orElse: () => null,
         );
   }

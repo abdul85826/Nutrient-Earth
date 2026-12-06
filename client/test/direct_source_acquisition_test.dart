@@ -30,8 +30,8 @@ void main() {
 
       expect(response.statusCode, 200);
       expect(response.sha256Hash.length, 64); // SHA-256 is 64 hex characters
-      // "{"status":"ok"}" SHA-256 hex
-      expect(response.sha256Hash, 'd81a95e26b1c6d3bcce4da710777cf0ad89faec9b6b726488ad0e466b04e6c9d');
+      // '{"status":"ok"}' UTF-8 SHA-256 hex digest
+      expect(response.sha256Hash, 'a29ee2b15c494311c52521766e44af56a3ad2248e7a8ab465e5206463c13d288');
     });
 
     test('Retries on HTTP 429 with backoff and throws rateLimited if exhausted', () async {

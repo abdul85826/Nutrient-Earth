@@ -44,6 +44,14 @@ class AIModelRouter {
   final Map<String, CachedModelEntry> _cache = {};
   static int _requestCounter = 0;
 
+  /// True when an edge backend, client API key, or injected test provider is configured.
+  bool get hasLiveOrCustomMultimodalBackend =>
+      _hasCustomDeepSeek ||
+      _hasCustomGemini ||
+      _hasCustomGroq ||
+      SupabaseConfig.isInitialized ||
+      AppConfig.geminiApiKey.trim().isNotEmpty;
+
   AIModelRouter({
     AIModelProvider? groqProvider,
     AIModelProvider? geminiProvider,
@@ -72,7 +80,10 @@ class AIModelRouter {
     if (request.conversationHistory.isNotEmpty) return false;
     if (request.multimodalImagePath != null ||
         request.multimodalImageBase64 != null ||
-        request.multimodalAudioPath != null) {
+        request.multimodalAudioPath != null ||
+        request.multimodalAudioBase64 != null ||
+        request.multimodalDocumentBase64 != null ||
+        request.multimodalVideoBase64 != null) {
       return false;
     }
     return true;
@@ -138,7 +149,8 @@ class AIModelRouter {
     // - Unauthenticated personalized queries fail closed cleanly.
     // - Authenticated personalized queries execute exclusively on our first-party
     //   Supabase Edge Function (`research-synthesizer`), never direct public third-party keys.
-    final hasRawClinical = _containsRawClinicalPayload(request.query);
+    final hasRawClinical = _containsRawClinicalPayload(request.query) &&
+        request.multimodalDocumentBase64 == null;
     final isAuthenticated = userId != null && userId.trim().isNotEmpty;
     final isPersonalized = request.containsPersonalHealthData ||
         request.taskType == ModelTaskType.personalHealthConsultation;
@@ -194,14 +206,36 @@ class AIModelRouter {
       );
     }
 
-    // 3. Multimodal Routing: Images and Voice route to multimodal-capable models
-    if (request.multimodalImagePath != null ||
+    // 3. Multimodal Routing: Images, Audio, PDFs, and Videos route to multimodal-capable models
+    final isMediaRequest = request.multimodalImagePath != null ||
         request.multimodalImageBase64 != null ||
-        request.multimodalAudioPath != null) {
+        request.multimodalAudioPath != null ||
+        request.multimodalAudioBase64 != null ||
+        request.multimodalDocumentBase64 != null ||
+        request.multimodalVideoBase64 != null;
+    if (isMediaRequest) {
+      final hasEdge = _hasCustomDeepSeek || SupabaseConfig.isInitialized;
+      final hasAudioOnly = (request.multimodalAudioPath != null ||
+              request.multimodalAudioBase64 != null) &&
+          request.multimodalImageBase64 == null &&
+          request.multimodalDocumentBase64 == null &&
+          request.multimodalVideoBase64 == null;
       final hasGemini = _hasCustomGemini || AppConfig.geminiApiKey.trim().isNotEmpty;
       final multimodalCandidates = <AIModelProvider>[
-        if (hasGemini) geminiProvider,
-        if (_hasCustomDeepSeek || SupabaseConfig.isInitialized || !hasGemini) deepSeekProvider,
+        // Prefer authenticated Edge Function for server-side Whisper ASR + Gemini multimodal
+        if (hasEdge &&
+            (isAuthenticated ||
+                hasAudioOnly ||
+                request.multimodalDocumentBase64 != null ||
+                request.multimodalVideoBase64 != null))
+          deepSeekProvider,
+        if (hasGemini && !hasAudioOnly) geminiProvider,
+        if (hasEdge &&
+            !isAuthenticated &&
+            !hasAudioOnly &&
+            request.multimodalDocumentBase64 == null &&
+            request.multimodalVideoBase64 == null)
+          deepSeekProvider,
       ];
       return _executeCandidateList(
         request: request,
@@ -267,7 +301,10 @@ class AIModelRouter {
 
     final isMultimodalRequest = request.multimodalImagePath != null ||
         request.multimodalImageBase64 != null ||
-        request.multimodalAudioPath != null;
+        request.multimodalAudioPath != null ||
+        request.multimodalAudioBase64 != null ||
+        request.multimodalDocumentBase64 != null ||
+        request.multimodalVideoBase64 != null;
     final Duration effectiveTimeout;
     if (requestTimeout == const Duration(seconds: 15)) {
       effectiveTimeout = isMultimodalRequest

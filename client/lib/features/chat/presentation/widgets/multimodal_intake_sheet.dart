@@ -4,10 +4,15 @@
 // Document PDF, and Barcode capture for both Screen 18 and Intelligence Workspace.
 // ==============================================================================
 
-import 'dart:typed_data';
+import 'dart:async';
+import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/answer_contract/universal_intelligence_answer.dart';
@@ -63,7 +68,15 @@ class _MultimodalIntakeSheet extends StatefulWidget {
 
 class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
   final TextEditingController _promptController = TextEditingController();
+  final ImagePicker _imagePicker = ImagePicker();
+  final AudioRecorder _audioRecorder = AudioRecorder();
+
   bool _isPicking = false;
+  bool _isRecording = false;
+  Duration _recordDuration = Duration.zero;
+  Timer? _recordTimer;
+  String? _activeRecordingPath;
+
   Uint8List? _bytes;
   String? _fileName;
   String? _mimeType;
@@ -74,8 +87,188 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
 
   @override
   void dispose() {
+    _recordTimer?.cancel();
+    unawaited(_audioRecorder.dispose());
+    if (_activeRecordingPath != null) {
+      try {
+        final leftover = File(_activeRecordingPath!);
+        if (leftover.existsSync()) leftover.deleteSync();
+      } catch (_) {}
+    }
     _promptController.dispose();
     super.dispose();
+  }
+
+  Future<void> _captureImage(ImageSource source) async {
+    if (_isPicking || _isRecording) return;
+    setState(() {
+      _isPicking = true;
+      _validationError = null;
+    });
+
+    try {
+      final XFile? picked = await _imagePicker.pickImage(
+        source: source,
+        maxWidth: 2048,
+        imageQuality: 88,
+      );
+      if (!mounted) return;
+      if (picked == null) {
+        setState(() => _isPicking = false);
+        return;
+      }
+
+      final bytes = await picked.readAsBytes();
+      if (!mounted) return;
+      if (bytes.isEmpty) {
+        setState(() {
+          _isPicking = false;
+          _validationError = 'Captured photo contained zero readable bytes.';
+        });
+        return;
+      }
+
+      final ext = picked.name.split('.').last.toLowerCase();
+      final mime = ext == 'png'
+          ? 'image/png'
+          : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
+      final quality = await ImageQualityService.assessDecodedImageQuality(bytes);
+
+      if (!mounted) return;
+      setState(() {
+        _isPicking = false;
+        _bytes = bytes;
+        _fileName = picked.name.isNotEmpty
+            ? picked.name
+            : 'camera_${DateTime.now().millisecondsSinceEpoch}.jpg';
+        _mimeType = mime;
+        _detectedType = UserInputType.image;
+        _sourceType = source == ImageSource.camera
+            ? InputSourceType.cameraCapture
+            : InputSourceType.galleryUpload;
+        _imageQuality = quality;
+        _validationError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isPicking = false;
+        _validationError = source == ImageSource.camera
+            ? 'Camera capture is unavailable on this device or permission was denied. You can choose an image file instead.'
+            : 'Could not read selected image: $e';
+      });
+    }
+  }
+
+  Future<void> _toggleAudioRecording() async {
+    if (_isRecording) {
+      _recordTimer?.cancel();
+      try {
+        final recordedPath = await _audioRecorder.stop();
+        final path = recordedPath ?? _activeRecordingPath;
+        if (!mounted) return;
+        if (path == null || path.isEmpty) {
+          setState(() {
+            _isRecording = false;
+            _validationError = 'Recording stopped without producing an audio file.';
+          });
+          return;
+        }
+        final file = File(path);
+        final bytes = await file.readAsBytes();
+        try {
+          if (await file.exists()) await file.delete();
+        } catch (_) {}
+        if (!mounted) return;
+        if (bytes.length < 64) {
+          setState(() {
+            _isRecording = false;
+            _validationError = 'Recording was too short. Hold and speak at least 1 second.';
+          });
+          return;
+        }
+        setState(() {
+          _isRecording = false;
+          _bytes = bytes;
+          _fileName = 'voice_inquiry_${DateTime.now().millisecondsSinceEpoch}.wav';
+          _mimeType = 'audio/wav';
+          _detectedType = UserInputType.audio;
+          _sourceType = InputSourceType.microphone;
+          _imageQuality = null;
+          _validationError = null;
+        });
+      } catch (e) {
+        if (!mounted) return;
+        setState(() {
+          _isRecording = false;
+          _validationError = 'Failed to finalize voice recording: $e';
+        });
+      }
+      return;
+    }
+
+    if (kIsWeb) {
+      setState(() {
+        _validationError =
+            'Direct WAV mic capture runs natively on mobile/desktop. On Web, select an audio file (.mp3/.wav/.m4a/.ogg) or type your question below.';
+      });
+      return;
+    }
+
+    setState(() => _validationError = null);
+    try {
+      final hasPermission = await _audioRecorder.hasPermission();
+      if (!mounted) return;
+      if (!hasPermission) {
+        setState(() {
+          _validationError =
+              'Microphone permission was denied. Please enable microphone access or upload an audio file.';
+        });
+        return;
+      }
+
+      final tempDir = await getTemporaryDirectory();
+      final outPath =
+          '${tempDir.path}${Platform.pathSeparator}ne_voice_${DateTime.now().millisecondsSinceEpoch}.wav';
+      _activeRecordingPath = outPath;
+
+      await _audioRecorder.start(
+        const RecordConfig(
+          encoder: AudioEncoder.wav,
+          sampleRate: 16000,
+          numChannels: 1,
+        ),
+        path: outPath,
+      );
+
+      if (!mounted) return;
+      setState(() {
+        _isRecording = true;
+        _recordDuration = Duration.zero;
+        _bytes = null;
+        _fileName = null;
+        _imageQuality = null;
+      });
+
+      _recordTimer?.cancel();
+      _recordTimer = Timer.periodic(const Duration(seconds: 1), (t) {
+        if (!mounted || !_isRecording) {
+          t.cancel();
+          return;
+        }
+        final next = _recordDuration + const Duration(seconds: 1);
+        setState(() => _recordDuration = next);
+        if (next.inSeconds >= 60) {
+          unawaited(_toggleAudioRecording());
+        }
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isRecording = false;
+        _validationError = 'Unable to start microphone recording: $e';
+      });
+    }
   }
 
   Future<void> _pickFile() async {
@@ -275,11 +468,62 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
               const SizedBox(height: 6),
               Text(
                 isVoiceMode
-                    ? 'Upload a downloaded audio recording (MP3, WAV, M4A, OGG) or dictate/type your inquiry.'
-                    : 'Upload a meal/supplement label photo (checked for blur & exposure), lab PDF, video, or barcode.',
+                    ? 'Record a spoken question directly with your microphone or upload an audio file (MP3, WAV, M4A, OGG).'
+                    : 'Capture a live camera photo or upload a meal/label photo, lab PDF, short MP4/WebM clip, audio, or barcode.',
                 style: const TextStyle(fontSize: 13, color: NETokens.textSecondary, height: 1.4),
               ),
               const SizedBox(height: 14),
+              if (isVoiceMode) ...[
+                ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _isRecording ? const Color(0xFFBA1A1A) : NETokens.deepGreen,
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.fromHeight(46),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                  ),
+                  onPressed: _isPicking ? null : _toggleAudioRecording,
+                  icon: Icon(_isRecording ? Icons.stop_rounded : Icons.mic_rounded, size: 20),
+                  label: Text(
+                    _isRecording
+                        ? 'Stop Recording (${_recordDuration.inMinutes}:${(_recordDuration.inSeconds % 60).toString().padLeft(2, '0')})'
+                        : 'Record Voice Inquiry',
+                  ),
+                ),
+                const SizedBox(height: 10),
+              ] else ...[
+                Row(
+                  children: [
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: NETokens.deepGreen,
+                          foregroundColor: Colors.white,
+                          minimumSize: const Size.fromHeight(44),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: _isPicking ? null : () => _captureImage(ImageSource.camera),
+                        icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                        label: const Text('Take Photo'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: NETokens.primary,
+                          minimumSize: const Size.fromHeight(44),
+                          side: const BorderSide(color: NETokens.borderDefault),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: _isPicking ? null : () => _captureImage(ImageSource.gallery),
+                        icon: const Icon(Icons.photo_library_outlined, size: 18),
+                        label: const Text('Photo Library'),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+              ],
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
                   foregroundColor: NETokens.primary,
@@ -287,7 +531,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
                   side: const BorderSide(color: NETokens.borderDefault),
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                 ),
-                onPressed: _isPicking ? null : _pickFile,
+                onPressed: (_isPicking || _isRecording) ? null : _pickFile,
                 icon: Icon(
                   isVoiceMode ? Icons.audio_file_outlined : Icons.upload_file_rounded,
                   size: 18,
@@ -297,7 +541,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
                       ? 'Opening file chooser...'
                       : (_fileName != null
                           ? 'Selected: $_fileName (${(_bytes!.length / 1024).toStringAsFixed(1)} KB)'
-                          : (isVoiceMode ? 'Select Audio File (.mp3, .wav, .m4a, .ogg)' : 'Choose Image, PDF, Video, or Audio File')),
+                          : (isVoiceMode ? 'Select Audio File (.mp3, .wav, .m4a, .ogg)' : 'Upload PDF, Video, or Audio File')),
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
@@ -399,7 +643,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
                         minimumSize: const Size.fromHeight(46),
                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                       ),
-                      onPressed: _submit,
+                      onPressed: _isRecording ? null : _submit,
                       child: Text(_bytes != null ? 'Analyze Attachment' : 'Run Research'),
                     ),
                   ),

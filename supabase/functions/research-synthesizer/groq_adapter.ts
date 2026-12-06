@@ -8,6 +8,7 @@
 import {
   CircuitBreakerConfig,
   CircuitState,
+  MultimodalMediaPayload,
   ResearchAnswerPayload,
   ResearchCitationPayload,
   SynthesizerRequest,
@@ -32,6 +33,13 @@ export class GroqSensitiveDataError extends Error {
   constructor(message = 'Personal health data cannot be routed to Groq.') {
     super(message);
     this.name = 'GroqSensitiveDataError';
+  }
+}
+
+export class AudioValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'AudioValidationError';
   }
 }
 
@@ -88,6 +96,105 @@ export class GroqProviderAdapter {
 
   public getMetrics(): Readonly<AdapterOperationalMetrics> {
     return { ...this.metrics, circuitState: this.getCircuitState() };
+  }
+
+  private static readonly MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+  private static readonly ALLOWED_AUDIO_MIME_TYPES = new Set([
+    'audio/wav',
+    'audio/wave',
+    'audio/x-wav',
+    'audio/mpeg',
+    'audio/mp3',
+    'audio/mp4',
+    'audio/m4a',
+    'audio/x-m4a',
+    'audio/ogg',
+    'audio/webm',
+  ]);
+
+  /**
+   * Transcribes user audio via Groq Whisper (`whisper-large-v3`).
+   * Validates media size & container strictly and never fabricates speech.
+   */
+  public async transcribeAudio(audio: MultimodalMediaPayload): Promise<string> {
+    if (!this.apiKey || this.apiKey.trim().length === 0) {
+      throw new Error('Groq API key is not configured for Whisper speech transcription.');
+    }
+    const rawB64 = (audio.base64Data || '').replace(/^data:[^;]+;base64,/, '').trim();
+    if (!rawB64) {
+      throw new AudioValidationError('Audio payload cannot be empty.');
+    }
+
+    const mime = (audio.mimeType || 'audio/wav').toLowerCase().split(';')[0].trim();
+    if (!GroqProviderAdapter.ALLOWED_AUDIO_MIME_TYPES.has(mime)) {
+      throw new AudioValidationError(`Unsupported audio MIME type: ${mime}`);
+    }
+
+    let bytes: Uint8Array;
+    try {
+      const bin = atob(rawB64);
+      bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) {
+        bytes[i] = bin.charCodeAt(i);
+      }
+    } catch {
+      throw new AudioValidationError('Malformed base64 encoding in audio payload.');
+    }
+
+    if (bytes.length < 64) {
+      throw new AudioValidationError(`Audio payload is too short (${bytes.length} bytes) to contain speech.`);
+    }
+    if (bytes.length > GroqProviderAdapter.MAX_AUDIO_BYTES) {
+      throw new AudioValidationError('Audio payload exceeds maximum 10MB limit.');
+    }
+
+    const ext = mime.includes('wav')
+      ? 'wav'
+      : mime.includes('ogg')
+      ? 'ogg'
+      : mime.includes('webm')
+      ? 'webm'
+      : mime.includes('mp4') || mime.includes('m4a')
+      ? 'm4a'
+      : 'mp3';
+    const fileName = audio.fileName?.trim() || `voice_inquiry.${ext}`;
+
+    const formData = new FormData();
+    formData.append('file', new Blob([bytes.buffer as ArrayBuffer], { type: mime }), fileName);
+    formData.append('model', 'whisper-large-v3');
+    formData.append('response_format', 'json');
+
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 18000);
+    try {
+      const response = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${this.apiKey}`,
+          'User-Agent': 'NutrientEarth-EdgeGateway/1.0',
+        },
+        body: formData,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const errBody = await response.text().catch(() => '');
+        const err = new Error(`Groq Whisper HTTP ${response.status}: ${errBody.substring(0, 200)}`);
+        (err as any).httpStatus = response.status;
+        throw err;
+      }
+
+      const data = await response.json();
+      const transcript = typeof data?.text === 'string' ? data.text.trim() : '';
+      if (!transcript) {
+        throw new AudioValidationError('No recognizable speech detected in the uploaded audio recording.');
+      }
+      return transcript;
+    } catch (err) {
+      clearTimeout(timeoutId);
+      throw err;
+    }
   }
 
   private updateCircuitState(): void {

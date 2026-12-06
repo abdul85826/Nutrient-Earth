@@ -20,14 +20,53 @@ import 'package:nutrient_earth_client/core/domain/personalization/user_profile_c
 import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
 import 'package:nutrient_earth_client/core/services/claims/claim_verification_engine.dart';
 import 'package:nutrient_earth_client/core/services/deterministic/deterministic_calculation_service.dart';
+import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart';
+import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
 import 'package:nutrient_earth_client/core/services/research_pipeline_service.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
+
+class _TestOfflineAIProvider implements AIModelProvider {
+  @override
+  String get providerId => 'test-offline-provider';
+
+  @override
+  String get modelName => 'test-offline-model';
+
+  @override
+  bool get supportsMultimodal => false;
+
+  @override
+  Future<AIModelResponse> generateResponse(AIModelRequest request) async {
+    final q = request.query.trim().toLowerCase();
+    final String text;
+    if (q == 'hii' || q == 'hi' || q == 'hello' || q == 'hey') {
+      text =
+          'Hello! Welcome to Nutrient Earth. Ask me any nutrition, food science, or physiological question.';
+    } else if (q.contains('protein')) {
+      text =
+          'Protein is a vital macronutrient composed of linked amino acid chains that build muscle tissue, synthesize enzymes, and support immune structure.';
+    } else if (q.contains('mitochondria')) {
+      text =
+          'Mitochondria are double-membraned cellular organelles that convert biochemical nutrients into cellular ATP energy through oxidative phosphorylation.';
+    } else {
+      text = 'Educational physiological overview for ${request.query}.';
+    }
+    return AIModelResponse(
+      answerText: text,
+      providerId: providerId,
+      modelName: modelName,
+      latencyMs: 1,
+    );
+  }
+}
 
 void main() {
   late DefaultUniversalIntelligenceSearchEngine searchEngine;
 
   setUp(() {
-    searchEngine = DefaultUniversalIntelligenceSearchEngine();
+    searchEngine = DefaultUniversalIntelligenceSearchEngine(
+      modelRouter: AIModelRouter(groqProvider: _TestOfflineAIProvider()),
+    );
   });
 
   // ===========================================================================

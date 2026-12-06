@@ -11,7 +11,9 @@ import 'package:go_router/go_router.dart';
 import '../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../features/onboarding/state/onboarding_journey_state.dart';
 import '../../features/today/state/today_state.dart';
+import '../config/supabase_config.dart';
 import 'auth_service.dart';
+import 'lifecycle/user_account_lifecycle_service.dart';
 import 'profile_repository.dart';
 import 'startup_coordinator.dart';
 
@@ -108,6 +110,161 @@ class SessionCleanupService {
 
     if (router != null) {
       router.go('/welcome');
+    }
+  }
+
+  /// Guides user through an explicit confirmation (`DELETE`), invokes server-side
+  /// permanent erasure (`delete-account`), clears local caches, and redirects to `/welcome`.
+  static Future<void> confirmAndDeleteAccount(
+    BuildContext context,
+    WidgetRef ref,
+  ) async {
+    final controller = TextEditingController();
+    bool isValidPhrase = false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: const Color(0xFFFAF8F5),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text(
+            'Delete Account Permanently?',
+            style: TextStyle(
+              color: Color(0xFF9E2A2B),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'This permanently erases your login credentials, health profile, daily plan tasks, streak history, '
+                'chat conversations, health memory, and uploaded files. This action cannot be undone.',
+                style: TextStyle(color: Color(0xFF38675A), fontSize: 13.5, height: 1.45),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Type DELETE to confirm:',
+                style: TextStyle(
+                  color: Color(0xFF00251D),
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                key: const Key('delete_account_confirm_input'),
+                controller: controller,
+                autocorrect: false,
+                textCapitalization: TextCapitalization.characters,
+                decoration: InputDecoration(
+                  hintText: 'DELETE',
+                  filled: true,
+                  fillColor: Colors.white,
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
+                  isDense: true,
+                ),
+                onChanged: (val) => setDialogState(
+                  () => isValidPhrase = val.trim() == 'DELETE',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('Cancel', style: TextStyle(color: Color(0xFF4F6359))),
+            ),
+            FilledButton(
+              key: const Key('delete_account_execute_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xFF9E2A2B),
+                foregroundColor: Colors.white,
+              ),
+              onPressed: isValidPhrase ? () => Navigator.of(dialogCtx).pop(true) : null,
+              child: const Text('Delete Permanently'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    controller.dispose();
+    if (confirmed != true || !context.mounted) return;
+
+    final client = SupabaseConfig.client;
+    if (client == null || client.auth.currentUser == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Active internet and signed-in session required to delete your account.'),
+        ),
+      );
+      return;
+    }
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const Center(
+        child: Card(
+          child: Padding(
+            padding: EdgeInsets.all(20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(),
+                SizedBox(height: 12),
+                Text('Deleting account and erasing data...'),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    try {
+      await DefaultUserAccountLifecycleService.executeLiveAccountDeletion(client: client);
+      if (!context.mounted) return;
+      Navigator.of(context, rootNavigator: true).pop(); // close spinner
+
+      final authService = ref.read(authServiceProvider);
+      final profileRepository = ref.read(profileRepositoryProvider);
+      final storageService = ref.read(onboardingStorageServiceProvider);
+      final journeyNotifier = ref.read(onboardingJourneyProvider.notifier);
+      final startupNotifier = ref.read(startupCoordinatorProvider.notifier);
+      final container = ProviderScope.containerOf(context, listen: false);
+      final router = GoRouter.maybeOf(context);
+
+      await signOut(
+        authService: authService,
+        profileRepository: profileRepository,
+        storageService: storageService,
+        onResetMemoryState: () {
+          journeyNotifier.reset();
+          startupNotifier.resetNavigation();
+          container.invalidate(currentProfileProvider);
+          container.invalidate(todayStateProvider);
+        },
+      );
+
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Your account and data have been permanently deleted.')),
+        );
+      }
+      router?.go('/welcome');
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.of(context, rootNavigator: true).pop(); // close spinner
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            backgroundColor: const Color(0xFF9E2A2B),
+            content: Text('Account deletion failed: $e'),
+          ),
+        );
+      }
     }
   }
 }

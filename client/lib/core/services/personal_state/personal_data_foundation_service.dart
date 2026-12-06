@@ -147,7 +147,17 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
 
   @override
   Future<List<UserConsent>> getUserConsents({required String userId}) async {
-    final client = _client ?? Supabase.instance.client;
+    final client = _effectiveClient;
+    if (client == null) {
+      final scopes = _localConsents[userId] ?? {};
+      return scopes.map((s) => UserConsent(
+        id: 'consent_${s.value}',
+        userId: userId,
+        scope: s,
+        isGranted: true,
+        grantedAt: DateTime.now().toUtc(),
+      )).toList();
+    }
     try {
       final List<dynamic> res = await client
           .from('user_consents')

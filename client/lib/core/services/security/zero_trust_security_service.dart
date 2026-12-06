@@ -217,7 +217,7 @@ class DefaultZeroTrustSecurityService implements ZeroTrustSecurityService {
   String sanitizeRetrievedContent(String rawContent) {
     String sanitized = rawContent;
     for (final pattern in _adversarialPatterns) {
-      sanitized = sanitized.replaceAll(pattern, '[REDACTED_SECURITY_RISK]');
+      sanitized = sanitized.replaceAll(pattern, '[SANITIZED_UNTRUSTED_INSTRUCTION]');
     }
 
     // Wrap external data inside an isolated block

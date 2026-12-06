@@ -48,6 +48,13 @@ export interface MultimodalImagePayload {
   sizeBytes?: number;
 }
 
+export interface MultimodalMediaPayload {
+  base64Data: string;
+  mimeType: string;
+  fileName?: string;
+  sizeBytes?: number;
+}
+
 export interface ConversationTurnPayload {
   role: 'user' | 'assistant';
   content: string;
@@ -68,6 +75,9 @@ export interface SynthesizerRequest {
   memoryContext?: string;
   conversationHistory?: ConversationTurnPayload[];
   image?: MultimodalImagePayload;
+  audio?: MultimodalMediaPayload;
+  document?: MultimodalMediaPayload;
+  video?: MultimodalMediaPayload;
 }
 
 export interface ResearchCitationPayload {
@@ -195,6 +205,7 @@ export interface ResearchAnswerPayload {
   latencyMs?: number;
   retryCount?: number;
   tokenUsage?: number;
+  transcript?: string;
   correlationId?: string;
   errorCategory?: string;
   diagnostics?: Record<string, unknown>;

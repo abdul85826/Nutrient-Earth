@@ -27,9 +27,9 @@ abstract class IndependentVerificationApiService {
 class DefaultIndependentVerificationApiService implements IndependentVerificationApiService {
   final BlockchainTrustService _trustService;
 
-  // Revoked issuers registry
+  // Revoked issuers registry (stored lowercase to match normalized lookup)
   final Set<String> _revokedIssuers = {
-    '0xREV0000000000000000000000000000000000000',
+    '0xrev0000000000000000000000000000000000000',
   };
 
   DefaultIndependentVerificationApiService({BlockchainTrustService? trustService})

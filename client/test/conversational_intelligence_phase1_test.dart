@@ -12,6 +12,8 @@
 // ==============================================================================
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:nutrient_earth_client/core/domain/ai_gateway/model_provider.dart';
+import 'package:nutrient_earth_client/core/domain/ai_gateway/model_router.dart';
 import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/input_classification_gateway.dart';
 import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
@@ -19,7 +21,33 @@ import 'package:nutrient_earth_client/core/domain/orchestration/chatbot_intent_r
 import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
 import 'package:nutrient_earth_client/core/domain/personalization/user_profile_context.dart';
 import 'package:nutrient_earth_client/core/services/research_pipeline_service.dart';
+import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 import 'package:nutrient_earth_client/features/today/state/today_state.dart';
+
+class _OfflineFollowUpTestProvider implements AIModelProvider {
+  @override
+  String get providerId => 'test-offline-provider';
+
+  @override
+  String get modelName => 'test-offline-model';
+
+  @override
+  bool get supportsMultimodal => false;
+
+  @override
+  Future<AIModelResponse> generateResponse(AIModelRequest request) async {
+    final q = request.query.toLowerCase();
+    final text = q.contains('biological mechanism')
+        ? 'Biological Mechanism of Psyllium Husk: Soluble arabinoxylan mucilage polysaccharides absorb luminal water to form a viscous gel that moderates glucose absorption and eases colonic transit.'
+        : 'Evidence-based overview for ${request.query}.';
+    return AIModelResponse(
+      answerText: text,
+      providerId: providerId,
+      modelName: modelName,
+      latencyMs: 1,
+    );
+  }
+}
 
 void main() {
   group('Phase 1 — Conversational Intelligence & Intent Routing', () {
@@ -231,7 +259,11 @@ void main() {
     });
 
     test('submitUniversalInquiry updates activeContextTopic and retains topic for follow-up', () async {
-      final notifier = TodayNotifier();
+      final notifier = TodayNotifier(
+        searchEngine: DefaultUniversalIntelligenceSearchEngine(
+          modelRouter: AIModelRouter(groqProvider: _OfflineFollowUpTestProvider()),
+        ),
+      );
 
       final descriptor = InputClassificationGateway.classifyRawInput(
         rawInput: 'Tell me what is isabgol',

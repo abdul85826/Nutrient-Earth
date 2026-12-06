@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Nutrient Earth</title>
+  <style>
+    :root { --bg: #FAF8F5; --card: #FFFFFF; --mint: #EAF0EC; --ink: #00251D; --muted: #38675A; --border: #D5E2D8; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--ink); line-height: 1.65; }
+    main { max-width: 780px; margin: 0 auto; padding: 36px 20px 64px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 28px; box-shadow: 0 2px 10px rgba(0,37,29,0.04); }
+    h1 { margin: 0 0 8px; font-size: 28px; }
+    h2 { margin-top: 26px; font-size: 18px; color: var(--ink); }
+    p, li { color: var(--muted); font-size: 15px; }
+    .badge { display: inline-block; background: var(--mint); color: var(--ink); font-weight: 600; font-size: 12px; padding: 4px 10px; border-radius: 999px; margin-bottom: 14px; }
+    a { color: #0B4F3E; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <span class="badge">Effective Date: December 6, 2026</span>
+      <h1>Nutrient Earth Privacy Policy</h1>
+      <p>Nutrient Earth (“we”, “us”) respects your privacy and keeps your health goals, nutrition dialogues, and wellness data under your strict control.</p>
+
+      <h2>1. Data We Collect</h2>
+      <ul>
+        <li><strong>Account Identity</strong>: Email address, user ID, and chosen display name/avatar customization stored in Supabase Auth & Postgres with Row-Level Security (RLS).</li>
+        <li><strong>Wellness & Dietary Profile</strong>: Health goals, dietary patterns, allergies, self-reported conditions, activity level, sleep notes, daily tasks, and streak progress.</li>
+        <li><strong>Conversations & Health Memory</strong>: Research questions, AI answers, and health memory preferences you save or confirm.</li>
+        <li><strong>Optional Multimodal Uploads</strong>: Meal photos, supplement label scans, voice audio inquiries, lab/research PDFs, and short videos only when you explicitly capture or attach them. Authenticated PDFs and PNG/JPEG label scans may be archived in your private <code>health-reports</code> storage folder under your user ID.</li>
+        <li><strong>Optional Health Connect (Android)</strong>: Steps, activity, sleep, weight, height, and heart rate read on-device strictly with your explicit OS permission when requested.</li>
+      </ul>
+
+      <h2>2. Third-Party Processors & AI Synthesis</h2>
+      <p>To deliver evidence-based answers, Nutrient Earth sends relevant query text and media only over TLS-encrypted connections to vetted providers:</p>
+      <ul>
+        <li><strong>Supabase</strong> (authentication, Row-Level Security Postgres database, Edge Functions, and encrypted file storage).</li>
+        <li><strong>Groq</strong> (text synthesis and Whisper voice-to-text transcription for uploaded audio).</li>
+        <li><strong>Google Gemini</strong> (multimodal vision, PDF document extraction, and video analysis).</li>
+        <li><strong>OpenRouter</strong> (failover text synthesis).</li>
+        <li><strong>Cloudflare Turnstile</strong> (bot protection during email sign-up and sign-in).</li>
+        <li><strong>USDA FoodData Central & NCBI PubMed</strong> (public scientific and nutritional reference lookup).</li>
+      </ul>
+      <p>We do <strong>not</strong> sell your personal data, run third-party advertising trackers, or share private medical records for marketing.</p>
+
+      <h2>3. Retention, Export & Permanent Account Deletion</h2>
+      <p>Your account data remains retained while your account is active. You may export a portable JSON copy of your data in-app via <strong>Profile → Export Data</strong>, or permanently delete your account and all associated files, profile records, conversations, health memory, and auth credentials at any time via <strong>Profile → Delete Account</strong> or <a href="/account-deletion.html">nutrientearth.win/account-deletion.html</a>.</p>
+
+      <h2>4. Security Safeguards</h2>
+      <p>All network transport uses HTTPS/TLS. Database access enforces strict PostgreSQL Row-Level Security scoped to your authenticated user ID.</p>
+
+      <h2>5. Contact Us</h2>
+      <p>Privacy questions, access requests, or data inquiries: <a href="mailto:support@nutrientearth.win">support@nutrientearth.win</a></p>
+      <p><a href="/terms.html">Terms of Service</a> · <a href="/account-deletion.html">Account Deletion Instructions</a></p>
+    </div>
+  </main>
+</body>
+</html>
