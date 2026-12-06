@@ -152,27 +152,69 @@ class SupabaseProfileRepository implements ProfileRepository {
       return false;
     }
 
+    final existing = _memoryCache[trimmedUserId] ?? await _readFromLocalCache(trimmedUserId);
+    final effectiveAvatarConfig = (avatarConfig != null && avatarConfig.isNotEmpty)
+        ? avatarConfig
+        : (existing?.avatarConfig ?? const <String, dynamic>{});
+
     bool remoteSuccess = false;
     if (client != null) {
       try {
         // Attempt atomic Supabase RPC first
         final res = await client.rpc('update_avatar', params: {
           'p_skin_tone': skinTone,
-          'p_avatar_config': avatarConfig ?? {},
+          'p_avatar_config': effectiveAvatarConfig,
         });
         if (res != null) {
           remoteSuccess = true;
         }
       } catch (_) {
-        // Fallback to direct PostgREST update if RPC is not yet applied
+        remoteSuccess = false;
+      }
+
+      // If RPC affected 0 rows (e.g. missing profiles row) or isn't applied, update or upsert row safely
+      if (!remoteSuccess) {
         try {
-          await client.from('profiles').update({
-            'has_avatar': true,
-            'skin_tone': skinTone,
-            'avatar_config': avatarConfig ?? {},
-            'updated_at': DateTime.now().toIso8601String(),
-          }).eq('user_id', trimmedUserId);
-          remoteSuccess = true;
+          final existingRow = await client
+              .from('profiles')
+              .select('user_id')
+              .eq('user_id', trimmedUserId)
+              .maybeSingle();
+
+          if (existingRow != null) {
+            await client.from('profiles').update({
+              'has_avatar': true,
+              'skin_tone': skinTone,
+              'avatar_config': effectiveAvatarConfig,
+              'updated_at': DateTime.now().toIso8601String(),
+            }).eq('user_id', trimmedUserId);
+            remoteSuccess = true;
+          } else {
+            final metaName = user?.userMetadata?['full_name']?.toString().trim();
+            final emailPrefix = user?.email?.split('@').first.trim();
+            final fallbackName = (metaName != null && metaName.isNotEmpty)
+                ? metaName
+                : (emailPrefix != null && emailPrefix.isNotEmpty ? emailPrefix : 'Member');
+
+            final bootstrapProfile = (existing ??
+                    UserProfileContext(
+                      userId: trimmedUserId,
+                      displayName: fallbackName,
+                      primaryGoals: const ['Metabolic Health'],
+                      activityLevel: 'Moderate',
+                      dietaryPreference: 'Balanced',
+                      budgetConstraint: 'Flexible',
+                      willingnessToChange: 'High',
+                      knownConditions: const [],
+                      activeSupplements: const [],
+                    ))
+                .copyWith(
+              hasAvatar: true,
+              skinTone: skinTone,
+              avatarConfig: effectiveAvatarConfig,
+            );
+            remoteSuccess = await saveUserProfile(bootstrapProfile);
+          }
         } catch (_) {
           remoteSuccess = false;
         }
@@ -180,14 +222,15 @@ class SupabaseProfileRepository implements ProfileRepository {
     }
 
     // Update memory & local cache immediately
-    final existing = _memoryCache[trimmedUserId] ?? await _readFromLocalCache(trimmedUserId);
     if (existing != null) {
       final updated = existing.copyWith(
         hasAvatar: true,
         skinTone: skinTone,
-        avatarConfig: avatarConfig ?? existing.avatarConfig,
+        avatarConfig: effectiveAvatarConfig,
       );
       await _cacheLocally(trimmedUserId, updated);
+    } else if (remoteSuccess && client != null) {
+      await getCurrentUserProfile(explicitUserId: trimmedUserId);
     }
 
     return _clientOverride != null || client != null

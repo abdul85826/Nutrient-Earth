@@ -14,23 +14,14 @@ import { CentralModelRegistry } from './model_registry.ts';
 import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
 import { classifyUpstreamError, isConversationalQuery } from './json_extract.ts';
 import { SynthesizerRequest, ResearchAnswerPayload } from './types.ts';
-
-function buildCorsHeaders(req: Request) {
-  const origin = req.headers.get('Origin') || '';
-  const isAllowed =
-    origin.endsWith('.vercel.app') ||
-    origin.endsWith('.nutrientearth.win') ||
-    origin.endsWith('.nutrientearth.com') ||
-    origin.startsWith('http://localhost') ||
-    origin.startsWith('http://127.0.0.1');
-
-  const effectiveOrigin = isAllowed ? origin : (origin || '*');
-  return {
-    'Access-Control-Allow-Origin': effectiveOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-correlation-id',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  };
-}
+import {
+  buildStrictCorsHeaders,
+  checkSlidingRateLimit,
+  extractBearerJwt,
+  extractClientIp,
+  forbiddenOriginResponse,
+  rateLimitExceededResponse,
+} from '../_shared/security.ts';
 
 // Singleton adapter instances maintaining warm circuit breaker & connection pool
 const groqAdapter = new GroqProviderAdapter();
@@ -38,9 +29,14 @@ const geminiAdapter = new GeminiProviderAdapter();
 const openrouterAdapter = new OpenRouterProviderAdapter();
 
 serve(async (req: Request) => {
-  const corsHeaders = buildCorsHeaders(req);
+  const { headers: corsHeaders, originAllowed } = buildStrictCorsHeaders(req, 'POST, OPTIONS');
   const startMs = Date.now();
   const correlationId = req.headers.get('x-correlation-id')?.trim() || crypto.randomUUID();
+
+  // 0. Reject disallowed cross-origin callers explicitly (never reflect untrusted origins)
+  if (!originAllowed) {
+    return forbiddenOriginResponse(corsHeaders, correlationId);
+  }
 
   // 1. Handle CORS Preflight
   if (req.method === 'OPTIONS') {
@@ -55,46 +51,53 @@ serve(async (req: Request) => {
       );
     }
 
-    // 2. Cryptographic Authentication & Authorization Enforcement
-    const authHeader = req.headers.get('Authorization');
-    const apiKey = req.headers.get('apikey');
-    let token = '';
-    if (authHeader && authHeader.toLowerCase().startsWith('bearer ')) {
-      token = authHeader.substring(7).trim();
-    } else if (apiKey) {
-      token = apiKey.trim();
-    }
-
-    if (!token) {
-      return new Response(
-        JSON.stringify({ error: 'Unauthorized: Missing Authorization or apikey header.', correlationId }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
-      );
+    // 2. Cryptographic Authentication & Authorization Enforcement (User JWT required)
+    const clientIp = extractClientIp(req);
+    const preAuthLimit = checkSlidingRateLimit(`synth_ip:${clientIp}`, 60, 60_000);
+    if (!preAuthLimit.allowed) {
+      return rateLimitExceededResponse(corsHeaders, preAuthLimit.retryAfterSeconds, correlationId);
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
+    const token = extractBearerJwt(req, supabaseAnonKey);
 
-    // Initialize Supabase client using caller's token
-    const supabase = createClient(supabaseUrl, supabaseAnonKey || apiKey || token, {
+    if (!token) {
+      return new Response(
+        JSON.stringify({
+          error: 'Unauthorized: Valid authenticated user session required.',
+          code: 'AUTH_REQUIRED',
+          errorCategory: 'aiProviderAuthenticationFailed',
+          correlationId,
+        }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    // Initialize Supabase client strictly with authenticated caller JWT for RLS
+    const supabase = createClient(supabaseUrl, supabaseAnonKey, {
       auth: { persistSession: false },
       global: { headers: { Authorization: `Bearer ${token}` } },
     });
 
-    // Check if caller provides an authenticated user JWT vs anon/publishable key
-    let authenticatedUserId: string | null = null;
-    const isAnonOrPublishable =
-      token === supabaseAnonKey || token.startsWith('sb_publishable_');
+    const { data: userData, error: userErr } = await supabase.auth.getUser(token);
+    const authenticatedUserId = userData?.user?.id ?? null;
 
-    if (!isAnonOrPublishable) {
-      try {
-        const { data: { user } } = await supabase.auth.getUser(token);
-        if (user) {
-          authenticatedUserId = user.id;
-        }
-      } catch (_) {
-        // Fallback: treated as unauthenticated caller
-      }
+    if (userErr || !authenticatedUserId) {
+      return new Response(
+        JSON.stringify({
+          error: 'Unauthorized: Session invalid or expired. Please sign in again.',
+          code: 'AUTH_SESSION_INVALID',
+          errorCategory: 'aiProviderAuthenticationFailed',
+          correlationId,
+        }),
+        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+      );
+    }
+
+    const userLimit = checkSlidingRateLimit(`synth_user:${authenticatedUserId}`, 25, 60_000);
+    if (!userLimit.allowed) {
+      return rateLimitExceededResponse(corsHeaders, userLimit.retryAfterSeconds, correlationId);
     }
 
     // 3. Parse and Validate Request Payload
@@ -109,20 +112,14 @@ serve(async (req: Request) => {
       );
     }
 
-    const effectiveCorrelationId = body.correlationId?.trim() || correlationId;
-
-    // Require an authenticated Supabase session for uploaded media payloads
-    if (hasUploadedMedia && !authenticatedUserId) {
+    if (rawQuery.length > 4000) {
       return new Response(
-        JSON.stringify({
-          error: 'Unauthorized: Uploaded image, audio, document, or video analysis requires an authenticated session.',
-          code: 'AUTH_REQUIRED_FOR_MEDIA_UPLOAD',
-          errorCategory: 'aiProviderAuthenticationFailed',
-          correlationId: effectiveCorrelationId,
-        }),
-        { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        JSON.stringify({ error: 'Bad Request: Research query exceeds maximum 4000-character limit.', correlationId }),
+        { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
       );
     }
+
+    const effectiveCorrelationId = body.correlationId?.trim() || correlationId;
 
     let query = rawQuery || (body.audio
       ? 'Transcribe and answer this spoken health/nutrition question.'
@@ -450,9 +447,12 @@ serve(async (req: Request) => {
     );
   } catch (error: unknown) {
     const err = error instanceof Error ? error : new Error(String(error));
-    console.error(`[Synthesizer] Internal Error: ${err.message}`);
+    console.error(`[Synthesizer] Internal Error (${correlationId}): ${err.message}`);
     return new Response(
-      JSON.stringify({ error: 'Internal synthesis error processing inquiry.', details: err.message }),
+      JSON.stringify({
+        error: 'Internal synthesis error processing inquiry.',
+        correlationId,
+      }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
     );
   }

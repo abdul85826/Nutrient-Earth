@@ -60,6 +60,7 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
   final InstallationLifecycleService _installationService;
   final FcmPushDispatchService _fcmService;
   final BrevoEmailDispatchService _brevoService;
+  final DateTime Function() _clock;
 
   final Map<String, CommunicationPreferencesEntity> _preferencesCache = {};
   final Map<String, CommunicationSuppressionRecord> _suppressionsCache = {};
@@ -71,10 +72,12 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
     required InstallationLifecycleService installationService,
     FcmPushDispatchService? fcmService,
     BrevoEmailDispatchService? brevoService,
+    DateTime Function()? clock,
   })  : _supabase = supabase,
         _installationService = installationService,
         _fcmService = fcmService ?? DefaultFcmPushDispatchService(),
-        _brevoService = brevoService ?? DefaultBrevoEmailDispatchService();
+        _brevoService = brevoService ?? DefaultBrevoEmailDispatchService(),
+        _clock = clock ?? DateTime.now;
 
   @override
   Future<CommunicationSendResult> dispatchCommunication({
@@ -92,7 +95,7 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
     Map<String, dynamic>? metadata,
     int timezoneOffsetMinutes = 0,
   }) async {
-    final now = DateTime.now().toUtc();
+    final now = _clock().toUtc();
     final eventId = 'comm_${now.millisecondsSinceEpoch}_${idempotencyKey.hashCode.abs()}';
 
     // Helper to create & record terminal suppressed event

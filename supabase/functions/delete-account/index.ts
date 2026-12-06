@@ -12,23 +12,14 @@
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.39.8';
-
-function buildCorsHeaders(req: Request) {
-  const origin = req.headers.get('Origin') || '';
-  const isAllowed =
-    origin.endsWith('.vercel.app') ||
-    origin.endsWith('.nutrientearth.win') ||
-    origin.endsWith('.nutrientearth.com') ||
-    origin.startsWith('http://localhost') ||
-    origin.startsWith('http://127.0.0.1');
-
-  const effectiveOrigin = isAllowed ? origin : (origin || '*');
-  return {
-    'Access-Control-Allow-Origin': effectiveOrigin,
-    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type, x-correlation-id',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  };
-}
+import {
+  buildStrictCorsHeaders,
+  checkSlidingRateLimit,
+  extractBearerJwt,
+  extractClientIp,
+  forbiddenOriginResponse,
+  rateLimitExceededResponse,
+} from '../_shared/security.ts';
 
 async function purgeUserStorageFolder(
   adminClient: ReturnType<typeof createClient>,
@@ -78,8 +69,12 @@ async function purgeUserStorageFolder(
 }
 
 serve(async (req: Request) => {
-  const corsHeaders = buildCorsHeaders(req);
+  const { headers: corsHeaders, originAllowed } = buildStrictCorsHeaders(req, 'POST, OPTIONS');
   const correlationId = req.headers.get('x-correlation-id')?.trim() || crypto.randomUUID();
+
+  if (!originAllowed) {
+    return forbiddenOriginResponse(corsHeaders, correlationId);
+  }
 
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
@@ -93,10 +88,11 @@ serve(async (req: Request) => {
   }
 
   try {
-    const authHeader = req.headers.get('Authorization') || '';
-    const token = authHeader.toLowerCase().startsWith('bearer ')
-      ? authHeader.substring(7).trim()
-      : '';
+    const clientIp = extractClientIp(req);
+    const ipLimit = checkSlidingRateLimit(`del_ip:${clientIp}`, 15, 15 * 60_000);
+    if (!ipLimit.allowed) {
+      return rateLimitExceededResponse(corsHeaders, ipLimit.retryAfterSeconds, correlationId);
+    }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
@@ -109,7 +105,8 @@ serve(async (req: Request) => {
       );
     }
 
-    if (!token || token === supabaseAnonKey || token.startsWith('sb_publishable_')) {
+    const token = extractBearerJwt(req, supabaseAnonKey);
+    if (!token) {
       return new Response(
         JSON.stringify({ error: 'Unauthorized: Valid authenticated user session required.', correlationId }),
         { status: 401, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
@@ -139,6 +136,11 @@ serve(async (req: Request) => {
     }
 
     const userId = user.id;
+    const userLimit = checkSlidingRateLimit(`del_user:${userId}`, 5, 15 * 60_000);
+    if (!userLimit.allowed) {
+      return rateLimitExceededResponse(corsHeaders, userLimit.retryAfterSeconds, correlationId);
+    }
+
     const adminClient = createClient(supabaseUrl, serviceRoleKey, {
       auth: { persistSession: false, autoRefreshToken: false },
     });
@@ -213,7 +215,6 @@ serve(async (req: Request) => {
     return new Response(
       JSON.stringify({
         error: 'Unable to complete account deletion right now. No partial sign-out was forced.',
-        details: message,
         correlationId,
       }),
       { status: 500, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }

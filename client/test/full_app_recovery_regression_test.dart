@@ -160,6 +160,10 @@ class _FailingTaskRepository implements TaskRepository {
       false;
 
   @override
+  Future<bool> updateTaskSchedule(DailyPlanTask task, {String? userId}) async =>
+      false;
+
+  @override
   Future<bool> deleteTask(String taskId, {String? userId}) async => false;
 }
 

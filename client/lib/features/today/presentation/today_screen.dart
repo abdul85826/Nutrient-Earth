@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
+import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/learn_repository.dart';
 import '../../chat/presentation/widgets/multimodal_intake_sheet.dart';
+import '../domain/daily_plan_scheduler.dart';
 import '../state/today_state.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/dynamic_greeting_card.dart';
@@ -17,6 +19,7 @@ import 'widgets/today_drawer.dart';
 import 'widgets/learn_detail_modal.dart';
 import 'widgets/research_submission_helper.dart';
 import '../../profile/presentation/widgets/avatar_state_switcher.dart';
+import '../../profile/presentation/widgets/feedback_review_modal.dart';
 
 class TodayScreen extends ConsumerStatefulWidget {
   const TodayScreen({super.key});
@@ -262,8 +265,20 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                           : null,
                       isLoading: state.isTasksLoading,
                       errorMessage: state.tasksError,
+                      evaluatedAt: state.lastScheduleEvaluatedAt,
                       onToggleTask: (index) {
                         notifier.toggleTask(index);
+                      },
+                      onSkipTask: (index) async {
+                        await notifier.skipTask(index);
+                      },
+                      onRescheduleTask: (index) async {
+                        if (index < 0 || index >= state.tasks.length) return;
+                        final task = state.tasks[index];
+                        final suggested = DailyPlanScheduler.suggestNextSlot(
+                          existingTasks: state.tasks,
+                        );
+                        await _promptRescheduleTask(index, task, suggested);
                       },
                       onRetryTap: () {
                         notifier.loadDailyTasks();
@@ -283,14 +298,36 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     ),
                     const SizedBox(height: 18),
 
-                    // 6. Learn for Today Media Grid
-                    LearnTodaySection(
-                      items: LearnRepository.featuredItems,
-                      onItemTap: (item) {
-                        LearnDetailModal.show(context, item);
-                      },
-                      onSeeAllTap: () {
-                        _showAllLearnModal(context);
+                    // 6. Learn for Today Media Grid (Goal-matched & Peer-Reviewed)
+                    Builder(
+                      builder: (context) {
+                        final profile = state.userProfile;
+                        final learnItems = LearnRepository.getGoalMatchedItems(
+                          goals: profile?.primaryGoals ?? const [],
+                          conditions: profile?.knownConditions ?? const [],
+                          difficulties: profile?.difficulties ?? const [],
+                          limit: 3,
+                        );
+                        return LearnTodaySection(
+                          items: learnItems,
+                          onItemTap: (item) {
+                            LearnDetailModal.show(
+                              context,
+                              item,
+                              onAskAiTap: () => _handleResearchSubmit(
+                                'Analyze evidence and takeaways for my goals: ${item.title}',
+                              ),
+                            );
+                          },
+                          onSeeAllTap: () {
+                            _showAllLearnModal(
+                              context,
+                              goals: profile?.primaryGoals ?? const [],
+                              conditions: profile?.knownConditions ?? const [],
+                              difficulties: profile?.difficulties ?? const [],
+                            );
+                          },
+                        );
                       },
                     ),
                     const SizedBox(height: 18),
@@ -298,15 +335,35 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     // 7. Ambient User Feedback Footer
                     FeedbackBanner(
                       isSubmitted: state.feedbackSubmitted,
-                      onSubmit: (feedback) {
-                        notifier.submitFeedback(feedback);
+                      errorMessage: state.feedbackError,
+                      onSubmit: (feedback) async {
+                        final saved = await notifier.submitFeedback(feedback);
+                        if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Feedback received. Thank you!'),
-                            backgroundColor: NETokens.emerald,
-                            duration: Duration(seconds: 2),
+                          SnackBar(
+                            content: Text(
+                              saved
+                                  ? 'Feedback recorded for the research team.'
+                                  : (ref.read(todayStateProvider).feedbackError ??
+                                      'Could not save feedback.'),
+                            ),
+                            backgroundColor:
+                                saved ? NETokens.emerald : NETokens.error,
+                            duration: const Duration(seconds: 2),
                           ),
                         );
+                      },
+                      onViewHistoryTap: () {
+                        final uid = ref.read(currentUserProvider)?.id;
+                        if (uid == null || uid.trim().isEmpty) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Sign in to review your submitted feedback.'),
+                            ),
+                          );
+                          return;
+                        }
+                        FeedbackReviewModal.show(context, userId: uid);
                       },
                     ),
                     const SizedBox(height: 24),
@@ -320,14 +377,27 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     );
   }
 
-  void _showAllLearnModal(BuildContext context) {
+  void _showAllLearnModal(
+    BuildContext context, {
+    List<String> goals = const [],
+    List<String> conditions = const [],
+    List<String> difficulties = const [],
+  }) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        final articles = LearnRepository.getArticles();
-        final videos = LearnRepository.getVideos();
+      builder: (modalCtx) {
+        final articles = LearnRepository.getArticles(
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+        );
+        final videos = LearnRepository.getVideos(
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+        );
 
         return Container(
           decoration: const BoxDecoration(
@@ -352,15 +422,15 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const TabBar(
-                    labelColor: NETokens.primary,
-                    unselectedLabelColor: NETokens.textMuted,
-                    indicatorColor: NETokens.emerald,
-                    tabs: [
-                      Tab(text: 'Articles (10)'),
-                      Tab(text: 'Videos (10)'),
-                    ],
-                  ),
+                    TabBar(
+                      labelColor: NETokens.primary,
+                      unselectedLabelColor: NETokens.textMuted,
+                      indicatorColor: NETokens.emerald,
+                      tabs: [
+                        Tab(text: 'Articles (${articles.length})'),
+                        Tab(text: 'Videos (${videos.length})'),
+                      ],
+                    ),
                   SizedBox(
                     height: 400,
                     child: TabBarView(
@@ -376,8 +446,14 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                               subtitle: Text(item.description, style: const TextStyle(fontSize: 11)),
                               trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
                               onTap: () {
-                                Navigator.pop(context);
-                                LearnDetailModal.show(context, item);
+                                Navigator.pop(modalCtx);
+                                LearnDetailModal.show(
+                                  this.context,
+                                  item,
+                                  onAskAiTap: () => _handleResearchSubmit(
+                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  ),
+                                );
                               },
                             );
                           },
@@ -394,8 +470,14 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                               subtitle: Text('${item.duration ?? ""} • ${item.description}', style: const TextStyle(fontSize: 11)),
                               trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
                               onTap: () {
-                                Navigator.pop(context);
-                                LearnDetailModal.show(context, item);
+                                Navigator.pop(modalCtx);
+                                LearnDetailModal.show(
+                                  this.context,
+                                  item,
+                                  onAskAiTap: () => _handleResearchSubmit(
+                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  ),
+                                );
                               },
                             );
                           },
@@ -410,5 +492,55 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
         );
       },
     );
+  }
+
+  Future<void> _promptRescheduleTask(
+    int index,
+    DailyPlanTask task,
+    String suggestedSlot,
+  ) async {
+    final timeController = TextEditingController(text: suggestedSlot);
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Reschedule habit'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              task.title,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: timeController,
+              decoration: const InputDecoration(
+                labelText: 'New time window',
+                hintText: 'e.g. 4:30 PM',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(timeController.text.trim()),
+            child: const Text('Save time'),
+          ),
+        ],
+      ),
+    );
+    timeController.dispose();
+    if (!mounted || chosen == null || chosen.isEmpty) return;
+    await ref.read(todayStateProvider.notifier).rescheduleTask(
+          index,
+          newTimeString: chosen,
+        );
   }
 }

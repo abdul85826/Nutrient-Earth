@@ -201,14 +201,14 @@
 </div>
 
 <!-- 4. Longitudinal Streak -->
-<div class="flex flex-col items-center text-center px-1 min-w-0">
+<div class="flex flex-col items-center text-center px-0.5 min-w-0">
 <div class="w-6 h-6 rounded-full bg-[#FAF0EB] flex items-center justify-center mb-1 text-[#C85A32]">
 <svg class="w-3.5 h-3.5 text-[#C85A32] animate-bounce-subtle" fill="currentColor" viewBox="0 0 24 24">
 <path d="M12 2c.3 1.9-1.2 3.6-2 5.1-.9 1.7-1.4 3.5-.7 5.4.4-1.3 1.2-2.3 2.2-3.1 1.9 3.5.7 6.4-.6 8.6-2.1-1.3-3.9-3.7-3.9-6.9 0-3.6 2.4-6.8 5-9.1zm3.8 6.5c1.8 1.9 2.7 4.2 2.2 6.8-.7 3.5-3.6 5.7-6.8 5.7 1.5-1.1 2.3-2.6 2.3-4.3 0-1.8-1-3.3-1.6-4.9 1.8-.7 3.2-1.8 3.9-3.3z"></path>
 </svg>
 </div>
-<span id="telemetry-streak" class="text-[14px] font-sans font-semibold text-[#051F20] leading-tight">3 days</span>
-<span id="telemetry-streak-label" class="text-[11px] font-sans font-medium text-[#7D8F85] leading-tight mt-0.5">Keep going</span>
+<span id="telemetry-streak" class="text-[13.5px] sm:text-[14px] font-sans font-semibold text-[#051F20] leading-tight truncate max-w-full">0 days</span>
+<span id="telemetry-streak-label" class="text-[10.5px] sm:text-[11px] font-sans font-medium text-[#7D8F85] leading-tight mt-0.5 truncate max-w-full">Fresh start</span>
 </div>
 </div>
 </div>
@@ -238,7 +238,7 @@
 </svg>
 </button>
 <!-- Search Input -->
-<input id="research-search-input" class="w-full bg-transparent border-0 px-2 text-[14px] sm:text-[15px] font-medium text-[#051F20] placeholder:text-[#4F6359] focus:ring-0 focus:outline-none truncate" placeholder="Ask about food, fitness..." type="text"/>
+<input id="research-search-input" class="w-full bg-transparent border-0 px-2 text-[14px] sm:text-[15px] font-medium text-[#051F20] placeholder:text-[#4F6359] focus:ring-0 focus:outline-none truncate" placeholder="Ask a health question..." type="text"/>
 <!-- Microphone Button (Normalized 24px icon) -->
 <button id="btn-mic" onclick="handleMicClick()" aria-label="Voice search" class="w-10 h-10 rounded-full flex items-center justify-center text-[#4F6359] hover:text-[#051F20] hover:bg-[#F3F7F4] active:scale-95 transition-all shrink-0" type="button">
 <svg class="w-6 h-6 p-0.5" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24">
@@ -278,12 +278,24 @@
 <!-- SECTION 3: YOUR DAILY PLAN                -->
 <!-- ========================================== -->
 <section class="space-y-3" data-purpose="daily-plan-interactive">
-<div class="flex items-center justify-between">
+<div class="flex items-center justify-between gap-2">
 <h3 class="font-serif text-[20px] font-bold text-[#051F20] tracking-tight">Your daily plan</h3>
-<span id="daily-plan-badge" class="text-[12px] font-sans font-bold text-[#166534] bg-[#EEF5F0] px-3 py-1 rounded-full border border-[#D5E2D8]">2 of 5 done</span>
+<div class="flex items-center gap-2 shrink-0">
+  <button id="btn-add-habit" type="button" onclick="handleAddHabitClick()" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#0B2B26] text-white text-[11.5px] font-sans font-semibold hover:bg-[#163B32] active:scale-95 transition-all cursor-pointer shadow-xs">
+    <span>+ Add habit</span>
+  </button>
+  <span id="daily-plan-badge" class="text-[12px] font-sans font-bold text-[#166534] bg-[#EEF5F0] px-3 py-1 rounded-full border border-[#D5E2D8]">0 of 0 done</span>
+</div>
 </div>
 
 <div class="rounded-[20px] bg-white border border-[#E4E9E2] p-4 shadow-[0_2px_8px_rgba(11,43,38,0.03)] space-y-2.5" id="daily-plan-container">
+  <div id="daily-plan-filter-bar" class="hidden flex items-center justify-between gap-2 pb-1.5 border-b border-[#F1EBE0]">
+    <div class="flex items-center gap-1.5">
+      <button id="filter-full-day-btn" type="button" onclick="setDailyPlanFilter('all')" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#0B2B26] text-white cursor-pointer transition-colors">Full day</button>
+      <button id="filter-focus-btn" type="button" onclick="setDailyPlanFilter('focus')" class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F3F7F4] text-[#051F20] border border-[#D5E2D8] cursor-pointer transition-colors">Now &amp; Next</button>
+    </div>
+    <span id="daily-plan-missed-pill" class="hidden px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10.5px] font-bold border border-[#FDE68A]"></span>
+  </div>
   <!-- Dynamic Task List populated by JS -->
   <div id="daily-plan-tasks" class="space-y-1.5 divide-y divide-[#F1EBE0]">
     <!-- Populated by JavaScript renderDailyTasks() -->
@@ -298,7 +310,7 @@
 <div class="flex items-center justify-between">
 <div>
 <h3 class="font-serif text-[20px] font-bold text-[#051F20] tracking-tight">Learn for today</h3>
-<p class="text-[12.5px] text-[#4F6359] font-medium">Three fresh picks to help you understand your health better.</p>
+<p id="learn-today-subtitle" class="text-[12.5px] text-[#4F6359] font-medium">Goal-matched picks backed by peer-reviewed evidence.</p>
 </div>
 <button type="button" onclick="handleSeeAllLearn()" class="text-[12px] font-bold text-[#051F20] hover:text-[#166534] flex items-center gap-0.5 cursor-pointer transition-colors shrink-0">
 <span>See all</span>
@@ -306,50 +318,17 @@
 </button>
 </div>
 
-<!-- 2-Card Media Row -->
-<div class="grid grid-cols-2 gap-3 pt-1">
-  <!-- Card 1: Video -->
-  <article class="rounded-[18px] bg-white border border-[#E4E9E2] overflow-hidden shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col group select-none" onclick="handleOpenLearnItem('vid-01')">
-    <div class="relative w-full h-[110px] bg-[#EAF0EC] overflow-hidden">
-      <img src="/assets/images/learn_video_thumb.png" alt="How to build a balanced plate for sustained energy" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400&q=80';">
-      <span class="absolute top-2 left-2 bg-[#137333] text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded shadow-xs">VIDEO</span>
-      <div class="absolute inset-0 flex items-center justify-center">
-        <div class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-xs text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform">
-          <svg class="w-4 h-4 fill-white ml-0.5" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg>
-        </div>
-      </div>
-      <span class="absolute bottom-2 right-2 bg-black/65 text-white text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold">8:24</span>
-    </div>
-    <div class="p-3 flex flex-col flex-1 justify-between">
-      <div>
-        <span class="text-[9.5px] font-bold text-[#166534] uppercase tracking-wider block mb-1">HPLC POTENCY</span>
-        <h4 class="font-serif text-[13.5px] font-bold text-[#051F20] leading-snug line-clamp-2">How to build a balanced plate for...</h4>
-      </div>
-      <span class="text-[11px] text-[#7D8F85] font-medium mt-2">For steady daily energy</span>
-    </div>
-  </article>
-
-  <!-- Card 2: Article -->
-  <article class="rounded-[18px] bg-white border border-[#E4E9E2] overflow-hidden shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col group select-none" onclick="handleOpenLearnItem('art-01')">
-    <div class="relative w-full h-[110px] bg-[#FAF0EB] overflow-hidden">
-      <img src="/assets/images/learn_article_thumb.png" alt="Everyday habits that may support better gut health" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.onerror=null; this.src='https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&q=80';">
-      <span class="absolute top-2 left-2 bg-[#C85A32] text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded shadow-xs">ARTICLE</span>
-    </div>
-    <div class="p-3 flex flex-col flex-1 justify-between">
-      <div>
-        <span class="text-[9.5px] font-bold text-[#C85A32] uppercase tracking-wider block mb-1">RCT REVIEW</span>
-        <h4 class="font-serif text-[13.5px] font-bold text-[#051F20] leading-snug line-clamp-2">Everyday habits that may support better...</h4>
-      </div>
-      <span class="text-[11px] text-[#7D8F85] font-medium mt-2">Simple changes backed by research</span>
-    </div>
-  </article>
+<!-- Goal-matched Learn Picks Grid (populated dynamically from Flutter host) -->
+<div id="learn-today-grid" class="grid grid-cols-2 gap-3 pt-1">
+  <!-- Initial curated evidence fallback hydrated cleanly by renderLearnItems() -->
 </div>
 </section>
 
 <!-- ========================================== -->
 <!-- SECTION 5: AMBIENT USER FEEDBACK          -->
 <!-- ========================================== -->
-<footer class="rounded-xl border border-[#E4E9E2] bg-[#EEF5F0] p-3 flex items-center justify-between gap-2 shadow-[0_1px_4px_rgba(11,43,38,0.03)]" data-purpose="feedback-banner">
+<footer class="rounded-xl border border-[#E4E9E2] bg-[#EEF5F0] p-3 space-y-1.5 shadow-[0_1px_4px_rgba(11,43,38,0.03)]" data-purpose="feedback-banner">
+<div class="flex items-center justify-between gap-2">
 <div class="flex items-center space-x-2.5 min-w-0">
 <div class="w-8 h-8 rounded-full bg-white border border-[#D5E2D8] flex items-center justify-center shrink-0 shadow-xs text-[#051F20]">
 <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.75" viewBox="0 0 24 24">
@@ -358,7 +337,7 @@
 </div>
 <div class="min-w-0 leading-tight">
 <h5 class="text-[12.5px] font-bold text-[#051F20] truncate">Share your feedback</h5>
-<p class="text-[10.5px] text-[#4F6359] font-medium leading-tight truncate">Tell us what helped or what to research next.</p>
+<p id="feedback-subtitle-text" class="text-[10.5px] text-[#4F6359] font-medium leading-tight truncate">Tell us what helped or what to research next.</p>
 </div>
 </div>
 <div id="feedback-controls-box" class="flex items-center bg-white border border-[#D5E2D8] rounded-full pl-3 pr-1 py-1 max-w-[155px] shadow-xs focus-within:border-[#166534] shrink-0">
@@ -372,7 +351,12 @@
 </div>
 <div id="feedback-confirmed-badge" class="hidden items-center gap-1.5 px-3 py-1 rounded-full bg-[#E6F4EA] border border-[#CEEAD6] text-[#137333] text-[11px] font-bold">
   <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>
-  <span>Thank you</span>
+  <span>Saved</span>
+</div>
+</div>
+<div class="flex items-center justify-between pt-0.5">
+  <span id="feedback-status-error" class="hidden text-[10.5px] font-semibold text-[#B91C1C]"></span>
+  <button id="feedback-history-btn" type="button" onclick="handleOpenFeedbackHistory()" class="ml-auto text-[11px] font-bold text-[#166534] hover:underline cursor-pointer">View submitted feedback &rarr;</button>
 </div>
 </footer>
 </main>
@@ -405,9 +389,9 @@
       <div class="flex flex-col min-w-0 flex-1">
         <span class="text-[10px] font-mono uppercase tracking-wider text-[#00251D] font-bold block mb-1">CALIBRATED TO YOUR PROFILE</span>
         <div class="flex flex-wrap gap-1.5" id="companion-demographics-badges">
-          <span id="badge-height" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Height: 175 cm</span>
-          <span id="badge-weight" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Weight: 70 kg</span>
-          <span id="badge-gender" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Baseline</span>
+          <span id="badge-height" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Height: --</span>
+          <span id="badge-weight" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Weight: --</span>
+          <span id="badge-gender" class="px-2 py-0.5 rounded-md bg-white border border-[#D5E2D8] text-[11px] font-mono font-semibold text-[#00251D]">Profile</span>
         </div>
       </div>
     </div>
@@ -441,7 +425,7 @@
         window.FlutterBridge.postMessage(jsonStr);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, '*');
+        var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
       }
       console.log('[NEBridge] ' + type, msg);
     },
@@ -454,114 +438,274 @@
 <script id="ne-screen-18-engine">
 (function() {
   var selectedToneColor = '#E0AC69';
+  var syncedUserId = null;
+  var syncedUserName = '';
+  var hasAvatarProfile = false;
   var liveTelemetry = {
     aqi: 42,
     aqiLabel: 'Good AQI',
     tempC: 24,
     condition: 'Partly cloudy',
-    streak: 3
+    streak: 0,
+    streakLabel: 'Fresh start'
   };
 
-  // 5 Canonical Daily Plan Tasks matching verified design
-  var dailyTasks = [
+  // Real user daily tasks & goal-matched evidence hydrated strictly from Flutter host / database
+  var dailyTasks = [];
+  var tasksSynced = false;
+  var learnItems = [
     {
-      id: 'task-01',
-      title: 'Morning hydration · 500ml water',
-      time: '7:30 AM',
-      completed: true,
-      isUpNext: false,
-      note: ''
+      id: 'vid-01',
+      title: 'How to build a balanced plate for sustained energy',
+      description: 'Meal timing & glycemic stability (Nutrients 2019)',
+      categoryTag: 'HPLC POTENCY',
+      type: 'video',
+      duration: '8:24',
+      thumbnailAsset: '/assets/images/learn_video_thumb.png'
     },
     {
-      id: 'task-02',
-      title: 'Pre-run mobility & dynamic stretching',
-      time: '11:00 AM',
-      completed: true,
-      isUpNext: false,
-      note: ''
-    },
-    {
-      id: 'task-03',
-      title: 'Post-run refuel & electrolytes',
-      time: '1:30 PM · NOW',
-      completed: false,
-      isUpNext: true,
-      note: 'Pair carbohydrates with 20g protein to support glycogen restoration and muscle recovery.',
-      evidenceLink: true
-    },
-    {
-      id: 'task-04',
-      title: 'Mid-afternoon fresh air & reset',
-      time: '3:30 PM',
-      completed: false,
-      isUpNext: false,
-      note: '10-minute walk away from screen'
-    },
-    {
-      id: 'task-05',
-      title: 'Magnesium-rich dinner & winding down',
-      time: '7:30 PM',
-      completed: false,
-      isUpNext: false,
-      note: ''
+      id: 'art-01',
+      title: 'Everyday habits that may support better gut health',
+      description: 'Dietary shifts rapidly remodel human gut flora (Nature)',
+      categoryTag: 'RCT REVIEW',
+      type: 'article',
+      thumbnailAsset: '/assets/images/learn_article_thumb.png'
     }
   ];
 
-  // Try hydrating persisted task check states
-  try {
-    var savedTasks = localStorage.getItem('ne_daily_plan_tasks');
-    if (savedTasks) {
-      var parsed = JSON.parse(savedTasks);
-      if (Array.isArray(parsed) && parsed.length === dailyTasks.length) {
-        for (var i = 0; i < dailyTasks.length; i++) {
-          if (typeof parsed[i].completed === 'boolean') {
-            dailyTasks[i].completed = parsed[i].completed;
-          }
-        }
+  function escapeHtml(raw) {
+    if (raw === null || raw === undefined) return '';
+    return String(raw)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function renderLearnItems(primaryGoals) {
+    var grid = document.getElementById('learn-today-grid');
+    if (!grid) return;
+
+    var subEl = document.getElementById('learn-today-subtitle');
+    if (subEl) {
+      if (Array.isArray(primaryGoals) && primaryGoals.length > 0) {
+        subEl.textContent = learnItems.length + ' peer-reviewed picks matched to ' + primaryGoals[0] + '.';
+      } else {
+        subEl.textContent = learnItems.length + ' goal-matched picks backed by peer-reviewed evidence.';
       }
     }
-  } catch(e) {}
 
-  // Render Daily Tasks List
+    var visible = learnItems.slice(0, 3);
+    var html = '';
+    visible.forEach(function(item, idx) {
+      var isVideo = item.type === 'video';
+      var isFullWidthThird = visible.length === 3 && idx === 2;
+      var cardSpanClass = isFullWidthThird ? 'col-span-2 ' : '';
+      var imgSrc = item.thumbnailAsset ? ('/' + String(item.thumbnailAsset).replace(/^\/+/, '')) : (isVideo ? '/assets/images/learn_video_thumb.png' : '/assets/images/learn_article_thumb.png');
+      var fallbackImg = isVideo
+        ? 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400&q=80'
+        : 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&q=80';
+      var badgeBg = isVideo ? '#137333' : '#C85A32';
+      var badgeText = isVideo ? 'VIDEO' : 'ARTICLE';
+      var tagColor = isVideo ? '#166534' : '#C85A32';
+
+      html += '<article class="' + cardSpanClass + 'rounded-[18px] bg-white border border-[#E4E9E2] overflow-hidden shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col group select-none" data-item-id="' + escapeHtml(item.id) + '" onclick="handleOpenLearnItem(this.dataset.itemId)">';
+      html += '  <div class="relative w-full ' + (isFullWidthThird ? 'h-[96px]' : 'h-[110px]') + ' bg-[#EAF0EC] overflow-hidden">';
+      html += '    <img src="' + escapeHtml(imgSrc) + '" alt="' + escapeHtml(item.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.onerror=null; this.src=\'' + fallbackImg + '\';">';
+      html += '    <span class="absolute top-2 left-2 text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded shadow-xs" style="background-color:' + badgeBg + '">' + badgeText + '</span>';
+      if (isVideo) {
+        html += '    <div class="absolute inset-0 flex items-center justify-center"><div class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-xs text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform"><svg class="w-4 h-4 fill-white ml-0.5" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div></div>';
+        if (item.duration) {
+          html += '    <span class="absolute bottom-2 right-2 bg-black/65 text-white text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold">' + escapeHtml(item.duration) + '</span>';
+        }
+      }
+      html += '  </div>';
+      html += '  <div class="p-3 flex flex-col flex-1 justify-between">';
+      html += '    <div>';
+      html += '      <span class="text-[9.5px] font-bold uppercase tracking-wider block mb-1" style="color:' + tagColor + '">' + escapeHtml(item.categoryTag || 'EVIDENCE') + '</span>';
+      html += '      <h4 class="font-serif text-[13.5px] font-bold text-[#051F20] leading-snug line-clamp-2">' + escapeHtml(item.title) + '</h4>';
+      html += '    </div>';
+      html += '    <span class="text-[11px] text-[#7D8F85] font-medium mt-2 line-clamp-1">' + escapeHtml(item.description || item.sourceName || '') + '</span>';
+      html += '  </div>';
+      html += '</article>';
+    });
+    grid.innerHTML = html;
+  }
+
+  function formatBiometricLabel(prefix, val, unit) {
+    var num = Number(val);
+    if (!isNaN(num) && num > 0) {
+      return prefix + ': ' + Math.round(num) + ' ' + unit;
+    }
+    return prefix + ': Not set';
+  }
+
+  function formatStreakText(days) {
+    var count = Number(days) || 0;
+    return count === 1 ? '1 day' : (count + ' days');
+  }
+
+  function renderStreakDisplay(days, label) {
+    var streakEl = document.getElementById('telemetry-streak');
+    var labelEl = document.getElementById('telemetry-streak-label');
+    if (streakEl) {
+      streakEl.textContent = formatStreakText(days);
+    }
+    if (labelEl) {
+      labelEl.textContent = label || (Number(days) === 1 ? 'Day 1 · keep going' : (Number(days) > 1 ? 'Keep going' : 'Fresh start'));
+    }
+  }
+
+  window.handleGenerateDailyPlan = function() {
+    if (window.NEBridge) {
+      window.NEBridge.send('GENERATE_DAILY_PLAN');
+    }
+  };
+
+  window.handleAddHabitClick = function() {
+    if (window.NEBridge) {
+      window.NEBridge.send('OPEN_ADD_TASK');
+    }
+  };
+
+  var dailyPlanFilter = 'all';
+
+  window.setDailyPlanFilter = function(mode) {
+    dailyPlanFilter = mode === 'focus' ? 'focus' : 'all';
+    renderDailyTasks();
+  };
+
+  window.skipTaskItem = function(index) {
+    if (index >= 0 && index < dailyTasks.length) {
+      dailyTasks[index].status = 'skipped';
+      dailyTasks[index].completed = false;
+      dailyTasks[index].isUpNext = false;
+      renderDailyTasks();
+      if (window.NEBridge) {
+        window.NEBridge.send('SKIP_TASK', { index: index, taskId: dailyTasks[index].id });
+      }
+    }
+  };
+
+  window.rescheduleTaskItem = function(index) {
+    if (index >= 0 && index < dailyTasks.length && window.NEBridge) {
+      window.NEBridge.send('RESCHEDULE_TASK', { index: index, taskId: dailyTasks[index].id });
+    }
+  };
+
+  // Render Daily Tasks List (single active NOW invariant + Missed/Skipped/Rescheduled controls)
   function renderDailyTasks() {
     var container = document.getElementById('daily-plan-tasks');
     if (!container) return;
 
     var completedCount = dailyTasks.filter(function(t) { return t.completed; }).length;
+    var missedCount = dailyTasks.filter(function(t) { return !t.completed && t.status === 'missed'; }).length;
+    var focusItems = [];
+    dailyTasks.forEach(function(task, idx) {
+      var st = task.status || (task.completed ? 'completed' : 'scheduled');
+      var isFocus = !task.completed && st !== 'skipped';
+      focusItems.push({ task: task, index: idx, isFocus: isFocus });
+    });
+    var focusCount = focusItems.filter(function(item) { return item.isFocus; }).length;
+
     var badge = document.getElementById('daily-plan-badge');
     if (badge) {
       badge.textContent = completedCount + ' of ' + dailyTasks.length + ' done';
     }
 
+    var filterBar = document.getElementById('daily-plan-filter-bar');
+    var allBtn = document.getElementById('filter-full-day-btn');
+    var focusBtn = document.getElementById('filter-focus-btn');
+    var missedPill = document.getElementById('daily-plan-missed-pill');
+    if (filterBar) {
+      if (dailyTasks.length > 0) {
+        filterBar.classList.remove('hidden');
+      } else {
+        filterBar.classList.add('hidden');
+      }
+    }
+    if (allBtn) {
+      allBtn.textContent = 'Full day (' + dailyTasks.length + ')';
+      allBtn.className = dailyPlanFilter === 'all'
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#0B2B26] text-white cursor-pointer transition-colors'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F3F7F4] text-[#051F20] border border-[#D5E2D8] cursor-pointer transition-colors';
+    }
+    if (focusBtn) {
+      focusBtn.textContent = 'Now & Next (' + focusCount + ')';
+      focusBtn.className = dailyPlanFilter === 'focus'
+        ? 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#0B2B26] text-white cursor-pointer transition-colors'
+        : 'px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#F3F7F4] text-[#051F20] border border-[#D5E2D8] cursor-pointer transition-colors';
+    }
+    if (missedPill) {
+      if (missedCount > 0) {
+        missedPill.textContent = missedCount + ' missed window';
+        missedPill.classList.remove('hidden');
+      } else {
+        missedPill.classList.add('hidden');
+      }
+    }
+
+    if (dailyTasks.length === 0) {
+      var msg = tasksSynced
+        ? 'No daily habits generated yet for today.'
+        : 'Loading your personalized daily plan...';
+      var emptyHtml = '<div class="py-5 px-3 text-center space-y-3">';
+      emptyHtml += '<p class="text-[13.5px] text-[#4F6359] font-medium">' + msg + '</p>';
+      if (tasksSynced) {
+        emptyHtml += '<button type="button" onclick="handleGenerateDailyPlan()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#0B2B26] text-white text-[13px] font-semibold hover:bg-[#163B32] active:scale-95 transition-all cursor-pointer">Generate plan from my goals</button>';
+      }
+      emptyHtml += '</div>';
+      container.innerHTML = emptyHtml;
+      return;
+    }
+
+    var visibleRows = dailyPlanFilter === 'focus'
+      ? focusItems.filter(function(item) { return item.isFocus; })
+      : focusItems;
+
+    if (visibleRows.length === 0) {
+      container.innerHTML = '<div class="py-4 px-3 text-center space-y-2"><p class="text-[13px] text-[#4F6359]">All current tasks are completed or skipped.</p><button type="button" onclick="setDailyPlanFilter(\'all\')" class="text-[12px] font-bold text-[#166534] hover:underline cursor-pointer">View full day schedule</button></div>';
+      return;
+    }
+
+    var seenNow = false;
     var html = '';
-    dailyTasks.forEach(function(task, index) {
+    visibleRows.forEach(function(entry) {
+      var task = entry.task;
+      var index = entry.index;
+      var status = task.status || (task.completed ? 'completed' : 'scheduled');
       var isCompleted = task.completed;
-      var isNow = task.isUpNext && !isCompleted;
+      var isMissed = !isCompleted && status === 'missed';
+      var isSkipped = !isCompleted && status === 'skipped';
+      var isRescheduled = !isCompleted && status === 'rescheduled';
+      var isNow = !isCompleted && !isMissed && !isSkipped && task.isUpNext && !seenNow;
+      if (isNow) seenNow = true;
 
       if (isNow) {
-        // Highlighted active card container for Task 3
         html += '<div class="rounded-[16px] bg-[#F7FAF8] border border-[#D5E2D8] p-3.5 space-y-2 my-1 transition-all">';
         html += '  <div class="flex items-center justify-between cursor-pointer select-none" onclick="toggleTaskItem(' + index + ')">';
         html += '    <div class="flex items-center space-x-3 min-w-0">';
         html += '      <div class="w-6 h-6 rounded-full border-2 border-[#7D8F85] bg-white flex items-center justify-center shrink-0 hover:border-[#166534] transition-colors"></div>';
-        html += '      <span class="text-[14.5px] font-bold text-[#051F20] truncate">' + task.title + '</span>';
+        html += '      <span class="text-[14.5px] font-bold text-[#051F20] truncate">' + escapeHtml(task.title) + '</span>';
         html += '    </div>';
-        html += '    <span class="text-[11px] font-bold text-[#137333] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full border border-[#CEEAD6] shrink-0 ml-2 font-mono">1:30 PM · NOW</span>';
+        html += '    <span class="text-[11px] font-bold text-[#137333] bg-[#E6F4EA] px-2.5 py-0.5 rounded-full border border-[#CEEAD6] shrink-0 ml-2 font-mono">' + escapeHtml(task.time || 'Today') + ' · NOW</span>';
         html += '  </div>';
         if (task.note) {
-          html += '  <p class="text-[12.5px] text-[#4F6359] leading-relaxed pl-9">' + task.note + '</p>';
+          html += '  <p class="text-[12.5px] text-[#4F6359] leading-relaxed pl-9">' + escapeHtml(task.note) + '</p>';
         }
+        html += '  <div class="pl-9 flex flex-wrap items-center gap-3">';
         if (task.evidenceLink) {
-          html += '  <div class="pl-9">';
-          html += '    <button type="button" onclick="handleViewEvidence(\'' + task.id + '\', \'' + task.title.replace(/'/g, "\\'") + '\')" class="text-[12.5px] font-semibold text-[#166534] hover:underline flex items-center gap-1 cursor-pointer transition-colors">';
+          html += '    <button type="button" data-task-id="' + escapeHtml(task.id) + '" data-task-title="' + escapeHtml(task.title) + '" onclick="event.stopPropagation(); handleViewEvidence(this.dataset.taskId, this.dataset.taskTitle)" class="text-[12.5px] font-semibold text-[#166534] hover:underline flex items-center gap-1 cursor-pointer transition-colors">';
           html += '      <span>View evidence</span>';
           html += '      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>';
           html += '    </button>';
-          html += '  </div>';
         }
+        html += '    <button type="button" onclick="event.stopPropagation(); rescheduleTaskItem(' + index + ')" class="text-[11.5px] font-semibold text-[#4F6359] hover:text-[#051F20] cursor-pointer">Reschedule</button>';
+        html += '    <button type="button" onclick="event.stopPropagation(); skipTaskItem(' + index + ')" class="text-[11.5px] font-semibold text-[#7D8F85] hover:text-[#051F20] cursor-pointer">Skip</button>';
+        html += '  </div>';
         html += '</div>';
       } else {
-        // Standard task row
         html += '<div class="py-2.5 cursor-pointer select-none transition-colors hover:bg-[#F6FAF7]/50 rounded-lg px-1" onclick="toggleTaskItem(' + index + ')">';
         html += '  <div class="flex items-center justify-between">';
         html += '    <div class="flex items-center space-x-3 min-w-0">';
@@ -569,16 +713,34 @@
           html += '      <div class="w-6 h-6 rounded-full bg-[#0B2B26] text-white flex items-center justify-center shrink-0 shadow-xs">';
           html += '        <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="20 6 9 17 4 12"></polyline></svg>';
           html += '      </div>';
-          html += '      <span class="text-[14px] text-[#7D8F85] line-through truncate font-medium">' + task.title + '</span>';
+          html += '      <span class="text-[14px] text-[#7D8F85] line-through truncate font-medium">' + escapeHtml(task.title) + '</span>';
+        } else if (isSkipped) {
+          html += '      <div class="w-6 h-6 rounded-full border-2 border-[#D5E2D8] bg-[#F3F4F6] text-[#7D8F85] flex items-center justify-center shrink-0 text-[12px] font-bold">-</div>';
+          html += '      <span class="text-[14px] text-[#7D8F85] line-through truncate font-medium">' + escapeHtml(task.title) + '</span>';
         } else {
-          html += '      <div class="w-6 h-6 rounded-full border-2 border-[#CBD5E1] bg-white flex items-center justify-center shrink-0 hover:border-[#166534] transition-colors"></div>';
-          html += '      <span class="text-[14px] font-semibold text-[#051F20] truncate">' + task.title + '</span>';
+          var borderCol = isMissed ? '#D97706' : '#CBD5E1';
+          html += '      <div class="w-6 h-6 rounded-full border-2 bg-white flex items-center justify-center shrink-0 hover:border-[#166534] transition-colors" style="border-color:' + borderCol + '"></div>';
+          html += '      <span class="text-[14px] font-semibold text-[#051F20] truncate">' + escapeHtml(task.title) + '</span>';
         }
         html += '    </div>';
-        html += '    <span class="text-[12px] text-[#7D8F85] font-mono shrink-0 ml-2">' + task.time + '</span>';
+        if (isMissed) {
+          html += '    <span class="text-[10.5px] font-bold text-[#92400E] bg-[#FEF3C7] px-2 py-0.5 rounded-full shrink-0 ml-2 font-mono">' + escapeHtml(task.time) + ' · Missed</span>';
+        } else if (isSkipped) {
+          html += '    <span class="text-[10.5px] font-semibold text-[#6B7280] bg-[#F3F4F6] px-2 py-0.5 rounded-full shrink-0 ml-2">Skipped</span>';
+        } else if (isRescheduled) {
+          html += '    <span class="text-[10.5px] font-bold text-[#0369A1] bg-[#E0F2FE] px-2 py-0.5 rounded-full shrink-0 ml-2 font-mono">Moved · ' + escapeHtml(task.time) + '</span>';
+        } else {
+          html += '    <span class="text-[12px] text-[#7D8F85] font-mono shrink-0 ml-2">' + escapeHtml(task.time) + '</span>';
+        }
         html += '  </div>';
         if (task.note) {
-          html += '  <p class="text-[12px] text-[#4F6359] pl-9 mt-0.5">' + task.note + '</p>';
+          html += '  <p class="text-[12px] text-[#4F6359] pl-9 mt-0.5">' + escapeHtml(task.note) + '</p>';
+        }
+        if (!isCompleted && !isSkipped) {
+          html += '  <div class="pl-9 mt-1 flex items-center gap-3">';
+          html += '    <button type="button" onclick="event.stopPropagation(); rescheduleTaskItem(' + index + ')" class="text-[11px] font-bold text-[#166534] hover:underline cursor-pointer">Reschedule</button>';
+          html += '    <button type="button" onclick="event.stopPropagation(); skipTaskItem(' + index + ')" class="text-[11px] font-semibold text-[#7D8F85] hover:text-[#051F20] cursor-pointer">Skip</button>';
+          html += '  </div>';
         }
         html += '</div>';
       }
@@ -591,9 +753,6 @@
     if (index >= 0 && index < dailyTasks.length) {
       dailyTasks[index].completed = !dailyTasks[index].completed;
       renderDailyTasks();
-      try {
-        localStorage.setItem('ne_daily_plan_tasks', JSON.stringify(dailyTasks));
-      } catch(e) {}
       if (window.NEBridge) {
         window.NEBridge.send('TOGGLE_TASK', {
           index: index,
@@ -675,35 +834,48 @@
     }
   };
 
-  // Ambient Feedback Interactions
+  // Ambient Feedback Interactions (persisted via Flutter host before showing saved badge)
   window.handleFeedbackSubmit = function() {
     var input = document.getElementById('feedback-input');
+    var errEl = document.getElementById('feedback-status-error');
+    if (errEl) {
+      errEl.textContent = '';
+      errEl.classList.add('hidden');
+    }
     if (!input) return;
     var val = input.value.trim();
     if (val && window.NEBridge) {
+      input.disabled = true;
       window.NEBridge.send('SUBMIT_FEEDBACK', { feedback: val });
-      input.value = '';
-
-      var controls = document.getElementById('feedback-controls-box');
-      var badge = document.getElementById('feedback-confirmed-badge');
-      if (controls && badge) {
-        controls.classList.add('hidden');
-        badge.classList.remove('hidden');
-        badge.classList.add('flex');
-        setTimeout(function() {
-          badge.classList.add('hidden');
-          badge.classList.remove('flex');
-          controls.classList.remove('hidden');
-        }, 3000);
-      }
     }
   };
+
+  window.handleOpenFeedbackHistory = function() {
+    if (window.NEBridge) {
+      window.NEBridge.send('OPEN_FEEDBACK_HISTORY');
+    }
+  };
+
+  function highlightSelectedSkinSwatch(toneColor) {
+    var normalized = (toneColor || '#E0AC69').toLowerCase();
+    document.querySelectorAll('.skin-tone-swatch').forEach(function(s) {
+      var swatchTone = (s.getAttribute('data-tone') || '').toLowerCase();
+      if (swatchTone === normalized) {
+        s.classList.add('ring-2', 'ring-[#0A2E1F]', 'scale-105');
+        s.style.borderColor = '#0A2E1F';
+      } else {
+        s.classList.remove('ring-2', 'ring-[#0A2E1F]', 'scale-105');
+        s.style.borderColor = '#FFFFFF';
+      }
+    });
+  }
 
   // 1. Modal State Machine
   window.openAvatarModal = function() {
     var modal = document.getElementById('avatar-modal');
     var backdrop = document.getElementById('avatar-modal-backdrop');
     if (!modal || !backdrop) return;
+    highlightSelectedSkinSwatch(selectedToneColor);
     backdrop.classList.remove('hidden');
     setTimeout(function() {
       backdrop.classList.remove('opacity-0');
@@ -763,8 +935,14 @@
   }
 
   window.commitAvatarCreation = function() {
-    localStorage.setItem('ne_avatar_created', 'true');
-    localStorage.setItem('ne_avatar_skin_tone', selectedToneColor);
+    hasAvatarProfile = true;
+    try {
+      var keySuffix = syncedUserId ? ('_' + syncedUserId) : '';
+      if (syncedUserId) {
+        localStorage.setItem('ne_avatar_created' + keySuffix, 'true');
+        localStorage.setItem('ne_avatar_skin_tone' + keySuffix, selectedToneColor);
+      }
+    } catch(e) {}
     if (window.NEBridge) {
       window.NEBridge.send('UPDATE_AVATAR', {
         skinTone: selectedToneColor,
@@ -841,7 +1019,7 @@
       activeState.classList.add('flex');
       var ctx = canvas.getContext('2d');
       if (ctx) {
-        var tone = localStorage.getItem('ne_avatar_skin_tone') || selectedToneColor;
+        var tone = selectedToneColor;
         var now = new Date();
         drawAvatarRig(ctx, tone, liveTelemetry.aqi, liveTelemetry.tempC, now.getHours());
       }
@@ -873,7 +1051,7 @@
     else if (hour >= 17 || hour < 5) greeting = 'Good evening';
 
     var urlParams = new URLSearchParams(window.location.search);
-    var name = urlParams.get('name') || '';
+    var name = syncedUserName || urlParams.get('name') || '';
     var greetingEl = document.getElementById('hero-greeting-label');
     if (greetingEl) {
       greetingEl.textContent = name ? (greeting + ', ' + name + '.') : (greeting + '.');
@@ -959,7 +1137,7 @@
           if (iconBox) iconBox.style.color = color;
 
           // Re-render avatar if active
-          if (localStorage.getItem('ne_avatar_created') === 'true') {
+          if (hasAvatarProfile) {
             renderAvatarState(true);
           }
         }
@@ -971,6 +1149,7 @@
     console.log('[Stitch] Screen 18 initialized with Full Functional Recovery');
 
     renderDailyTasks();
+    renderLearnItems();
     updateClockAndGreeting();
     setInterval(updateClockAndGreeting, 1000);
 
@@ -989,21 +1168,26 @@
       fetchOpenMeteoTelemetry(40.7128, -74.0060);
     }
 
-    // Avatar state restoration
-    var isAvatarActive = localStorage.getItem('ne_avatar_created') === 'true';
-    renderAvatarState(isAvatarActive);
+    // Avatar state restoration happens from SYNC_TODAY_STATE (user-scoped)
+    renderAvatarState(hasAvatarProfile);
+    renderStreakDisplay(liveTelemetry.streak, liveTelemetry.streakLabel);
 
-    // Hydrate badges from query parameters or session
+    // Hydrate badges from query parameters if provided
     var params = new URLSearchParams(window.location.search);
     var h = params.get('heightCm');
     var w = params.get('weightKg');
+    var g = params.get('biologicalSex');
     if (h) {
       var bH = document.getElementById('badge-height');
-      if (bH) bH.textContent = 'Height: ' + h + ' cm';
+      if (bH) bH.textContent = formatBiometricLabel('Height', h, 'cm');
     }
     if (w) {
       var bW = document.getElementById('badge-weight');
-      if (bW) bW.textContent = 'Weight: ' + w + ' kg';
+      if (bW) bW.textContent = formatBiometricLabel('Weight', w, 'kg');
+    }
+    if (g && g !== 'unspecified') {
+      var bG = document.getElementById('badge-gender');
+      if (bG) bG.textContent = g.charAt(0).toUpperCase() + g.slice(1);
     }
 
     // Search bar enter listener
@@ -1017,8 +1201,15 @@
       });
     }
 
-    // Listen for live profile/goal/task sync from Flutter host
+    // Listen for live profile/goal/task sync from Flutter host (strictly same-origin)
     window.addEventListener('message', function(event) {
+      var expectedOrigin = window.location.origin;
+      if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
+        return;
+      }
+      if (window.parent && window.parent !== window && event.source !== window.parent) {
+        return;
+      }
       var data = event.data;
       if (typeof data === 'string') {
         try {
@@ -1029,27 +1220,98 @@
       }
       if (!data || typeof data !== 'object') return;
       if (data.type === 'SYNC_TODAY_STATE') {
-        if (data.name && typeof data.name === 'string') {
-          var gEl = document.getElementById('hero-greeting-label');
-          if (gEl) {
-            var h = new Date().getHours();
-            var gWord = (h >= 12 && h < 17) ? 'Good afternoon' : ((h >= 17 || h < 5) ? 'Good evening' : 'Good morning');
-            gEl.textContent = gWord + ', ' + data.name + '.';
-          }
+        if (typeof data.userId === 'string') {
+          syncedUserId = data.userId;
         }
-        if (Array.isArray(data.tasks) && data.tasks.length > 0) {
+        if (typeof data.name === 'string' && data.name.trim().length > 0 && data.name.trim() !== 'User') {
+          syncedUserName = data.name.trim();
+        } else if (data.name === '') {
+          syncedUserName = '';
+        }
+        updateClockAndGreeting();
+
+        if (typeof data.streakDays === 'number') {
+          liveTelemetry.streak = data.streakDays;
+          liveTelemetry.streakLabel = typeof data.streakLabel === 'string' ? data.streakLabel : '';
+          renderStreakDisplay(liveTelemetry.streak, liveTelemetry.streakLabel);
+        }
+
+        if (typeof data.skinTone === 'string' && data.skinTone.length > 0) {
+          selectedToneColor = data.skinTone;
+          highlightSelectedSkinSwatch(selectedToneColor);
+        }
+        if (Object.prototype.hasOwnProperty.call(data, 'heightCm')) {
+          var bH = document.getElementById('badge-height');
+          if (bH) bH.textContent = formatBiometricLabel('Height', data.heightCm, 'cm');
+        }
+        if (Object.prototype.hasOwnProperty.call(data, 'weightKg')) {
+          var bW = document.getElementById('badge-weight');
+          if (bW) bW.textContent = formatBiometricLabel('Weight', data.weightKg, 'kg');
+        }
+        if (typeof data.biologicalSex === 'string' && data.biologicalSex.trim().length > 0 && data.biologicalSex !== 'unspecified') {
+          var bG = document.getElementById('badge-gender');
+          if (bG) bG.textContent = data.biologicalSex.charAt(0).toUpperCase() + data.biologicalSex.slice(1);
+        }
+        if (Array.isArray(data.learnItems) && data.learnItems.length > 0) {
+          learnItems = data.learnItems;
+          renderLearnItems(data.primaryGoals);
+        }
+        if (typeof data.hasAvatar === 'boolean') {
+          hasAvatarProfile = data.hasAvatar;
+          renderAvatarState(hasAvatarProfile);
+        } else if (syncedUserId) {
+          try {
+            var stored = localStorage.getItem('ne_avatar_created_' + syncedUserId) === 'true';
+            var storedTone = localStorage.getItem('ne_avatar_skin_tone_' + syncedUserId);
+            if (storedTone) selectedToneColor = storedTone;
+            hasAvatarProfile = stored;
+            renderAvatarState(hasAvatarProfile);
+          } catch (e) {}
+        }
+
+        if (Array.isArray(data.tasks)) {
+          tasksSynced = true;
           dailyTasks = data.tasks.map(function(t, idx) {
             return {
               id: t.id || ('task-' + (idx + 1)),
               title: t.title || 'Health Habit',
               time: t.time || t.timeString || '8:00 AM',
               completed: Boolean(t.completed || t.isCompleted),
-              isUpNext: Boolean(t.isUpNext || idx === 0),
+              isUpNext: Boolean(t.isUpNext),
+              status: t.status || (Boolean(t.completed || t.isCompleted) ? 'completed' : 'scheduled'),
+              isMissed: Boolean(t.isMissed || t.status === 'missed'),
+              isSkipped: Boolean(t.isSkipped || t.status === 'skipped'),
+              isRescheduled: Boolean(t.isRescheduled || t.status === 'rescheduled'),
               note: t.note || '',
-              evidenceLink: idx === 0 || Boolean(t.isUpNext)
+              evidenceLink: Boolean(t.isUpNext) || Boolean(t.evidenceLink)
             };
           });
           renderDailyTasks();
+        }
+      } else if (data.type === 'FEEDBACK_RESULT') {
+        var inputEl = document.getElementById('feedback-input');
+        var errEl = document.getElementById('feedback-status-error');
+        var controls = document.getElementById('feedback-controls-box');
+        var badge = document.getElementById('feedback-confirmed-badge');
+        if (inputEl) inputEl.disabled = false;
+        if (data.saved) {
+          if (inputEl) inputEl.value = '';
+          if (errEl) errEl.classList.add('hidden');
+          if (controls && badge) {
+            controls.classList.add('hidden');
+            badge.classList.remove('hidden');
+            badge.classList.add('flex');
+            setTimeout(function() {
+              badge.classList.add('hidden');
+              badge.classList.remove('flex');
+              controls.classList.remove('hidden');
+            }, 3000);
+          }
+        } else {
+          if (errEl) {
+            errEl.textContent = data.message || 'Could not save feedback.';
+            errEl.classList.remove('hidden');
+          }
         }
       }
     });
@@ -1057,7 +1319,6 @@
     if (window.NEBridge) {
       window.NEBridge.send('SCREEN_READY', { screen: 18 });
     }
-    });
 
     // Feedback enter listener
     var feedbackInput = document.getElementById('feedback-input');

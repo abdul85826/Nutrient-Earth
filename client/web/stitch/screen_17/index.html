@@ -159,6 +159,7 @@
               SUMMARY</span>
           </div>
           <button aria-label="Edit Profile Details"
+            id="edit-summary-btn"
             class="flex items-center gap-1 text-xs font-label font-medium text-secondary hover:text-primary transition-colors py-1 px-2 rounded-md hover:bg-surface-container"
             type="button">
             <span class="material-symbols-outlined text-[15px]">edit</span>
@@ -172,13 +173,13 @@
               Focus &amp; Goals</span>
             <span class="material-symbols-outlined text-[16px] text-secondary">adjust</span>
           </div>
-          <p class="font-headline text-base font-bold text-primary-container">
-            Sustained Energy &amp; Gut Vitality
+          <p id="summary-goals-title" class="font-headline text-base font-bold text-primary-container">
+            Personal Wellness Optimization
           </p>
           <div
             class="inline-flex self-start items-center gap-1.5 px-2.5 py-1 rounded-full bg-secondary-container text-on-secondary-container mt-0.5">
             <span class="w-1.5 h-1.5 rounded-full bg-secondary"></span>
-            <span class="font-label text-[11px] font-medium">Energy regulation &amp; digestive balance</span>
+            <span id="summary-goals-pill" class="font-label text-[11px] font-medium">Tailored to your onboarding selections</span>
           </div>
         </div>
         <!-- Section 2: Lifestyle & Routine Baseline -->
@@ -193,8 +194,7 @@
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[11px] font-label text-on-surface-variant uppercase">Activity Baseline</span>
-                <span class="text-sm font-headline font-semibold text-on-surface truncate">Lightly active • Regular
-                  daytime walking</span>
+                <span id="summary-activity-text" class="text-sm font-headline font-semibold text-on-surface truncate">Calibrated to your baseline</span>
               </div>
             </div>
             <div class="flex items-start gap-3 p-2.5 rounded-lg bg-surface-container">
@@ -204,8 +204,7 @@
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[11px] font-label text-on-surface-variant uppercase">Sleep Rhythm</span>
-                <span class="text-sm font-headline font-semibold text-on-surface truncate">Sometimes disturbed • Seeking
-                  natural rhythm</span>
+                <span id="summary-sleep-text" class="text-sm font-headline font-semibold text-on-surface truncate">Calibrated to your sleep pattern</span>
               </div>
             </div>
             <div class="flex items-start gap-3 p-2.5 rounded-lg bg-surface-container">
@@ -215,7 +214,7 @@
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[11px] font-label text-on-surface-variant uppercase">Eating Routine</span>
-                <span class="text-sm font-headline font-semibold text-on-surface truncate">Regular meal windows</span>
+                <span id="summary-eating-text" class="text-sm font-headline font-semibold text-on-surface truncate">Matched to your eating schedule</span>
               </div>
             </div>
             <div class="flex items-start gap-3 p-2.5 rounded-lg bg-surface-container">
@@ -225,8 +224,7 @@
               </div>
               <div class="flex flex-col min-w-0">
                 <span class="text-[11px] font-label text-on-surface-variant uppercase">Guidance Depth</span>
-                <span class="text-sm font-headline font-semibold text-on-surface truncate">Clear fundamentals with
-                  scientific evidence</span>
+                <span id="summary-knowledge-text" class="text-sm font-headline font-semibold text-on-surface truncate">Clear fundamentals with scientific evidence</span>
               </div>
             </div>
           </div>
@@ -299,7 +297,7 @@
           window.FlutterBridge.postMessage(jsonStr);
         }
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage(msg, '*');
+          var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
         }
         console.log('[NEBridge] ' + type, msg);
       },
@@ -312,14 +310,138 @@
 
   <script id="ne-screen-wiring">
     (function () {
+      var defaultCtaHtml = '<span>Let\'s get started</span><span class="material-symbols-outlined text-[20px] transition-transform duration-200 group-hover:translate-x-0.5">arrow_forward</span>';
+
+      function resetStartBtn() {
+        var startBtn = document.getElementById('getStartedBtn');
+        if (startBtn) {
+          startBtn.disabled = false;
+          startBtn.innerHTML = defaultCtaHtml;
+        }
+      }
+
+      window.addEventListener('message', function (event) {
+        var expectedOrigin = window.location.origin;
+        if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
+          return;
+        }
+        if (window.parent && window.parent !== window && event.source !== window.parent) {
+          return;
+        }
+        var data = event.data;
+        if (typeof data === 'string') {
+          try { data = JSON.parse(data); } catch (_) { return; }
+        }
+        if (data && data.type === 'COMPLETE_ONBOARDING_FAILED') {
+          resetStartBtn();
+        }
+      });
+
+      function hydrateCompletionSummary() {
+        try {
+          var params = new URLSearchParams(window.location.search);
+          var rawGoals = params.get('goals') || params.get('concerns') || '';
+          var goalsList = rawGoals
+            ? rawGoals.split(',').map(function (s) { return s.trim(); }).filter(Boolean)
+            : [];
+          if (goalsList.length === 0) {
+            var storedGoals = localStorage.getItem('nutrient_earth_selected_goals') ||
+              sessionStorage.getItem('nutrient_earth_selected_goals');
+            if (storedGoals) {
+              var parsed = JSON.parse(storedGoals);
+              if (Array.isArray(parsed)) {
+                goalsList = parsed.map(function (item) {
+                  return Array.isArray(item) ? String(item[1] || '') : String(item || '');
+                }).filter(Boolean);
+              }
+            }
+          }
+
+          var goalsTitleEl = document.getElementById('summary-goals-title');
+          var goalsPillEl = document.getElementById('summary-goals-pill');
+          if (goalsTitleEl && goalsList.length > 0) {
+            goalsTitleEl.textContent = goalsList.join(' • ');
+            if (goalsPillEl) {
+              goalsPillEl.textContent = goalsList.length === 1
+                ? 'Focused guidance tailored to ' + goalsList[0]
+                : goalsList.length + ' personalized priorities synchronized';
+            }
+          }
+
+          function formatSummaryToken(rawVal, mapping) {
+            var trimmed = (rawVal || '').trim();
+            if (!trimmed) return '';
+            var lower = trimmed.toLowerCase();
+            if (mapping && mapping[lower]) return mapping[lower];
+            if (trimmed.indexOf('_') !== -1) {
+              return trimmed
+                .split('_')
+                .filter(Boolean)
+                .map(function (part) {
+                  return part.charAt(0).toUpperCase() + part.slice(1);
+                })
+                .join(' ');
+            }
+            return trimmed;
+          }
+
+          var activity = params.get('activity') || '';
+          var sleep = params.get('sleep') || '';
+          var routine = params.get('routine') || '';
+          var knowledge = params.get('knowledge') || '';
+
+          var actEl = document.getElementById('summary-activity-text');
+          if (actEl && activity.trim().length > 0) {
+            actEl.textContent = formatSummaryToken(activity, {
+              'sedentary': 'Mostly sedentary',
+              'lightly_active': 'Lightly active',
+              'moderately_active': 'Moderately active',
+              'very_active': 'Very active'
+            });
+          }
+
+          var sleepEl = document.getElementById('summary-sleep-text');
+          if (sleepEl && sleep.trim().length > 0) {
+            sleepEl.textContent = formatSummaryToken(sleep, {
+              'good_consistent': 'Good and consistent',
+              'sometimes_disturbed': 'Sometimes disturbed',
+              'poor_fragmented': 'Poor or fragmented',
+              'irregular_schedule': 'Irregular sleep schedule'
+            });
+          }
+
+          var eatEl = document.getElementById('summary-eating-text');
+          if (eatEl && routine.trim().length > 0) {
+            eatEl.textContent = formatSummaryToken(routine, {
+              'regular': 'I eat at regular times',
+              'irregular': 'Varies / irregular times',
+              'skip_meals': 'Often skip meals',
+              'late_snacking': 'Evening / late snacking'
+            });
+          }
+
+          var knowEl = document.getElementById('summary-knowledge-text');
+          if (knowEl && knowledge.trim().length > 0) {
+            knowEl.textContent = formatSummaryToken(knowledge, {
+              'beginner': 'Just starting out',
+              'intermediate': 'I have some experience',
+              'advanced': 'Evidence-deep enthusiast'
+            });
+          }
+        } catch (e) {
+          console.warn('[Screen 17] Summary hydration note:', e);
+        }
+      }
+
       function initScreen() {
         console.log('[Stitch] Screen 17 loaded');
+        hydrateCompletionSummary();
 
-        var backBtn = document.getElementById('backBtn') || document.querySelector('header button');
-        if (backBtn) {
-          backBtn.addEventListener('click', function (e) {
+        var editSummaryBtn = document.getElementById('edit-summary-btn');
+        if (editSummaryBtn) {
+          editSummaryBtn.addEventListener('click', function (e) {
             e.preventDefault();
-            window.NEBridge.navigate('/onboarding/knowledge-level');
+            window.NEBridge.navigate('/onboarding/review-phase1?returnTo=/onboarding/completion');
           });
         }
 
@@ -327,6 +449,7 @@
         if (startBtn) {
           startBtn.addEventListener('click', function (e) {
             e.preventDefault();
+            if (startBtn.disabled) return;
             startBtn.disabled = true;
             startBtn.innerHTML = '<span class="material-symbols-outlined animate-spin text-[20px]">refresh</span><span>Opening your daily plan...</span>';
             window.NEBridge.send('COMPLETE_ONBOARDING', { nextRoute: '/today' });

@@ -46,6 +46,50 @@ Listenable? _buildAuthRefreshListenable() {
   return null;
 }
 
+/// Explicitly validates `returnTo` query parameters so only safe, internal,
+/// non-looping application paths are honored after authentication.
+@visibleForTesting
+String? sanitizeInternalReturnTo(String? rawReturnTo) {
+  if (rawReturnTo == null || rawReturnTo.trim().isEmpty) return null;
+  String decoded;
+  try {
+    decoded = Uri.decodeComponent(rawReturnTo.trim());
+  } catch (_) {
+    return null;
+  }
+  if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.contains('://')) {
+    return null;
+  }
+  final parsed = Uri.tryParse(decoded);
+  if (parsed == null || parsed.hasScheme || parsed.hasAuthority) {
+    return null;
+  }
+  final path = parsed.path;
+  if (path.isEmpty ||
+      path == '/' ||
+      path == '/splash' ||
+      path.startsWith('/auth') ||
+      path.startsWith('/welcome') ||
+      path.startsWith('/onboarding/completion')) {
+    return null;
+  }
+  const allowedPrefixes = {
+    '/today',
+    '/profile',
+    '/workspace',
+    '/chat',
+    '/onboarding',
+    '/processing-view',
+    '/answer-experience',
+    '/explore',
+    '/research',
+  };
+  final isAllowed = allowedPrefixes.any(
+    (prefix) => path == prefix || path.startsWith('$prefix/'),
+  );
+  return isAllowed ? decoded : null;
+}
+
 /// Route redirect guard for App Router
 String? appRouterRedirect(
   BuildContext context,
@@ -61,11 +105,6 @@ String? appRouterRedirect(
 
   // When backend is not initialized (e.g. offline testing, mocking, or unit tests without auth), allow direct navigation
   if (effectiveAuth == null) {
-    return null;
-  }
-
-  // Visual inspection and automated headless audit support
-  if (state.uri.queryParameters['preview'] == 'true') {
     return null;
   }
 
@@ -173,12 +212,9 @@ String? appRouterRedirect(
     if (path == '/auth' ||
         path == '/welcome' ||
         (path == '/onboarding/completion' && onboardingCompleted)) {
-      final returnTo = state.uri.queryParameters['returnTo'];
-      if (returnTo != null && returnTo.isNotEmpty) {
-        final decoded = Uri.decodeComponent(returnTo);
-        if (!decoded.startsWith('/auth') && !decoded.startsWith('/welcome') && !decoded.startsWith('/onboarding/completion')) {
-          return decoded;
-        }
+      final safeReturnTo = sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']);
+      if (safeReturnTo != null) {
+        return safeReturnTo;
       }
       return onboardingCompleted
           ? '/today'

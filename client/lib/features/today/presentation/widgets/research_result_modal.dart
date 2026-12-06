@@ -4,6 +4,7 @@
 // Dynamically renders polymorphic ResponseContentBlocks or falls back gracefully.
 // ==============================================================================
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -17,12 +18,14 @@ class ResearchResultModal extends StatelessWidget {
   final ResearchAnswer answer;
   final ValueChanged<String>? onSuggestionTap;
   final VoidCallback? onRetry;
+  final bool showDiagnostics;
 
   const ResearchResultModal({
     super.key,
     required this.answer,
     this.onSuggestionTap,
     this.onRetry,
+    this.showDiagnostics = kDebugMode,
   });
 
   static Future<void> show(
@@ -30,6 +33,7 @@ class ResearchResultModal extends StatelessWidget {
     ResearchAnswer answer, {
     ValueChanged<String>? onSuggestionTap,
     VoidCallback? onRetry,
+    bool showDiagnostics = kDebugMode,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -39,6 +43,7 @@ class ResearchResultModal extends StatelessWidget {
         answer: answer,
         onSuggestionTap: onSuggestionTap,
         onRetry: onRetry,
+        showDiagnostics: showDiagnostics,
       ),
     );
   }
@@ -123,15 +128,16 @@ class ResearchResultModal extends StatelessWidget {
                             ),
                           ),
                         ),
-                        IconButton(
-                          tooltip: 'Request diagnostics',
-                          icon: const Icon(
-                            Icons.info_outline_rounded,
-                            size: 20,
-                            color: NETokens.textSecondary,
+                        if (showDiagnostics)
+                          IconButton(
+                            tooltip: 'Request diagnostics',
+                            icon: const Icon(
+                              Icons.info_outline_rounded,
+                              size: 20,
+                              color: NETokens.textSecondary,
+                            ),
+                            onPressed: () => _showDiagnosticsDialog(context, latestTrace),
                           ),
-                          onPressed: () => _showDiagnosticsDialog(context, latestTrace),
-                        ),
                       ],
                     ),
                     const SizedBox(height: 14),

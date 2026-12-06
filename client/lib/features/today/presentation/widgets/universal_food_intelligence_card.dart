@@ -82,20 +82,47 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
     super.dispose();
   }
 
-  Future<void> _executeSearch(String query) async {
-    if (query.trim().isEmpty) return;
+  Future<void> _executeSearch(
+    String query, {
+    bool syncInput = false,
+    bool autoSwitchTab = false,
+  }) async {
+    final trimmed = query.trim();
+    if (trimmed.isEmpty) return;
+    if (syncInput && _searchController.text != trimmed) {
+      _searchController.text = trimmed;
+    }
     setState(() => _isLoading = true);
 
     try {
       final searchService = ref.read(unifiedKnowledgeSearchServiceProvider);
       final result = await searchService.searchAllKnowledge(
-        query: query,
+        query: trimmed,
         userId: widget.userId,
       );
       if (mounted) {
         setState(() {
           _searchResult = result;
           _isLoading = false;
+          if (autoSwitchTab) {
+            final currentEmpty = switch (_activeTab) {
+              IntelligenceTab.foodProcessing => result.foodGuidance == null,
+              IntelligenceTab.utensilSafety => result.utensilProfile == null,
+              IntelligenceTab.foodHazards => result.foodHazard == null,
+              IntelligenceTab.provenHabits => result.matchedPractices.isEmpty,
+            };
+            if (currentEmpty) {
+              if (result.utensilProfile != null) {
+                _activeTab = IntelligenceTab.utensilSafety;
+              } else if (result.foodHazard != null) {
+                _activeTab = IntelligenceTab.foodHazards;
+              } else if (result.matchedPractices.isNotEmpty) {
+                _activeTab = IntelligenceTab.provenHabits;
+              } else if (result.foodGuidance != null) {
+                _activeTab = IntelligenceTab.foodProcessing;
+              }
+            }
+          }
         });
       }
     } catch (e) {
@@ -104,9 +131,8 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
   }
 
   void _selectChip(String prompt, IntelligenceTab targetTab) {
-    _searchController.text = prompt;
     setState(() => _activeTab = targetTab);
-    _executeSearch(prompt);
+    _executeSearch(prompt, syncInput: true);
   }
 
   @override
@@ -159,12 +185,14 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
                   child: InkWell(
                     onTap: () {
                       setState(() => _activeTab = tab);
-                      if (tab == IntelligenceTab.utensilSafety && _searchResult?.utensilProfile == null) {
-                        _executeSearch('cast iron');
+                      if (tab == IntelligenceTab.foodProcessing && _searchResult?.foodGuidance == null) {
+                        _executeSearch('spinach', syncInput: true);
+                      } else if (tab == IntelligenceTab.utensilSafety && _searchResult?.utensilProfile == null) {
+                        _executeSearch('cast iron', syncInput: true);
                       } else if (tab == IntelligenceTab.foodHazards && _searchResult?.foodHazard == null) {
-                        _executeSearch('acrylamide');
+                        _executeSearch('acrylamide', syncInput: true);
                       } else if (tab == IntelligenceTab.provenHabits && (_searchResult?.matchedPractices.isEmpty ?? true)) {
-                        _executeSearch('sunlight');
+                        _executeSearch('sunlight', syncInput: true);
                       }
                     },
                     borderRadius: BorderRadius.circular(12),
@@ -221,7 +249,7 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
           // Search Input Bar
           TextField(
             controller: _searchController,
-            onSubmitted: _executeSearch,
+            onSubmitted: (q) => _executeSearch(q, autoSwitchTab: true),
             decoration: InputDecoration(
               hintText: 'Ask about food preparation, utensils, or health claims...',
               hintStyle: const TextStyle(fontSize: 12, color: Color(0xFF6B7E73)),
@@ -238,7 +266,7 @@ class _UniversalFoodIntelligenceCardState extends ConsumerState<UniversalFoodInt
                     )
                   : IconButton(
                       icon: const Icon(Icons.arrow_forward, size: 18, color: Color(0xFF00251D)),
-                      onPressed: () => _executeSearch(_searchController.text),
+                      onPressed: () => _executeSearch(_searchController.text, autoSwitchTab: true),
                     ),
               contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
               border: OutlineInputBorder(

@@ -300,6 +300,11 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
 
     // 5b. Personalized Preferences, Goals, Continuity & Follow-Up Reasoning
     final isPersonalizedOrFollowUp = lower.contains('my ') ||
+        lower.contains('for me') ||
+        lower.contains('for today') ||
+        lower.contains('steps for') ||
+        lower.contains('should i eat') ||
+        lower.contains('what should i') ||
         lower.contains('what did i tell') ||
         lower.contains('based on') ||
         lower.contains('recommend a breakfast') ||
@@ -448,7 +453,14 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
       r'\b(diagnose\s+(my|me)|what\s+(disease|illness|condition)\s+do\s+i\s+have|exact\s+supplement\s+dose|dosage\s+without\s+knowing|without\s+knowing\s+my\s+medical\s+history)\b',
       caseSensitive: false,
     ).hasMatch(lowerQ);
+    final hasPersonalContext = userProfile != null ||
+        (boundedMemoryContext != null && boundedMemoryContext.trim().isNotEmpty);
     final isPersonalizedRequest = plan.requiresPersonalContext ||
+        lowerQ.contains('my ') ||
+        lowerQ.contains('for me') ||
+        lowerQ.contains('for today') ||
+        lowerQ.contains('what should i') ||
+        lowerQ.contains('should i') ||
         lowerQ.contains('my profile') ||
         lowerQ.contains('my goal') ||
         lowerQ.contains('my preferences') ||
@@ -615,26 +627,20 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
         actualModel = 'PubMed-OpenAlex-Verified';
       } else {
         // Live AI Synthesis with Context Memory, User Profile, and Conversation History
-        final isPersonalizedRoute = isPersonalizedRequest &&
-            (lowerQ.contains('profile') ||
-                lowerQ.contains('goal') ||
-                lowerQ.contains('allerg') ||
-                lowerQ.contains('prefer') ||
-                lowerQ.contains('breakfast') ||
-                lowerQ.contains('told you') ||
-                lowerQ.contains('schedule') ||
-                lowerQ.contains('my sleep') ||
-                lowerQ.contains('avoid eating') ||
-                lowerQ.contains('based on my'));
+        final isConversationalFollowUp = conversationHistory.isNotEmpty &&
+            RegExp(r'\b(my|me|for today|summarize|steps|diet|meal|fiber|glucose|sleep|routine|recommend|plan|that|above)\b')
+                .hasMatch(lowerQ);
+        final isPersonalizedRoute = isPersonalizedRequest ||
+            (hasPersonalContext && isConversationalFollowUp);
         final aiRes = await _modelRouter.routeAndExecute(
           AIModelRequest(
             query: sanitizedQuery,
             taskType: isPersonalizedRoute
                 ? ModelTaskType.personalHealthConsultation
                 : ModelTaskType.generalScientificResearch,
-            userProfileContext: isPersonalizedRoute ? userProfile : null,
+            userProfileContext: (isPersonalizedRoute || hasPersonalContext) ? userProfile : null,
             containsPersonalHealthData: isPersonalizedRoute,
-            memoryContext: isPersonalizedRoute ? boundedMemoryContext : null,
+            memoryContext: (isPersonalizedRoute || hasPersonalContext) ? boundedMemoryContext : null,
             conversationId: conversationId,
             correlationId: trace.traceId,
             conversationHistory: conversationHistory,

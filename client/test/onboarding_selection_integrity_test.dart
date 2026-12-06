@@ -75,6 +75,13 @@ class MockTaskRepo implements TaskRepository {
   Future<bool> toggleTaskCompletion(String taskId, bool isCompleted, {String? userId}) async => true;
 
   @override
+  Future<bool> updateTaskSchedule(DailyPlanTask task, {String? userId}) async {
+    final idx = tasks.indexWhere((t) => t.id == task.id);
+    if (idx != -1) tasks[idx] = task;
+    return true;
+  }
+
+  @override
   Future<bool> deleteTask(String taskId, {String? userId}) async {
     tasks.removeWhere((t) => t.id == taskId);
     return true;

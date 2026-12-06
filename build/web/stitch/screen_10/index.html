@@ -214,7 +214,7 @@
         window.FlutterBridge.postMessage(jsonStr);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, '*');
+        var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
       }
       console.log('[NEBridge] ' + type, msg);
     },
@@ -230,12 +230,46 @@
   function initScreen() {
     console.log('[Stitch] Screen 10 loaded');
 
-    var backBtn = document.querySelector('header button[aria-label="Go back"]') || document.querySelector('header button');
-    if (backBtn) {
-      backBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        window.NEBridge.navigate('/onboarding/personal-details');
-      });
+    var urlParams = new URLSearchParams(window.location.search);
+    var savedHeightUnit = urlParams.get('heightUnit');
+    var savedWeightUnit = urlParams.get('weightUnit');
+    var savedHeightCm = parseFloat(urlParams.get('heightCm') || '');
+    var savedWeightKg = parseFloat(urlParams.get('weightKg') || '');
+    var savedWeightSkipped = urlParams.get('weightSkipped') === 'true';
+
+    if (savedHeightUnit === 'cm') {
+      switchHeightUnit('cm');
+    } else if (savedHeightUnit === 'ft') {
+      switchHeightUnit('ft');
+    }
+    if (!isNaN(savedHeightCm) && savedHeightCm > 0) {
+      var cmField = document.getElementById('height-cm-field');
+      if (cmField) cmField.value = String(Math.round(savedHeightCm));
+      var totalInches = Math.round(savedHeightCm / 2.54);
+      var ftVal = Math.floor(totalInches / 12);
+      var inVal = totalInches % 12;
+      var ftEl = document.getElementById('height-feet');
+      var inEl = document.getElementById('height-inches');
+      if (ftEl) ftEl.value = String(ftVal);
+      if (inEl) inEl.value = String(inVal);
+    }
+
+    if (savedWeightUnit === 'kg') {
+      switchWeightUnit('kg');
+    } else if (savedWeightUnit === 'lb') {
+      switchWeightUnit('lb');
+    }
+    var skipWeightEl = document.getElementById('skip-weight');
+    if (savedWeightSkipped && skipWeightEl) {
+      skipWeightEl.checked = true;
+      toggleSkipWeight(true);
+    } else if (!isNaN(savedWeightKg) && savedWeightKg > 0) {
+      var wtEl = document.getElementById('weight-value');
+      if (wtEl) {
+        wtEl.value = savedWeightUnit === 'kg'
+          ? String(Math.round(savedWeightKg * 10) / 10)
+          : String(Math.round(savedWeightKg / 0.45359237));
+      }
     }
 
     var continueBtn = null;
@@ -246,22 +280,46 @@
     if (continueBtn) {
       continueBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        var ftInput = document.getElementById('input-height-ft');
-        var inInput = document.getElementById('input-height-in');
-        var wtInput = document.getElementById('input-weight');
+        var isCm = document.getElementById('btn-height-cm')?.getAttribute('aria-selected') === 'true';
+        var heightUnit = isCm ? 'cm' : 'ft';
+        var heightCm = null;
 
-        var ft = ftInput ? ftInput.value : '5';
-        var inches = inInput ? inInput.value : '10';
-        var wt = wtInput ? wtInput.value : '165';
+        if (isCm) {
+          var cmRaw = parseFloat(document.getElementById('height-cm-field')?.value || '');
+          if (!isNaN(cmRaw) && cmRaw > 0) {
+            heightCm = Math.round(cmRaw * 10) / 10;
+          }
+        } else {
+          var ftRaw = parseFloat(document.getElementById('height-feet')?.value || '');
+          var inRaw = parseFloat(document.getElementById('height-inches')?.value || '0');
+          if (!isNaN(ftRaw) && ftRaw > 0) {
+            var inches = isNaN(inRaw) ? 0 : inRaw;
+            heightCm = Math.round(((ftRaw * 12) + inches) * 2.54 * 10) / 10;
+          }
+        }
 
-        var urlParams = new URLSearchParams(window.location.search);
+        var weightSkipped = Boolean(document.getElementById('skip-weight')?.checked);
+        var isKg = document.getElementById('btn-weight-kg')?.getAttribute('aria-selected') === 'true';
+        var weightUnit = isKg ? 'kg' : 'lb';
+        var weightKg = null;
+        if (!weightSkipped) {
+          var wtRaw = parseFloat(document.getElementById('weight-value')?.value || '');
+          if (!isNaN(wtRaw) && wtRaw > 0) {
+            weightKg = isKg
+              ? Math.round(wtRaw * 10) / 10
+              : Math.round(wtRaw * 0.45359237 * 10) / 10;
+          }
+        }
+
         var returnTo = urlParams.get('returnTo');
         var dest = returnTo || '/onboarding/health-concerns';
 
         window.NEBridge.send('SAVE_BODY_MEASUREMENTS', {
-          heightFt: ft,
-          heightIn: inches,
-          weight: wt,
+          heightCm: heightCm,
+          weightKg: weightKg,
+          heightUnit: heightUnit,
+          weightUnit: weightUnit,
+          weightSkipped: weightSkipped,
           nextRoute: dest
         });
       });

@@ -133,6 +133,7 @@ class DailyResearchArticle {
   final int estimatedReadingSeconds;
   final String? audioNarrationUrl;
   final int audioDurationSeconds;
+  final String? studyLimitations;
   final DateTime createdAt;
 
   const DailyResearchArticle({
@@ -154,8 +155,26 @@ class DailyResearchArticle {
     this.estimatedReadingSeconds = 90,
     this.audioNarrationUrl,
     this.audioDurationSeconds = 0,
+    this.studyLimitations,
     required this.createdAt,
   });
+
+  String get effectiveStudyLimitations {
+    final explicit = studyLimitations?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    switch (evidenceStrength) {
+      case EvidenceStrength.metaAnalysis:
+      case EvidenceStrength.systematicReview:
+        return 'Pooled studies vary in intervention length, baseline cohorts, and dosing protocols; heterogenous effects mean individual response varies.';
+      case EvidenceStrength.randomizedControlledTrial:
+        return 'Controlled trials reflect specific study durations and volunteer criteria; discuss clinical conditions or medication interactions with your clinician.';
+      case EvidenceStrength.cohortStudy:
+      case EvidenceStrength.observational:
+        return 'Observational study design shows population-level association rather than proven direct causation; dietary self-reporting and unmeasured confounders may apply.';
+      case EvidenceStrength.mechanisticInVitro:
+        return 'Preclinical or mechanistic data clarifies biological pathways and has not established standalone clinical dosing in diverse human cohorts.';
+    }
+  }
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -176,6 +195,7 @@ class DailyResearchArticle {
         'estimatedReadingSeconds': estimatedReadingSeconds,
         'audioNarrationUrl': audioNarrationUrl,
         'audioDurationSeconds': audioDurationSeconds,
+        'studyLimitations': effectiveStudyLimitations,
         'createdAt': createdAt.toIso8601String(),
       };
 
@@ -199,6 +219,7 @@ class DailyResearchArticle {
       estimatedReadingSeconds: (json['estimated_reading_seconds'] as num? ?? json['estimatedReadingSeconds'] as num? ?? 90).toInt(),
       audioNarrationUrl: json['audio_narration_url'] as String? ?? json['audioNarrationUrl'] as String?,
       audioDurationSeconds: (json['audio_duration_seconds'] as num? ?? json['audioDurationSeconds'] as num? ?? 0).toInt(),
+      studyLimitations: json['study_limitations'] as String? ?? json['studyLimitations'] as String?,
       createdAt: json['created_at'] != null ? DateTime.parse(json['created_at'] as String) : DateTime.now(),
     );
   }

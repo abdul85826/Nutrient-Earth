@@ -72,7 +72,10 @@
         window.FlutterBridge.postMessage(jsonStr);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, '*');
+        var targetOrigin = (window.location.origin && window.location.origin !== 'null')
+          ? window.location.origin
+          : window.location.href;
+        window.parent.postMessage(msg, targetOrigin);
       }
       console.log('[NEBridge] ' + type, msg);
     },
@@ -109,10 +112,10 @@
 <span class="w-2 h-2 rounded-full bg-botanical-deep"></span>
 <span class="text-[13px] font-label tracking-wider uppercase text-forest-muted font-medium">NUTRIENT EARTH</span>
 </div>
-<h1 class="text-[30px] leading-[1.25] font-headline font-bold text-[#051F20] tracking-tight">
+<h1 id="auth-hero-title" class="text-[30px] leading-[1.25] font-headline font-bold text-[#051F20] tracking-tight">
             Your health journey starts with understanding.
           </h1>
-<p class="text-[16px] leading-relaxed text-[#2D4037]">
+<p id="auth-hero-subtitle" class="text-[16px] leading-relaxed text-[#2D4037]">
             Explore research, nutrition, movement, and practical ways to work toward your goals.
           </p>
 </div>
@@ -193,10 +196,10 @@
 </div>
 <!-- Inline Email Entry Field (Reveals gracefully on click) -->
 <!-- Existing Account Affordance -->
-<div class="pt-1 flex items-center justify-center text-center">
+<div class="pt-1 flex items-center justify-center text-center" id="auth-switch-row">
 <p class="text-[16px] font-body text-forest-muted">
-            Already have an account? 
-            <button class="font-headline font-bold text-botanical-deep hover:text-forest-dark underline underline-offset-4 focus:outline-none ml-1 transition-colors text-[16px]" onclick="handleSignInToggle()" type="button">
+            <span id="auth-switch-prefix">Already have an account?</span>
+            <button id="auth-switch-btn" class="font-headline font-bold text-botanical-deep hover:text-forest-dark underline underline-offset-4 focus:outline-none ml-1 transition-colors text-[16px]" onclick="handleSignInToggle()" type="button">
               Sign in
             </button>
 </p>
@@ -238,7 +241,7 @@
 </div>
 <!-- Subtle, calm footer note -->
 <div class="text-center px-2 pb-1">
-<p class="text-[13px] leading-relaxed text-[#717975]">
+<p id="auth-footer-note" class="text-[13px] leading-relaxed text-[#717975]">
       By creating an account, you acknowledge our commitment to transparency and data sovereignty.
     </p>
 </div>
@@ -297,7 +300,7 @@
         <p class="font-medium text-forest-dark">Transparent standards for every Nutrient Earth member:</p>
         <p><strong class="text-forest-dark">Retention Standards:</strong> Your data remains strictly active during your membership and is purged immediately upon deletion request.</p>
         <p><strong class="text-forest-dark">Compliance & Control:</strong> Designed in compliance with stringent global privacy standards (including GDPR and CCPA/CPRA). We adhere to data minimization principles.</p>
-        <p><strong class="text-forest-dark">No Third-Party Brokers:</strong> We do not monetize member health profiles. Contact support@nutrientearth.com anytime with questions.</p>
+        <p><strong class="text-forest-dark">No Third-Party Brokers:</strong> We do not monetize member health profiles. Contact support@nutrientearth.win anytime with questions.</p>
       `
     },
     'terms': {
@@ -389,7 +392,8 @@
     if (submitEmailBtn) {
       submitEmailBtn.disabled = false;
       var label = document.getElementById('submit-email-label');
-      if (label) label.textContent = 'Continue with email';
+      var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+      if (label) label.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
     }
   }
 
@@ -451,13 +455,47 @@
       }
     }
 
-    function handleSignInToggle() {
+  function handleSignInToggle() {
       openEmailFlow();
-      showToast('Sign in mode enabled. Use Google or your email below.');
+      var params = new URLSearchParams(window.location.search);
+      var isSignIn = params.get('mode') === 'signin';
+      var nextMode = isSignIn ? 'signup' : 'signin';
       if (window.NEBridge && typeof window.NEBridge.navigate === 'function') {
-        window.NEBridge.navigate('/auth?mode=signin');
+        window.NEBridge.navigate('/auth?mode=' + nextMode);
+      } else {
+        applyAuthModeUi(nextMode);
       }
     }
+
+    function applyAuthModeUi(modeOverride) {
+      var mode = modeOverride || (new URLSearchParams(window.location.search).get('mode') || 'signup').toLowerCase();
+      var isSignIn = mode === 'signin';
+      var titleEl = document.getElementById('auth-hero-title');
+      var subtitleEl = document.getElementById('auth-hero-subtitle');
+      var submitEmailLabel = document.getElementById('submit-email-label');
+      var ageHelper = document.getElementById('age-helper-text');
+      var switchPrefix = document.getElementById('auth-switch-prefix');
+      var switchBtn = document.getElementById('auth-switch-btn');
+      var footerNote = document.getElementById('auth-footer-note');
+      if (isSignIn) {
+        if (titleEl) titleEl.textContent = 'Welcome back to Nutrient Earth.';
+        if (subtitleEl) subtitleEl.textContent = 'Sign in with Google or verify your email below to access your daily plan and research history.';
+        if (submitEmailLabel) submitEmailLabel.textContent = 'Sign in with email';
+        if (ageHelper) ageHelper.textContent = 'Confirm 18+ requirement to continue sign in';
+        if (switchPrefix) switchPrefix.textContent = 'New to Nutrient Earth?';
+        if (switchBtn) switchBtn.textContent = 'Create an account';
+        if (footerNote) footerNote.textContent = 'Signing in restores your encrypted profile, saved conversations, and daily plan.';
+      } else {
+        if (titleEl) titleEl.textContent = 'Your health journey starts with understanding.';
+        if (subtitleEl) subtitleEl.textContent = 'Explore research, nutrition, movement, and practical ways to work toward your goals.';
+        if (submitEmailLabel) submitEmailLabel.textContent = 'Continue with email';
+        if (ageHelper) ageHelper.textContent = 'Required to activate account creation';
+        if (switchPrefix) switchPrefix.textContent = 'Already have an account?';
+        if (switchBtn) switchBtn.textContent = 'Sign in';
+        if (footerNote) footerNote.textContent = 'By creating an account, you acknowledge our commitment to transparency and data sovereignty.';
+      }
+    }
+    window.applyAuthModeUi = applyAuthModeUi;
   </script>
 
 
@@ -473,8 +511,7 @@
     var host = (window.location.hostname || '').toLowerCase();
     return host === 'localhost' ||
       host === '127.0.0.1' ||
-      host === '' ||
-      host.endsWith('.vercel.app');
+      host === '';
   }
 
   function getSiteKey() {
@@ -553,8 +590,8 @@
         'error-callback': function(code) {
           console.error('[Turnstile] Verification error:', code);
           currentTurnstileToken = null;
-          // Code 110200 = domain mismatch on Cloudflare widget allowlist -> recover cleanly with dummy key on non-prod or show retry
-          if (String(code).indexOf('110200') !== -1 && siteKey !== '1x00000000000000000000AA') {
+          // Code 110200 = domain mismatch on Cloudflare widget allowlist -> only swap to test key on local loopback dev hosts
+          if (String(code).indexOf('110200') !== -1 && isLocalOrPreviewHost() && siteKey !== '1x00000000000000000000AA') {
             try {
               turnstile.remove(turnstileWidgetId);
             } catch (_) {}
@@ -564,7 +601,7 @@
             renderTurnstileWidget();
             return;
           }
-          showTurnstileError('Security check unavailable right now. Please tap Retry.', true);
+          showTurnstileError('Security check unavailable for this domain right now. Please tap Retry or contact support.', true);
         },
         'timeout-callback': function() {
           console.warn('[Turnstile] Challenge timeout');
@@ -587,7 +624,8 @@
     if (submitBtn) {
       submitBtn.disabled = false;
       var label = document.getElementById('submit-email-label');
-      if (label) label.textContent = 'Send secure sign-in link';
+      var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+      if (label) label.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
     }
     if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
       try {
@@ -596,8 +634,15 @@
     }
   };
 
-  // Cross-frame messaging from Flutter host
+  // Cross-frame messaging from Flutter host (strictly same-origin)
   window.addEventListener('message', function(event) {
+    var expectedOrigin = window.location.origin;
+    if (!expectedOrigin || expectedOrigin === 'null' || event.origin !== expectedOrigin) {
+      return;
+    }
+    if (window.parent && window.parent !== window && event.source !== window.parent) {
+      return;
+    }
     var data = event.data;
     if (typeof data === 'string') {
       try {
@@ -637,7 +682,10 @@
       var submitBtnFail = document.getElementById('submit-email-btn');
       if (submitBtnFail) submitBtnFail.disabled = false;
       var failLabel = document.getElementById('submit-email-label');
-      if (failLabel) failLabel.textContent = 'Continue with email';
+      if (failLabel) {
+        var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+        failLabel.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
+      }
       showTurnstileError(data.error || 'Could not send verification email. Please check your details and try again.', true);
       window.resetTurnstile();
       return;
@@ -669,7 +717,7 @@
 
   function initScreen() {
     console.log('[Stitch] Screen 03 initializing with Cloudflare Turnstile security layer');
-
+    if (window.applyAuthModeUi) window.applyAuthModeUi();
     renderTurnstileWidget();
 
     // Note: #btn-google-auth already uses onclick="handleGoogleAuth()" inline — avoid duplicate listener!
@@ -757,14 +805,6 @@
           e.preventDefault();
           if (submitEmailBtn) submitEmailBtn.click();
         }
-      });
-    }
-
-    var backBtn = document.querySelector('button[aria-label="Go back"]') || document.querySelector('button:has(.material-symbols-outlined)');
-    if (backBtn) {
-      backBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        window.NEBridge.send('GO_BACK');
       });
     }
   }

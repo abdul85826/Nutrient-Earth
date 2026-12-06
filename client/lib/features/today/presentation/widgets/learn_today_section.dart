@@ -18,7 +18,10 @@ class LearnTodaySection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final displayItems = items.take(2).toList();
+    final displayItems = items.take(3).toList();
+    final hasPersonalizedPickCount = displayItems.length >= 3;
+    final topRowItems = displayItems.take(2).toList();
+    final thirdItem = displayItems.length > 2 ? displayItems[2] : null;
 
     return Container(
       decoration: BoxDecoration(
@@ -51,7 +54,9 @@ class LearnTodaySection extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Three fresh picks to help you understand your health better.',
+                      hasPersonalizedPickCount
+                          ? 'Three goal-matched picks backed by peer-reviewed evidence.'
+                          : 'Evidence-backed picks to help you understand your health better.',
                       style: GoogleFonts.manrope(
                         fontSize: 12,
                         fontWeight: FontWeight.w500,
@@ -87,18 +92,22 @@ class LearnTodaySection extends StatelessWidget {
           ),
           const SizedBox(height: 14),
 
-          // Two-Column Grid
+          // Two-Column Grid + Optional 3rd Featured Evidence Pick
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (int i = 0; i < displayItems.length; i++) ...[
+              for (int i = 0; i < topRowItems.length; i++) ...[
                 if (i > 0) const SizedBox(width: 12),
                 Expanded(
-                  child: _buildMediaCard(displayItems[i]),
+                  child: _buildMediaCard(topRowItems[i]),
                 ),
               ],
             ],
           ),
+          if (thirdItem != null) ...[
+            const SizedBox(height: 12),
+            _buildMediaCard(thirdItem),
+          ],
         ],
       ),
     );

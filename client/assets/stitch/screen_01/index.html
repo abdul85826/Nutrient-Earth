@@ -86,7 +86,7 @@
         window.FlutterBridge.postMessage(jsonStr);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, '*');
+        var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
       }
       console.log('[NEBridge] ' + type, msg);
     },
@@ -103,15 +103,24 @@
     console.log('[Stitch] Screen 01 loaded');
     window.NEBridge.send('SPLASH_READY', { timestamp: Date.now() });
 
+    var navigated = false;
+    function advanceToWelcome() {
+      if (navigated) return;
+      navigated = true;
+      if (splashTimer) {
+        clearTimeout(splashTimer);
+        splashTimer = null;
+      }
+      window.NEBridge.navigate('/welcome');
+    }
+
     // Tap to skip splash or auto-advance
     document.body.addEventListener('click', function() {
       window.NEBridge.send('SPLASH_TAP', { timestamp: Date.now() });
-      window.NEBridge.navigate('/welcome');
+      advanceToWelcome();
     });
 
-    setTimeout(function() {
-      window.NEBridge.navigate('/welcome');
-    }, 2400);
+    var splashTimer = setTimeout(advanceToWelcome, 2400);
   });
 })();
 </script>

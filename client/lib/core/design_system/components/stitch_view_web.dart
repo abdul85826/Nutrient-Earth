@@ -7,6 +7,23 @@ import 'stitch_view_interface.dart';
 
 StitchViewPlatform getStitchViewPlatform() => _StitchViewWeb();
 
+/// Validates that a cross-frame `postMessage` event came from our own exact origin
+/// and matches the mounted iframe window when present.
+@visibleForTesting
+bool isTrustedWebBridgeMessage({
+  required String eventOrigin,
+  required String hostOrigin,
+  required bool sourceMatchesIframe,
+}) {
+  if (hostOrigin.isEmpty || hostOrigin == 'null') {
+    return false;
+  }
+  if (eventOrigin != hostOrigin) {
+    return false;
+  }
+  return sourceMatchesIframe;
+}
+
 class _StitchViewWeb implements StitchViewPlatform {
   web.HTMLIFrameElement? _currentIframe;
 
@@ -28,8 +45,10 @@ class _StitchViewWeb implements StitchViewPlatform {
   void sendMessage(Map<String, dynamic> message) {
     if (_currentIframe != null && _currentIframe!.contentWindow != null) {
       try {
+        final origin = web.window.location.origin;
+        if (origin.isEmpty || origin == 'null') return;
         final jsonStr = jsonEncode(message);
-        _currentIframe!.contentWindow!.postMessage(jsonStr.toJS, '*'.toJS);
+        _currentIframe!.contentWindow!.postMessage(jsonStr.toJS, origin.toJS);
       } catch (e) {
         debugPrint('[StitchViewWeb] Error posting message to iframe: $e');
       }
@@ -106,6 +125,16 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
   void _setupListener() {
     _messageListener = ((web.MessageEvent event) {
       try {
+        final hostOrigin = web.window.location.origin;
+        final iframeWin = _iframe?.contentWindow;
+        final sourceMatches = iframeWin != null && event.source == iframeWin;
+        if (!isTrustedWebBridgeMessage(
+          eventOrigin: event.origin,
+          hostOrigin: hostOrigin,
+          sourceMatchesIframe: sourceMatches,
+        )) {
+          return;
+        }
         final data = event.data;
         if (data != null) {
           final dartified = data.dartify();

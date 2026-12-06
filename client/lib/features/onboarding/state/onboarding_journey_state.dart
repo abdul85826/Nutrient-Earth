@@ -733,6 +733,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
       await profileRepo.saveUserProfile(profile);
 
       // Seed goal-tailored daily plan tasks based on authentic selected goals/concerns
+      // Deduplicate against existing tasks so re-onboarding or profile edits do not duplicate habits.
       final combinedSignals = <String>[
         ...primaryGoalsList,
         ...state.prioritizedConcerns,
@@ -741,9 +742,20 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
       if (combinedSignals.isNotEmpty) {
         final goalText = combinedSignals.join(' ').toLowerCase();
         final seededTasks = generateGoalTailoredTasks(goalText);
+        var existingTitles = <String>{};
+        try {
+          final existing = await taskRepo.getDailyTasks(userId: userId);
+          existingTitles = existing
+              .map((t) => t.title.trim().toLowerCase())
+              .where((t) => t.isNotEmpty)
+              .toSet();
+        } catch (_) {}
         for (final task in seededTasks) {
+          if (existingTitles.contains(task.title.trim().toLowerCase())) {
+            continue;
+          }
           try {
-            await taskRepo.createTask(task);
+            await taskRepo.createTask(task, userId: userId);
           } catch (_) {}
         }
       }

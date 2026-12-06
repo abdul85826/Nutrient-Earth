@@ -122,12 +122,40 @@ class DefaultPracticalHabitsService implements PracticalHabitsService {
   List<EvidenceBackedPractice> searchPractices(String query) {
     final q = query.toLowerCase().trim();
     if (q.isEmpty) return _practices;
-    return _practices
+
+    // 1. Direct substring match across title, benefit, or category
+    final directMatches = _practices
         .where((p) =>
             p.title.toLowerCase().contains(q) ||
             p.targetBenefit.toLowerCase().contains(q) ||
             p.category.displayName.toLowerCase().contains(q))
         .toList();
+    if (directMatches.isNotEmpty) return directMatches;
+
+    // 2. Token-based matching (e.g. "Soleus Contraction" -> "Postprandial Soleus Muscle Contraction")
+    const stopWords = {'the', 'and', 'for', 'with', 'from', 'into', 'that', 'this', 'your', 'how'};
+    final tokens = q
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((t) => t.length >= 3 && !stopWords.contains(t))
+        .toList();
+    if (tokens.isEmpty) return const [];
+
+    final scored = <({EvidenceBackedPractice practice, int hits})>[];
+    for (final p in _practices) {
+      final corpus =
+          '${p.title} ${p.targetBenefit} ${p.category.displayName} ${p.practicalSteps.join(' ')}'
+              .toLowerCase();
+      var hits = 0;
+      for (final token in tokens) {
+        if (corpus.contains(token)) hits++;
+      }
+      if (hits == tokens.length || (tokens.length > 1 && hits >= tokens.length - 1 && hits > 0)) {
+        scored.add((practice: p, hits: hits));
+      }
+    }
+
+    scored.sort((a, b) => b.hits.compareTo(a.hits));
+    return scored.map((e) => e.practice).toList();
   }
 }
 

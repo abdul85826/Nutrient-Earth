@@ -896,8 +896,12 @@ class ResearchPipelineService {
         SensitiveDataRoutingGuard.containsPersonalHealthSignals(cleanQuery);
 
     final client = SupabaseConfig.client;
+    final hasValidSession = client != null &&
+        client.auth.currentUser != null &&
+        client.auth.currentSession != null &&
+        !client.auth.currentSession!.isExpired;
 
-    if (!isPersonalData && client != null) {
+    if (!isPersonalData && hasValidSession) {
       try {
         final response = await client.functions.invoke(
           'research-synthesizer',

@@ -67,6 +67,8 @@ class _MultimodalIntakeSheet extends StatefulWidget {
 }
 
 class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
+  static const int _maxUploadBytes = 20 * 1024 * 1024; // 20 MB upload ceiling
+
   final TextEditingController _promptController = TextEditingController();
   final ImagePicker _imagePicker = ImagePicker();
   final AudioRecorder _audioRecorder = AudioRecorder();
@@ -124,6 +126,13 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
         setState(() {
           _isPicking = false;
           _validationError = 'Captured photo contained zero readable bytes.';
+        });
+        return;
+      }
+      if (bytes.length > _maxUploadBytes) {
+        setState(() {
+          _isPicking = false;
+          _validationError = 'Captured image exceeds the 20 MB upload limit.';
         });
         return;
       }
@@ -304,6 +313,13 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
         setState(() {
           _isPicking = false;
           _validationError = 'Selected file "$name" had zero readable bytes.';
+        });
+        return;
+      }
+      if (bytes.length > _maxUploadBytes) {
+        setState(() {
+          _isPicking = false;
+          _validationError = 'Selected file "$name" exceeds the 20 MB upload limit.';
         });
         return;
       }

@@ -1,8 +1,12 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../core/config/supabase_config.dart';
 import '../../../core/domain/health/health_data_types.dart';
+import '../../../core/domain/personal_state/user_consent.dart';
 import '../../../core/services/health/health_integration_service.dart';
+import '../../../core/services/personal_state/personal_data_foundation_service.dart';
+import '../../../core/services/personal_state/personal_state_engine.dart';
 
 /// State representation for health synchronization.
 class HealthSyncStateModel {
@@ -110,10 +114,25 @@ class HealthSyncStateModel {
 /// Riverpod StateNotifier orchestrating health sync flows.
 class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
   final HealthIntegrationService _service;
+  final PersonalDataFoundationService? _dataFoundation;
 
-  HealthSyncNotifier(this._service)
-      : super(HealthSyncStateModel(activePlatformName: _service.activePlatformName)) {
+  HealthSyncNotifier(
+    this._service, {
+    PersonalDataFoundationService? dataFoundation,
+  })  : _dataFoundation = dataFoundation,
+        super(HealthSyncStateModel(activePlatformName: _service.activePlatformName)) {
     initialize();
+  }
+
+  Future<void> _recordConsentChange({required bool granted}) async {
+    final foundation = _dataFoundation;
+    final uid = SupabaseConfig.client?.auth.currentUser?.id.trim();
+    if (foundation == null || uid == null || uid.isEmpty) return;
+    if (granted) {
+      await foundation.grantConsent(userId: uid, scope: ConsentScope.healthRead);
+    } else {
+      await foundation.revokeConsent(userId: uid, scope: ConsentScope.healthRead);
+    }
   }
 
   Future<void> initialize() async {
@@ -235,6 +254,8 @@ class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
     if (!mounted) return granted;
 
     if (granted) {
+      await _recordConsentChange(granted: true);
+      if (!mounted) return granted;
       state = state.copyWith(
         status: HealthSyncStatus.idle,
         syncEnabled: true,
@@ -273,6 +294,7 @@ class HealthSyncNotifier extends StateNotifier<HealthSyncStateModel> {
 
   Future<void> disconnect() async {
     await _service.disconnect();
+    await _recordConsentChange(granted: false);
     if (!mounted) return;
     state = state.copyWith(
       status: HealthSyncStatus.disconnected,
@@ -325,5 +347,6 @@ final healthIntegrationServiceProvider = Provider<HealthIntegrationService>((ref
 final healthSyncStateProvider =
     StateNotifierProvider<HealthSyncNotifier, HealthSyncStateModel>((ref) {
   final service = ref.watch(healthIntegrationServiceProvider);
-  return HealthSyncNotifier(service);
+  final foundation = ref.watch(personalDataFoundationProvider);
+  return HealthSyncNotifier(service, dataFoundation: foundation);
 });

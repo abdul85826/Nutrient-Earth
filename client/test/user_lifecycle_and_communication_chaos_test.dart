@@ -43,6 +43,7 @@ import 'package:nutrient_earth_client/core/services/lifecycle/user_account_lifec
 
 void main() {
   group('NUTRIENT EARTH — 25 User Lifecycle & Communication Acceptance Scenarios', () {
+    final fixedDaytimeUtc = DateTime.utc(2026, 11, 18, 14, 0);
     late DefaultInstallationLifecycleService installationService;
     late DefaultFcmPushDispatchService fcmService;
     late DefaultBrevoEmailDispatchService brevoService;
@@ -60,6 +61,7 @@ void main() {
         installationService: installationService,
         fcmService: fcmService,
         brevoService: brevoService,
+        clock: () => fixedDaytimeUtc,
       );
       retentionService = DefaultRetentionAndGoalCommunicationService(
         communicationEngine: commEngine,
@@ -442,8 +444,8 @@ void main() {
         pushToken: 'token_quiet',
       );
 
-      // Timezone offset calculated such that UTC now maps to 23:30 local time
-      final nowUtc = DateTime.now().toUtc();
+      // Timezone offset calculated such that UTC clock maps to 23:30 local time
+      final nowUtc = fixedDaytimeUtc;
       final desiredLocalMinutes = 23 * 60 + 30; // 23:30
       final currentUtcMinutes = nowUtc.hour * 60 + nowUtc.minute;
       final offset = desiredLocalMinutes - currentUtcMinutes;
@@ -484,7 +486,7 @@ void main() {
       );
 
       // Force quiet hours offset to 01:00 AM
-      final nowUtc = DateTime.now().toUtc();
+      final nowUtc = fixedDaytimeUtc;
       final desiredLocalMinutes = 1 * 60; // 01:00 AM (deep in quiet hours)
       final currentUtcMinutes = nowUtc.hour * 60 + nowUtc.minute;
       final offset = desiredLocalMinutes - currentUtcMinutes;
@@ -601,7 +603,7 @@ void main() {
         pushToken: 'token_ttl',
       );
 
-      final expiredTime = DateTime.now().toUtc().subtract(const Duration(minutes: 5));
+      final expiredTime = fixedDaytimeUtc.subtract(const Duration(minutes: 5));
       final res = await commEngine.dispatchCommunication(
         userId: u,
         installationId: 'inst_ttl',

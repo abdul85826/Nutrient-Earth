@@ -30,6 +30,8 @@ import '../../../features/chat/presentation/widgets/multimodal_intake_sheet.dart
 import '../../../features/today/presentation/widgets/learn_detail_modal.dart';
 import '../../../features/auth/presentation/widgets/turnstile_challenge_dialog.dart';
 import '../../../features/today/presentation/widgets/research_submission_helper.dart';
+import '../../../features/today/domain/daily_plan_scheduler.dart';
+import '../../../features/profile/presentation/widgets/feedback_review_modal.dart';
 import 'stitch_view_interface.dart';
 import 'stitch_view_selector.dart';
 
@@ -105,6 +107,9 @@ class _StitchScreenHostWidgetState
   String _authLoadingMessage = 'Connecting with Google...';
   late final String _initialUrl;
   Timer? _webAuthResetTimer;
+  List<LearnItem>? _liveLearnItems;
+  String? _liveLearnGoalKey;
+  bool _isFetchingLiveLearn = false;
 
   @override
   void initState() {
@@ -266,6 +271,7 @@ class _StitchScreenHostWidgetState
         ? profileName
         : (journeyName.isNotEmpty ? journeyName : '');
 
+    final scheduleSummary = todayState.scheduleSummary;
     final tasksPayload = todayState.tasks
         .map((t) => {
               'id': t.id,
@@ -273,9 +279,51 @@ class _StitchScreenHostWidgetState
               'time': t.timeString,
               'completed': t.isCompleted,
               'isUpNext': t.isUpNext,
+              'status': t.status.name,
+              'isMissed': t.isMissed,
+              'isSkipped': t.isSkipped,
+              'isRescheduled': t.isRescheduled,
               'note': t.note,
             })
         .toList();
+
+    final profile = todayState.userProfile;
+    final resolvedHeight = profile?.heightCm ?? journey.heightCm;
+    final resolvedWeight = profile?.weightKg ?? (journey.weightSkipped ? null : journey.weightKg);
+    final resolvedSex = (profile != null &&
+            profile.biologicalSex.trim().isNotEmpty &&
+            profile.biologicalSex != 'unspecified')
+        ? profile.biologicalSex
+        : journey.biologicalSex;
+
+    final effectiveGoals = (profile != null && profile.primaryGoals.isNotEmpty)
+        ? profile.primaryGoals
+        : journey.healthGoals.toList();
+    final effectiveConditions = profile?.knownConditions ?? const <String>[];
+    final effectiveDifficulties = (profile != null && profile.difficulties.isNotEmpty)
+        ? profile.difficulties
+        : journey.difficulties.toList();
+
+    final goalKey = '${effectiveGoals.join(',')}|${effectiveConditions.join(',')}'.toLowerCase();
+    if (effectiveGoals.isNotEmpty &&
+        _liveLearnGoalKey != goalKey &&
+        !_isFetchingLiveLearn) {
+      _refreshLiveLearnItems(
+        goalKey: goalKey,
+        goals: effectiveGoals,
+        conditions: effectiveConditions,
+        difficulties: effectiveDifficulties,
+      );
+    }
+
+    final currentLearnItems = (_liveLearnGoalKey == goalKey && _liveLearnItems != null)
+        ? _liveLearnItems!
+        : LearnRepository.getGoalMatchedItems(
+            goals: effectiveGoals,
+            conditions: effectiveConditions,
+            difficulties: effectiveDifficulties,
+            limit: 3,
+          );
 
     _platformView.sendMessage({
       'type': 'SYNC_TODAY_STATE',
@@ -284,10 +332,40 @@ class _StitchScreenHostWidgetState
       'tasks': tasksPayload,
       'streakDays': todayState.telemetry.streakDays,
       'streakLabel': todayState.telemetry.streakLabel,
-      'hasAvatar': todayState.userProfile?.hasAvatar ?? false,
-      if (todayState.userProfile?.skinTone != null)
-        'skinTone': todayState.userProfile!.skinTone,
+      'hasAvatar': profile?.hasAvatar ?? false,
+      if (profile?.skinTone != null) 'skinTone': profile!.skinTone,
+      if (resolvedHeight != null) 'heightCm': resolvedHeight,
+      if (resolvedWeight != null) 'weightKg': resolvedWeight,
+      if (resolvedSex.trim().isNotEmpty && resolvedSex != 'unspecified')
+        'biologicalSex': resolvedSex,
+      'primaryGoals': effectiveGoals,
+      'missedCount': scheduleSummary.missedCount,
+      'focusCount': scheduleSummary.focusViews.length,
+      'learnItems': currentLearnItems.map((i) => i.toJson()).toList(),
     });
+  }
+
+  Future<void> _refreshLiveLearnItems({
+    required String goalKey,
+    required List<String> goals,
+    required List<String> conditions,
+    required List<String> difficulties,
+  }) async {
+    _isFetchingLiveLearn = true;
+    try {
+      final fetched = await LearnRepository.fetchLiveGoalMatchedItems(
+        goals: goals,
+        conditions: conditions,
+        difficulties: difficulties,
+        limit: 3,
+      );
+      if (!mounted) return;
+      _liveLearnGoalKey = goalKey;
+      _liveLearnItems = fetched;
+      _pushTodayStateToScreen18();
+    } finally {
+      _isFetchingLiveLearn = false;
+    }
   }
 
   String _computeInitialUrl() {
@@ -363,6 +441,12 @@ class _StitchScreenHostWidgetState
       }
       if (journey.dietaryPattern.isNotEmpty) {
         params['pattern'] = journey.dietaryPattern;
+      }
+      if (journey.allergens.isNotEmpty) {
+        params['allergens'] = journey.allergens.join(',');
+      }
+      if (journey.strictlyNoRestrictions) {
+        params['strictlyNoRestrictions'] = 'true';
       }
       if (journey.foodIntolerances.isNotEmpty) {
         params['intolerances'] = journey.foodIntolerances.join(',');
@@ -474,23 +558,28 @@ class _StitchScreenHostWidgetState
         params['knowledge'] = journey.knowledgeLevel;
       }
     } else if (widget.screenIndex == 18) {
+      final profile = ref.read(todayStateProvider).userProfile ??
+          ref.read(profileRepositoryProvider).getCachedProfileSync(
+                ref.read(authServiceProvider).currentUser?.id,
+              );
       if (journey.firstName.trim().isNotEmpty) {
         params['name'] = journey.firstName.trim();
       } else {
-        final todayName =
-            ref.read(todayStateProvider).userProfile?.displayName.trim() ?? '';
+        final todayName = profile?.displayName.trim() ?? '';
         if (todayName.isNotEmpty && todayName != 'User') {
           params['name'] = todayName;
-        } else {
-          final cached = ref.read(profileRepositoryProvider).getCachedProfileSync(
-              ref.read(authServiceProvider).currentUser?.id);
-          if (cached != null &&
-              cached.displayName.trim().isNotEmpty &&
-              cached.displayName != 'User') {
-            params['name'] = cached.displayName.trim();
-          }
         }
       }
+      final h = profile?.heightCm ?? journey.heightCm;
+      final w = profile?.weightKg ?? (journey.weightSkipped ? null : journey.weightKg);
+      final g = (profile != null &&
+              profile.biologicalSex.trim().isNotEmpty &&
+              profile.biologicalSex != 'unspecified')
+          ? profile.biologicalSex
+          : journey.biologicalSex;
+      if (h != null) params['heightCm'] = h.round().toString();
+      if (w != null) params['weightKg'] = w.round().toString();
+      if (g.trim().isNotEmpty && g != 'unspecified') params['biologicalSex'] = g;
     }
 
     final query =
@@ -577,6 +666,9 @@ class _StitchScreenHostWidgetState
               ? journey.dailyImpacts
               : (existing?.dailyImpacts ?? const {}),
           onboardingCompleted: true,
+          hasAvatar: existing?.hasAvatar ?? false,
+          skinTone: existing?.skinTone,
+          avatarConfig: existing?.avatarConfig ?? const {},
         );
 
         await profileRepo.saveUserProfile(profile);
@@ -1375,6 +1467,7 @@ class _StitchScreenHostWidgetState
                   msg['customDiet'] ??
                   msg['custom']) as String?);
         }
+        final strictlyNoAllergies = msg['strictlyNoRestrictions'] == true;
         final rawAllergens = msg['allergens'] ?? msg['allergyList'];
         if (rawAllergens is List) {
           notifier.setAllergens(
@@ -1384,6 +1477,12 @@ class _StitchScreenHostWidgetState
             (msg['customAllergen'] ?? msg['customAllergens']) as String?;
         if (customAllergen != null && customAllergen.isNotEmpty) {
           notifier.setCustomAllergen(customAllergen);
+        }
+        if (strictlyNoAllergies) {
+          notifier.setStrictlyNoRestrictions(true);
+        } else if ((rawAllergens is List && rawAllergens.isNotEmpty) ||
+            (customAllergen != null && customAllergen.trim().isNotEmpty)) {
+          notifier.setStrictlyNoRestrictions(false);
         }
         final rawIntolerances = msg['foodIntolerances'] ?? msg['intolerances'];
         if (rawIntolerances is List) {
@@ -1599,6 +1698,7 @@ class _StitchScreenHostWidgetState
           if (mounted && completedOk) {
             context.go('/today');
           } else if (mounted) {
+            _platformView.sendMessage({'type': 'COMPLETE_ONBOARDING_FAILED'});
             final errMsg = ref.read(onboardingJourneyProvider).saveError ??
                 'Unable to save your onboarding profile right now. Please try again.';
             ScaffoldMessenger.of(context).showSnackBar(
@@ -1651,18 +1751,49 @@ class _StitchScreenHostWidgetState
 
       case 'SUBMIT_FEEDBACK':
         final feedback = msg['feedback']?.toString() ?? msg['text']?.toString() ?? '';
+        final category = msg['category']?.toString() ?? 'today_banner';
         if (feedback.isNotEmpty) {
-          ref.read(todayStateProvider.notifier).submitFeedback(feedback);
+          final saved = await ref.read(todayStateProvider.notifier).submitFeedback(
+                feedback,
+                category: category,
+              );
+          final errMsg = ref.read(todayStateProvider).feedbackError;
+          _platformView.sendMessage({
+            'type': 'FEEDBACK_RESULT',
+            'saved': saved,
+            'message': saved
+                ? 'Feedback saved to your research queue.'
+                : (errMsg ?? 'Could not save feedback.'),
+          });
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Feedback received. Thank you!'),
-                backgroundColor: NETokens.emerald,
-                duration: Duration(seconds: 2),
+              SnackBar(
+                content: Text(
+                  saved
+                      ? 'Feedback recorded for the research team.'
+                      : (errMsg ?? 'Could not save feedback.'),
+                ),
+                backgroundColor: saved ? NETokens.emerald : NETokens.error,
+                duration: const Duration(seconds: 2),
               ),
             );
           }
         }
+        break;
+
+      case 'OPEN_FEEDBACK_HISTORY':
+        final uid = ref.read(authServiceProvider).currentUser?.id;
+        if (uid == null || uid.trim().isEmpty) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text('Sign in to view your submitted feedback queue.'),
+              ),
+            );
+          }
+          break;
+        }
+        await FeedbackReviewModal.show(context, userId: uid);
         break;
 
       case 'CHAT_PROMPT':
@@ -1677,7 +1808,34 @@ class _StitchScreenHostWidgetState
         final index = rawIndex is int
             ? rawIndex
             : int.tryParse(rawIndex?.toString() ?? '0') ?? 0;
-        ref.read(todayStateProvider.notifier).toggleTask(index);
+        await ref.read(todayStateProvider.notifier).toggleTask(index);
+        break;
+
+      case 'SKIP_TASK':
+        final rawSkipIdx = msg['index'] ?? msg['taskId'];
+        final skipIndex = rawSkipIdx is int
+            ? rawSkipIdx
+            : int.tryParse(rawSkipIdx?.toString() ?? '-1') ?? -1;
+        if (skipIndex >= 0) {
+          await ref.read(todayStateProvider.notifier).skipTask(skipIndex);
+        }
+        break;
+
+      case 'RESCHEDULE_TASK':
+        final rawReschedIdx = msg['index'] ?? msg['taskId'];
+        final reschedIndex = rawReschedIdx is int
+            ? rawReschedIdx
+            : int.tryParse(rawReschedIdx?.toString() ?? '-1') ?? -1;
+        final inlineSlot = msg['newTimeString']?.toString();
+        if (reschedIndex >= 0) {
+          if (inlineSlot != null && inlineSlot.trim().isNotEmpty) {
+            await ref
+                .read(todayStateProvider.notifier)
+                .rescheduleTask(reschedIndex, newTimeString: inlineSlot.trim());
+          } else {
+            await _showRescheduleTaskDialog(context, reschedIndex);
+          }
+        }
         break;
 
       case 'GENERATE_DAILY_PLAN':
@@ -1688,16 +1846,24 @@ class _StitchScreenHostWidgetState
         await ref.read(todayStateProvider.notifier).loadDailyTasks();
         break;
 
+      case 'OPEN_ADD_TASK':
+        await _showAddTaskDialog(context);
+        break;
+
       case 'UPDATE_AVATAR':
         final skinTone = msg['skinTone'] as String? ?? msg['tone'] as String? ?? '#E0AC69';
-        final avatarConfig = msg['avatarConfig'] is Map<String, dynamic>
-            ? msg['avatarConfig'] as Map<String, dynamic>
-            : <String, dynamic>{};
-        await ref.read(profileRepositoryProvider).updateAvatar(
+        final rawConfig = msg['avatarConfig'];
+        final avatarConfig = (rawConfig is Map<String, dynamic> && rawConfig.isNotEmpty)
+            ? rawConfig
+            : null;
+        await ref.read(todayStateProvider.notifier).updateAvatar(
               skinTone: skinTone,
               avatarConfig: avatarConfig,
             );
-        await ref.read(todayNotifierProvider.notifier).loadUserProfile();
+        break;
+
+      case 'SPLASH_READY':
+      case 'SPLASH_TAP':
         break;
 
       default:
@@ -1730,26 +1896,64 @@ class _StitchScreenHostWidgetState
   }
 
   void _handleOpenLearnItem(BuildContext context, String itemId) {
+    final profile = ref.read(todayStateProvider).userProfile;
+    final journey = ref.read(onboardingJourneyProvider);
+    final goals = (profile != null && profile.primaryGoals.isNotEmpty)
+        ? profile.primaryGoals
+        : journey.healthGoals.toList();
+    final conditions = profile?.knownConditions ?? const <String>[];
+    final difficulties = (profile != null && profile.difficulties.isNotEmpty)
+        ? profile.difficulties
+        : journey.difficulties.toList();
+
     final all = [
-      ...LearnRepository.featuredItems,
-      ...LearnRepository.getArticles(),
-      ...LearnRepository.getVideos(),
+      if (_liveLearnItems != null) ..._liveLearnItems!,
+      ...LearnRepository.getAllKnownItems(
+        goals: goals,
+        conditions: conditions,
+        difficulties: difficulties,
+      ),
     ];
     final match = all.firstWhere(
       (item) => item.id == itemId,
-      orElse: () => LearnRepository.featuredItems.first,
+      orElse: () => all.first,
     );
-    LearnDetailModal.show(context, match);
+    LearnDetailModal.show(
+      context,
+      match,
+      onAskAiTap: () => _handleChatPromptAction(
+        context,
+        'Analyze evidence and takeaways for my goals: ${match.title}',
+      ),
+    );
   }
 
   void _showAllLearnModal(BuildContext context) {
+    final profile = ref.read(todayStateProvider).userProfile;
+    final journey = ref.read(onboardingJourneyProvider);
+    final goals = (profile != null && profile.primaryGoals.isNotEmpty)
+        ? profile.primaryGoals
+        : journey.healthGoals.toList();
+    final conditions = profile?.knownConditions ?? const <String>[];
+    final difficulties = (profile != null && profile.difficulties.isNotEmpty)
+        ? profile.difficulties
+        : journey.difficulties.toList();
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (ctx) {
-        final articles = LearnRepository.getArticles();
-        final videos = LearnRepository.getVideos();
+        final articles = LearnRepository.getArticles(
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+        );
+        final videos = LearnRepository.getVideos(
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+        );
 
         return Container(
           decoration: const BoxDecoration(
@@ -1774,13 +1978,13 @@ class _StitchScreenHostWidgetState
                     ),
                   ),
                   const SizedBox(height: 12),
-                  const TabBar(
+                  TabBar(
                     labelColor: NETokens.primary,
                     unselectedLabelColor: NETokens.textMuted,
                     indicatorColor: NETokens.emerald,
                     tabs: [
-                      Tab(text: 'Articles (10)'),
-                      Tab(text: 'Videos (10)'),
+                      Tab(text: 'Articles (${articles.length})'),
+                      Tab(text: 'Videos (${videos.length})'),
                     ],
                   ),
                   SizedBox(
@@ -1799,7 +2003,14 @@ class _StitchScreenHostWidgetState
                               trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
                               onTap: () {
                                 Navigator.pop(ctx);
-                                LearnDetailModal.show(context, item);
+                                LearnDetailModal.show(
+                                  this.context,
+                                  item,
+                                  onAskAiTap: () => _handleChatPromptAction(
+                                    this.context,
+                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  ),
+                                );
                               },
                             );
                           },
@@ -1817,7 +2028,14 @@ class _StitchScreenHostWidgetState
                               trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
                               onTap: () {
                                 Navigator.pop(ctx);
-                                LearnDetailModal.show(context, item);
+                                LearnDetailModal.show(
+                                  this.context,
+                                  item,
+                                  onAskAiTap: () => _handleChatPromptAction(
+                                    this.context,
+                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  ),
+                                );
                               },
                             );
                           },
@@ -1839,6 +2057,168 @@ class _StitchScreenHostWidgetState
     submitTextResearchQuery(context, ref, text);
   }
 
+  Future<void> _showAddTaskDialog(BuildContext context) async {
+    final titleCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    final timeCtrl = TextEditingController(text: '9:00 AM');
+
+    final created = await showDialog<DailyPlanTask>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: NETokens.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NETokens.radiusLg),
+        ),
+        title: const Text(
+          'Add daily habit',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 18,
+            color: NETokens.primary,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              key: const Key('stitch_add_task_title_field'),
+              controller: titleCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Habit title',
+                hintText: 'e.g. Post-lunch 12-minute walk',
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('stitch_add_task_time_field'),
+              controller: timeCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Time slot',
+                hintText: 'e.g. 1:30 PM',
+              ),
+              textInputAction: TextInputAction.next,
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('stitch_add_task_note_field'),
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Optional note',
+                hintText: 'Why or how much',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
+          ),
+          FilledButton(
+            key: const Key('stitch_add_task_confirm_btn'),
+            style: FilledButton.styleFrom(
+              backgroundColor: NETokens.deepGreen,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              final title = titleCtrl.text.trim();
+              if (title.isEmpty) return;
+              Navigator.of(dialogCtx).pop(
+                DailyPlanTask(
+                  id: 'task_${DateTime.now().millisecondsSinceEpoch}',
+                  title: title,
+                  note: noteCtrl.text.trim(),
+                  timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
+                ),
+              );
+            },
+            child: const Text('Add habit'),
+          ),
+        ],
+      ),
+    );
+
+    if (created != null && mounted) {
+      await ref.read(todayStateProvider.notifier).addTask(created);
+    }
+  }
+
+  Future<void> _showRescheduleTaskDialog(
+    BuildContext context,
+    int index,
+  ) async {
+    final state = ref.read(todayStateProvider);
+    if (index < 0 || index >= state.tasks.length) return;
+    final task = state.tasks[index];
+    final suggested = DailyPlanScheduler.suggestNextSlot(
+      existingTasks: state.tasks,
+    );
+    final timeCtrl = TextEditingController(text: suggested);
+
+    final chosen = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: NETokens.background,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NETokens.radiusLg),
+        ),
+        title: const Text(
+          'Reschedule daily habit',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 17,
+            color: NETokens.primary,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              task.title,
+              style: const TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 13.5,
+                color: NETokens.primary,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: timeCtrl,
+              decoration: const InputDecoration(
+                labelText: 'New time window',
+                hintText: 'e.g. 4:30 PM',
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(),
+            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: NETokens.deepGreen,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(timeCtrl.text.trim()),
+            child: const Text('Save time'),
+          ),
+        ],
+      ),
+    );
+    timeCtrl.dispose();
+    if (!mounted || chosen == null || chosen.isEmpty) return;
+    await ref.read(todayStateProvider.notifier).rescheduleTask(
+          index,
+          newTimeString: chosen,
+        );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isResearchLoading = ref.watch(
@@ -1848,7 +2228,7 @@ class _StitchScreenHostWidgetState
       ref.listen(
         todayStateProvider.select(
           (s) =>
-              '${s.userProfile?.displayName ?? ''}:${s.userProfile?.hasAvatar ?? false}:${s.userProfile?.skinTone ?? ''}:${s.tasks.length}:${s.completedTaskCount}:${s.telemetry.streakDays}:${s.telemetry.streakLabel}:${s.isTasksLoading}',
+              '${s.userProfile?.displayName ?? ''}:${s.userProfile?.hasAvatar ?? false}:${s.userProfile?.skinTone ?? ''}:${s.userProfile?.heightCm ?? ''}:${s.userProfile?.weightKg ?? ''}:${s.userProfile?.primaryGoals.join(',') ?? ''}:${s.tasks.length}:${s.completedTaskCount}:${s.telemetry.streakDays}:${s.telemetry.streakLabel}:${s.isTasksLoading}',
         ),
         (_, __) => _pushTodayStateToScreen18(),
       );

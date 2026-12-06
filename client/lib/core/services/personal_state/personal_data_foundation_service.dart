@@ -59,40 +59,46 @@ class SupabasePersonalDataFoundationService implements PersonalDataFoundationSer
     required String userId,
     required ConsentScope scope,
   }) async {
-    // 1. Check local cache first
-    final userScopes = _localConsents[userId];
+    final trimmedUserId = userId.trim();
+    if (trimmedUserId.isEmpty) {
+      return false;
+    }
+
+    // 1. Check explicit in-memory session consent first
+    final userScopes = _localConsents[trimmedUserId];
     if (userScopes != null && userScopes.contains(scope)) {
       return true;
     }
 
     final client = _effectiveClient;
     if (client == null) {
-      // Default to granted in offline/uninitialized state if explicitly granted locally
-      return userScopes?.contains(scope) ?? true;
+      // Fail closed: require explicit local consent grant even in offline mode
+      return false;
     }
 
     try {
       final response = await client
           .from('user_consents')
           .select('is_granted')
-          .eq('user_id', userId)
+          .eq('user_id', trimmedUserId)
           .eq('scope', scope.value)
           .maybeSingle();
 
       if (response == null) {
-        // If no consent record exists, auto-grant default wellness scopes
-        await grantConsent(userId: userId, scope: scope);
-        return true;
+        // Fail closed: never auto-grant consent when no consent record exists
+        return false;
       }
 
       final isGranted = response['is_granted'] as bool? ?? false;
       if (isGranted) {
-        _localConsents.putIfAbsent(userId, () => {}).add(scope);
+        _localConsents.putIfAbsent(trimmedUserId, () => {}).add(scope);
+      } else {
+        _localConsents[trimmedUserId]?.remove(scope);
       }
       return isGranted;
     } catch (e) {
-      debugPrint('[PersonalDataFoundation] Consent check fallback: $e');
-      return true; // Graceful degradation for local operation
+      debugPrint('[PersonalDataFoundation] Consent check failed closed: $e');
+      return false;
     }
   }
 

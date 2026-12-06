@@ -117,6 +117,81 @@ class ChatMessageTile extends StatelessWidget {
     );
   }
 
+  Widget _buildFormattedAssistantText(String rawText) {
+    final normalized = _normalizeWebTypography(rawText);
+    final baseStyle = GoogleFonts.manrope(
+      fontSize: 14,
+      color: NETokens.textPrimary,
+      height: 1.5,
+    );
+    final lines = normalized.split('\n');
+    final spans = <InlineSpan>[];
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var isHeading = false;
+      final headingMatch = RegExp(r'^\s{0,3}#{1,4}\s+(.*)$').firstMatch(line);
+      if (headingMatch != null) {
+        line = headingMatch.group(1) ?? line;
+        isHeading = true;
+      }
+
+      if (isHeading) {
+        spans.add(TextSpan(
+          text: line.replaceAll('**', ''),
+          style: baseStyle.copyWith(fontWeight: FontWeight.w700),
+        ));
+      } else {
+        spans.addAll(_parseInlineBoldSpans(line, baseStyle));
+      }
+      if (i < lines.length - 1) {
+        spans.add(const TextSpan(text: '\n'));
+      }
+    }
+
+    return SelectableText.rich(
+      TextSpan(style: baseStyle, children: spans),
+    );
+  }
+
+  static String _normalizeWebTypography(String input) {
+    // Replace Unicode keycap combining sequences (which render missing-glyph boxes on Web CanvasKit)
+    return input
+        .replaceAllMapped(
+          RegExp(r'([0-9])\uFE0F?\u20E3'),
+          (m) => '${m.group(1)}.',
+        )
+        .replaceAll('\u{1F51F}', '10.');
+  }
+
+  static List<InlineSpan> _parseInlineBoldSpans(String line, TextStyle baseStyle) {
+    final spans = <InlineSpan>[];
+    final pattern = RegExp(r'\*\*(.+?)\*\*');
+    var cursor = 0;
+
+    for (final match in pattern.allMatches(line)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: line.substring(cursor, match.start)));
+      }
+      final boldText = match.group(1) ?? '';
+      if (boldText.isNotEmpty) {
+        spans.add(TextSpan(
+          text: boldText,
+          style: baseStyle.copyWith(fontWeight: FontWeight.w700),
+        ));
+      }
+      cursor = match.end;
+    }
+
+    if (cursor < line.length) {
+      spans.add(TextSpan(text: line.substring(cursor)));
+    }
+    if (spans.isEmpty) {
+      spans.add(TextSpan(text: line));
+    }
+    return spans;
+  }
+
   Widget _buildAssistantBlock(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 8.0),
@@ -218,15 +293,8 @@ class ChatMessageTile extends StatelessWidget {
                     ),
                   ),
                 ] else ...[
-                  // Streaming indicator or standard text body
-                  Text(
-                    message.text,
-                    style: GoogleFonts.manrope(
-                      fontSize: 14,
-                      color: NETokens.textPrimary,
-                      height: 1.5,
-                    ),
-                  ),
+                  // Streaming indicator or clean inline-markdown body
+                  _buildFormattedAssistantText(message.text),
 
                   // 1. Scientific Citations Block
                   if (message.citations.isNotEmpty) ...[

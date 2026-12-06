@@ -891,6 +891,18 @@ class DeepSeekEdgeProvider implements AIModelProvider {
       );
     }
 
+    final activeUser = client.auth.currentUser;
+    final activeSession = client.auth.currentSession;
+    if (activeUser == null || activeSession == null || activeSession.isExpired) {
+      throw const AIProviderException(
+        providerId: 'supabase-edge-function',
+        modelName: 'research-synthesizer',
+        category: AIErrorCategory.aiProviderAuthenticationFailed,
+        httpStatus: 401,
+        sanitizedMessage: 'Authenticated user session required before invoking research-synthesizer.',
+      );
+    }
+
     final stopwatch = Stopwatch()..start();
     final corrId = request.correlationId ?? request.requestId;
 

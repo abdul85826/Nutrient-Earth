@@ -168,7 +168,7 @@
         window.FlutterBridge.postMessage(jsonStr);
       }
       if (window.parent && window.parent !== window) {
-        window.parent.postMessage(msg, '*');
+        var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
       }
       console.log('[NEBridge] ' + type, msg);
     },
@@ -184,19 +184,12 @@
   function initScreen() {
     console.log('[Stitch] Screen 15 loaded');
 
-    var backBtn = document.querySelector('header button[aria-label="Go back"]') || document.querySelector('header button');
-    if (backBtn) {
-      backBtn.addEventListener('click', function(e) {
-        e.preventDefault();
-        window.NEBridge.navigate('/onboarding/daily-activity');
-      });
-    }
-
     var skipBtn = document.getElementById('btn-skip');
     if (skipBtn) {
       skipBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        window.NEBridge.navigate('/onboarding/knowledge-level');
+        var returnTo = new URLSearchParams(window.location.search).get('returnTo');
+        window.NEBridge.navigate(returnTo || '/onboarding/knowledge-level');
       });
     }
 

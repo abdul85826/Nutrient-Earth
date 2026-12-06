@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
+import '../../domain/daily_plan_scheduler.dart';
 import '../../state/today_state.dart';
 
-class DailyPlanSection extends StatelessWidget {
+class DailyPlanSection extends StatefulWidget {
   final List<DailyPlanTask> tasks;
   final String counterLabel;
   final ValueChanged<int> onToggleTask;
+  final ValueChanged<int>? onSkipTask;
+  final ValueChanged<int>? onRescheduleTask;
   final VoidCallback? onWhyRoutineTap;
   final ValueChanged<DailyPlanTask>? onViewEvidenceTap;
   final String? goalLabel;
@@ -16,12 +19,15 @@ class DailyPlanSection extends StatelessWidget {
   final VoidCallback? onRetryTap;
   final VoidCallback? onGeneratePlanTap;
   final VoidCallback? onAddTaskTap;
+  final DateTime? evaluatedAt;
 
   const DailyPlanSection({
     super.key,
     required this.tasks,
     required this.counterLabel,
     required this.onToggleTask,
+    this.onSkipTask,
+    this.onRescheduleTask,
     this.onWhyRoutineTap,
     this.onViewEvidenceTap,
     this.goalLabel,
@@ -30,11 +36,24 @@ class DailyPlanSection extends StatelessWidget {
     this.onRetryTap,
     this.onGeneratePlanTap,
     this.onAddTaskTap,
+    this.evaluatedAt,
   });
 
   @override
+  State<DailyPlanSection> createState() => _DailyPlanSectionState();
+}
+
+class _DailyPlanSectionState extends State<DailyPlanSection> {
+  bool _focusOnly = false;
+
+  @override
   Widget build(BuildContext context) {
-    final trimmedGoal = goalLabel?.trim() ?? '';
+    final trimmedGoal = widget.goalLabel?.trim() ?? '';
+    final summary = DailyPlanScheduler.evaluate(
+      widget.tasks,
+      now: widget.evaluatedAt,
+    );
+    final visibleViews = _focusOnly ? summary.focusViews : summary.views;
 
     return Container(
       decoration: BoxDecoration(
@@ -78,12 +97,12 @@ class DailyPlanSection extends StatelessWidget {
                   ],
                 ),
               ),
-              if (onAddTaskTap != null) ...[
+              if (widget.onAddTaskTap != null) ...[
                 IconButton(
                   key: const Key('daily_plan_add_btn'),
                   tooltip: 'Add daily habit',
                   visualDensity: VisualDensity.compact,
-                  onPressed: onAddTaskTap,
+                  onPressed: widget.onAddTaskTap,
                   icon: const Icon(Icons.add_circle_outline_rounded,
                       size: 20, color: NETokens.emerald),
                 ),
@@ -97,7 +116,7 @@ class DailyPlanSection extends StatelessWidget {
                   border: Border.all(color: const Color(0xFFD5E2D8)),
                 ),
                 child: Text(
-                  counterLabel,
+                  widget.counterLabel,
                   style: GoogleFonts.manrope(
                     fontSize: 12,
                     fontWeight: FontWeight.w700,
@@ -107,10 +126,67 @@ class DailyPlanSection extends StatelessWidget {
               ),
             ],
           ),
+          if (widget.tasks.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                ChoiceChip(
+                  key: const Key('daily_plan_filter_all'),
+                  label: Text('Full day (${summary.views.length})'),
+                  selected: !_focusOnly,
+                  onSelected: (_) => setState(() => _focusOnly = false),
+                  labelStyle: GoogleFonts.manrope(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: !_focusOnly ? Colors.white : NETokens.primary,
+                  ),
+                  selectedColor: NETokens.deepGreen,
+                  backgroundColor: const Color(0xFFF3F7F4),
+                  side: const BorderSide(color: Color(0xFFD5E2D8)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                ChoiceChip(
+                  key: const Key('daily_plan_filter_focus'),
+                  label: Text('Now & Next (${summary.focusViews.length})'),
+                  selected: _focusOnly,
+                  onSelected: (_) => setState(() => _focusOnly = true),
+                  labelStyle: GoogleFonts.manrope(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: _focusOnly ? Colors.white : NETokens.primary,
+                  ),
+                  selectedColor: NETokens.deepGreen,
+                  backgroundColor: const Color(0xFFF3F7F4),
+                  side: const BorderSide(color: Color(0xFFD5E2D8)),
+                  visualDensity: VisualDensity.compact,
+                ),
+                if (summary.missedCount > 0)
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(NETokens.radiusFull),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Text(
+                      '${summary.missedCount} missed window',
+                      style: GoogleFonts.manrope(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           const Divider(color: Color(0xFFECEFEA), height: 1),
 
-          if (errorMessage != null) ...[
+          if (widget.errorMessage != null) ...[
             Container(
               margin: const EdgeInsets.only(top: 12),
               padding: const EdgeInsets.all(12),
@@ -126,7 +202,7 @@ class DailyPlanSection extends StatelessWidget {
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      errorMessage!,
+                      widget.errorMessage!,
                       style: GoogleFonts.manrope(
                         fontSize: 12.5,
                         color: NETokens.error,
@@ -134,9 +210,9 @@ class DailyPlanSection extends StatelessWidget {
                       ),
                     ),
                   ),
-                  if (onRetryTap != null)
+                  if (widget.onRetryTap != null)
                     TextButton(
-                      onPressed: onRetryTap,
+                      onPressed: widget.onRetryTap,
                       child: const Text('Retry'),
                     ),
                 ],
@@ -144,7 +220,7 @@ class DailyPlanSection extends StatelessWidget {
             ),
           ],
 
-          if (isLoading && tasks.isEmpty)
+          if (widget.isLoading && widget.tasks.isEmpty)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 28),
               child: Center(
@@ -154,7 +230,7 @@ class DailyPlanSection extends StatelessWidget {
                 ),
               ),
             )
-          else if (tasks.isEmpty)
+          else if (widget.tasks.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 4),
               child: Column(
@@ -187,7 +263,7 @@ class DailyPlanSection extends StatelessWidget {
                     spacing: 10,
                     runSpacing: 8,
                     children: [
-                      if (onGeneratePlanTap != null)
+                      if (widget.onGeneratePlanTap != null)
                         FilledButton.icon(
                           key: const Key('daily_plan_generate_btn'),
                           style: FilledButton.styleFrom(
@@ -197,11 +273,11 @@ class DailyPlanSection extends StatelessWidget {
                               borderRadius: BorderRadius.circular(24),
                             ),
                           ),
-                          onPressed: onGeneratePlanTap,
+                          onPressed: widget.onGeneratePlanTap,
                           icon: const Icon(Icons.auto_awesome_rounded, size: 16),
                           label: const Text('Generate from goals'),
                         ),
-                      if (onAddTaskTap != null)
+                      if (widget.onAddTaskTap != null)
                         OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
                             foregroundColor: NETokens.deepGreen,
@@ -210,7 +286,7 @@ class DailyPlanSection extends StatelessWidget {
                               borderRadius: BorderRadius.circular(24),
                             ),
                           ),
-                          onPressed: onAddTaskTap,
+                          onPressed: widget.onAddTaskTap,
                           icon: const Icon(Icons.add_rounded, size: 16),
                           label: const Text('Add habit'),
                         ),
@@ -219,18 +295,39 @@ class DailyPlanSection extends StatelessWidget {
                 ],
               ),
             )
+          else if (visibleViews.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              child: Column(
+                children: [
+                  Text(
+                    'No remaining habits right now — all current tasks are completed or skipped.',
+                    textAlign: TextAlign.center,
+                    style: GoogleFonts.manrope(
+                      fontSize: 12.5,
+                      color: NETokens.textSecondary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextButton(
+                    onPressed: () => setState(() => _focusOnly = false),
+                    child: const Text('View full day schedule'),
+                  ),
+                ],
+              ),
+            )
           else
             ListView.separated(
               shrinkWrap: true,
               physics: const NeverScrollableScrollPhysics(),
-              itemCount: tasks.length,
+              itemCount: visibleViews.length,
               separatorBuilder: (context, index) => const Divider(
                 color: Color(0xFFF1EBE0),
                 height: 1,
               ),
-              itemBuilder: (context, index) {
-                final task = tasks[index];
-                return _buildTaskRow(task, index);
+              itemBuilder: (context, idx) {
+                final view = visibleViews[idx];
+                return _buildTaskRow(view);
               },
             ),
           const SizedBox(height: 10),
@@ -244,7 +341,7 @@ class DailyPlanSection extends StatelessWidget {
             runSpacing: 6,
             children: [
               InkWell(
-                onTap: onWhyRoutineTap,
+                onTap: widget.onWhyRoutineTap,
                 child: Text.rich(
                   TextSpan(
                     text: 'Why this routine fits your goals ',
@@ -278,12 +375,18 @@ class DailyPlanSection extends StatelessWidget {
     );
   }
 
-  Widget _buildTaskRow(DailyPlanTask task, int index) {
-    final isNow = task.isUpNext && !task.isCompleted;
+  Widget _buildTaskRow(ScheduledDailyTaskView view) {
+    final task = view.task;
+    final index = view.index;
+    final isNow = view.bucket == DailyPlanTimeBucket.now;
+    final isMissed = view.bucket == DailyPlanTimeBucket.missed;
+    final isSkipped = view.bucket == DailyPlanTimeBucket.skipped;
+    final isRescheduled = task.status == DailyPlanTaskStatus.rescheduled;
 
     if (isNow) {
-      // Highlighted Active NOW Card Container
+      // Highlighted Active NOW Card Container (strictly at most one NOW task)
       return Container(
+        key: Key('daily_task_now_$index'),
         margin: const EdgeInsets.symmetric(vertical: 4.0),
         padding: const EdgeInsets.all(12.0),
         decoration: BoxDecoration(
@@ -295,7 +398,7 @@ class DailyPlanSection extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             InkWell(
-              onTap: () => onToggleTask(index),
+              onTap: () => widget.onToggleTask(index),
               borderRadius: BorderRadius.circular(8),
               child: Row(
                 children: [
@@ -356,23 +459,54 @@ class DailyPlanSection extends StatelessWidget {
             const SizedBox(height: 6),
             Padding(
               padding: const EdgeInsets.only(left: 32.0),
-              child: InkWell(
-                onTap: () => onViewEvidenceTap?.call(task),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      'View evidence',
-                      style: GoogleFonts.manrope(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: NETokens.emerald,
+              child: Wrap(
+                spacing: 14,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  InkWell(
+                    onTap: () => widget.onViewEvidenceTap?.call(task),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'View evidence',
+                          style: GoogleFonts.manrope(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: NETokens.emerald,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        const Icon(Icons.arrow_forward_rounded, size: 13, color: NETokens.emerald),
+                      ],
+                    ),
+                  ),
+                  if (widget.onRescheduleTask != null)
+                    InkWell(
+                      onTap: () => widget.onRescheduleTask!(index),
+                      child: Text(
+                        'Reschedule',
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: NETokens.textSecondary,
+                        ),
                       ),
                     ),
-                    const SizedBox(width: 4),
-                    const Icon(Icons.arrow_forward_rounded, size: 13, color: NETokens.emerald),
-                  ],
-                ),
+                  if (widget.onSkipTask != null)
+                    InkWell(
+                      onTap: () => widget.onSkipTask!(index),
+                      child: Text(
+                        'Skip',
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: NETokens.textMuted,
+                        ),
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -380,9 +514,9 @@ class DailyPlanSection extends StatelessWidget {
       );
     }
 
-    // Standard task row
+    // Standard, missed, rescheduled, skipped, or completed task row
     return InkWell(
-      onTap: () => onToggleTask(index),
+      onTap: () => widget.onToggleTask(index),
       borderRadius: BorderRadius.circular(10),
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 10.0, horizontal: 2.0),
@@ -398,7 +532,11 @@ class DailyPlanSection extends StatelessWidget {
                 color: task.isCompleted ? NETokens.deepGreen : Colors.white,
                 shape: BoxShape.circle,
                 border: Border.all(
-                  color: task.isCompleted ? NETokens.deepGreen : const Color(0xFFCBD5E1),
+                  color: task.isCompleted
+                      ? NETokens.deepGreen
+                      : (isMissed
+                          ? const Color(0xFFD97706)
+                          : const Color(0xFFCBD5E1)),
                   width: 1.5,
                 ),
               ),
@@ -408,7 +546,13 @@ class DailyPlanSection extends StatelessWidget {
                       size: 15,
                       color: Colors.white,
                     )
-                  : null,
+                  : isSkipped
+                      ? const Icon(
+                          Icons.remove_rounded,
+                          size: 14,
+                          color: NETokens.textMuted,
+                        )
+                      : null,
             ),
             const SizedBox(width: 12),
 
@@ -425,23 +569,78 @@ class DailyPlanSection extends StatelessWidget {
                           task.title,
                           style: GoogleFonts.manrope(
                             fontSize: 13.5,
-                            fontWeight: task.isCompleted ? FontWeight.w500 : FontWeight.w600,
-                            color: task.isCompleted ? NETokens.textMuted : NETokens.primary,
-                            decoration: task.isCompleted ? TextDecoration.lineThrough : null,
+                            fontWeight: (task.isCompleted || isSkipped)
+                                ? FontWeight.w500
+                                : FontWeight.w600,
+                            color: (task.isCompleted || isSkipped)
+                                ? NETokens.textMuted
+                                : NETokens.primary,
+                            decoration: (task.isCompleted || isSkipped)
+                                ? TextDecoration.lineThrough
+                                : null,
                             decorationColor: NETokens.textMuted,
                             height: 1.25,
                           ),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        task.timeString,
-                        style: GoogleFonts.manrope(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: NETokens.textMuted,
+                      if (isMissed)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFFEF3C7),
+                            borderRadius: BorderRadius.circular(NETokens.radiusFull),
+                          ),
+                          child: Text(
+                            '${task.timeString} · Missed',
+                            style: GoogleFonts.manrope(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF92400E),
+                            ),
+                          ),
+                        )
+                      else if (isSkipped)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF3F4F6),
+                            borderRadius: BorderRadius.circular(NETokens.radiusFull),
+                          ),
+                          child: Text(
+                            'Skipped',
+                            style: GoogleFonts.manrope(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: NETokens.textMuted,
+                            ),
+                          ),
+                        )
+                      else if (isRescheduled && !task.isCompleted)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE0F2FE),
+                            borderRadius: BorderRadius.circular(NETokens.radiusFull),
+                          ),
+                          child: Text(
+                            'Moved · ${task.timeString}',
+                            style: GoogleFonts.manrope(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF0369A1),
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          task.timeString,
+                          style: GoogleFonts.manrope(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                            color: NETokens.textMuted,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                   if (task.note.isNotEmpty) ...[
@@ -451,11 +650,50 @@ class DailyPlanSection extends StatelessWidget {
                       style: GoogleFonts.manrope(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w500,
-                        color: task.isCompleted ? NETokens.textMuted : NETokens.textSecondary,
+                        color: (task.isCompleted || isSkipped)
+                            ? NETokens.textMuted
+                            : NETokens.textSecondary,
                         height: 1.2,
                       ),
                     ),
                   ],
+                  if (!task.isCompleted &&
+                      !isSkipped &&
+                      (isMissed || widget.onRescheduleTask != null || widget.onSkipTask != null))
+                    Padding(
+                      padding: const EdgeInsets.only(top: 5),
+                      child: Wrap(
+                        spacing: 12,
+                        children: [
+                          if (widget.onRescheduleTask != null)
+                            InkWell(
+                              key: Key('daily_task_reschedule_$index'),
+                              onTap: () => widget.onRescheduleTask!(index),
+                              child: Text(
+                                'Reschedule',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: NETokens.emerald,
+                                ),
+                              ),
+                            ),
+                          if (widget.onSkipTask != null)
+                            InkWell(
+                              key: Key('daily_task_skip_$index'),
+                              onTap: () => widget.onSkipTask!(index),
+                              child: Text(
+                                'Skip',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: NETokens.textMuted,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),

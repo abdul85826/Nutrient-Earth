@@ -53,8 +53,11 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
     if (explicitUserId != null && explicitUserId.isNotEmpty && explicitUserId != 'current_user') {
       return explicitUserId;
     }
-    final uid = _effectiveClient?.auth.currentUser?.id;
+    final client = _effectiveClient;
+    final uid = client?.auth.currentUser?.id;
     if (uid != null && uid.isNotEmpty) return uid;
+    // Fail closed when a Supabase client is attached with no authenticated user
+    if (client != null) return null;
     return 'default_user';
   }
 
@@ -148,8 +151,10 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
             .eq('user_id', effectiveUserId)
             .order('created_at', ascending: false)
             .limit(200);
-        if (response.isNotEmpty) {
-          for (final raw in response) {
+        final remoteList = response as List<dynamic>;
+        if (remoteList.isNotEmpty) {
+          final synced = <HealthMemoryRecord>[];
+          for (final raw in remoteList) {
             final row = Map<String, dynamic>.from(raw as Map);
             final rowId = row['id'] as String? ?? '';
             final domain = row['domain'] as String? ?? 'physiology';
@@ -157,7 +162,7 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
             final status = row['status'] as String? ?? 'draft';
             final confidence = (row['confidence_score'] as num?)?.toDouble() ?? 0.85;
 
-            final remoteRecord = HealthMemoryRecord(
+            synced.add(HealthMemoryRecord(
               id: rowId,
               userId: effectiveUserId,
               recordType: _mapDomainToRecordType(domain, factSummary),
@@ -167,15 +172,11 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
               recordedDate: DateTime.now(),
               verificationStatus: _mapDbStatusToVerificationStatus(status),
               confidenceScore: confidence,
-            );
-
-            final idx = localRecords.indexWhere((r) => r.id == rowId);
-            if (idx >= 0) {
-              localRecords[idx] = remoteRecord;
-            } else {
-              localRecords.add(remoteRecord);
-            }
+            ));
           }
+          localRecords
+            ..clear()
+            ..addAll(synced);
           await _saveToLocalCache(effectiveUserId, localRecords);
         }
       } catch (_) {
@@ -275,11 +276,15 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
     final client = _effectiveClient;
     if (client != null && client.auth.currentSession != null) {
       try {
-        await client.from('personal_health_memory').update({
-          'status': 'confirmed',
-          'confirmed_at': DateTime.now().toUtc().toIso8601String(),
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }).eq('id', recordId);
+        await client
+            .from('personal_health_memory')
+            .update({
+              'status': 'confirmed',
+              'confirmed_at': DateTime.now().toUtc().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            })
+            .eq('id', recordId)
+            .eq('user_id', effectiveUserId);
       } catch (_) {}
     }
 
@@ -302,10 +307,14 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
     final client = _effectiveClient;
     if (client != null && client.auth.currentSession != null) {
       try {
-        await client.from('personal_health_memory').update({
-          'status': 'rejected',
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        }).eq('id', recordId);
+        await client
+            .from('personal_health_memory')
+            .update({
+              'status': 'rejected',
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
+            })
+            .eq('id', recordId)
+            .eq('user_id', effectiveUserId);
       } catch (_) {}
     }
 
@@ -324,7 +333,11 @@ class SupabasePersonalHealthMemoryService implements PersonalHealthMemoryService
     final client = _effectiveClient;
     if (client != null && client.auth.currentSession != null) {
       try {
-        await client.from('personal_health_memory').delete().eq('id', recordId);
+        await client
+            .from('personal_health_memory')
+            .delete()
+            .eq('id', recordId)
+            .eq('user_id', effectiveUserId);
       } catch (_) {}
     }
 

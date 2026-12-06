@@ -52,6 +52,8 @@ class _IntelligenceWorkspaceSidebarState
 
   int _selectedWorkspaceTab = 0; // 0: Chats, 1: Projects, 2: Saved
   String? _selectedCategory; // null = All
+  String? _selectedProjectFilterId;
+  String? _selectedProjectFilterName;
   bool _showArchived = false;
   int _conversationLimit = _pageSize;
 
@@ -175,6 +177,7 @@ class _IntelligenceWorkspaceSidebarState
 
     final filter = DrawerConversationFilter(
       userId: userId,
+      projectId: _selectedProjectFilterId,
       category: _selectedCategory,
       archivedOnly: _showArchived,
       limit: _conversationLimit,
@@ -467,7 +470,7 @@ class _IntelligenceWorkspaceSidebarState
   Widget _buildCategoryFilterRow() {
     final categories = <String?>[null, ...WorkspaceCategory.all];
     return SizedBox(
-      height: 30,
+      height: 36,
       child: ListView.separated(
         padding: const EdgeInsets.symmetric(horizontal: 14),
         scrollDirection: Axis.horizontal,
@@ -489,8 +492,9 @@ class _IntelligenceWorkspaceSidebarState
             selected: isSelected,
             showCheckmark: false,
             materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            visualDensity: const VisualDensity(horizontal: -3, vertical: -4),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
+            visualDensity: const VisualDensity(horizontal: -2, vertical: -2),
+            labelPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 0),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 0),
             selectedColor: const Color(0xFF00251D),
             backgroundColor: const Color(0xFFEAF0EC),
             side: BorderSide.none,
@@ -587,6 +591,40 @@ class _IntelligenceWorkspaceSidebarState
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
+        if (_selectedProjectFilterId != null)
+          Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE2EDE5),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.folder_open, size: 14, color: Color(0xFF00251D)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Project: ${_selectedProjectFilterName ?? _selectedProjectFilterId}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF00251D),
+                    ),
+                  ),
+                ),
+                InkWell(
+                  onTap: () => setState(() {
+                    _selectedProjectFilterId = null;
+                    _selectedProjectFilterName = null;
+                  }),
+                  child: const Icon(Icons.close, size: 15, color: Color(0xFF38675A)),
+                ),
+              ],
+            ),
+          ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
           child: Row(
@@ -883,7 +921,77 @@ class _IntelligenceWorkspaceSidebarState
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 11),
                   )
-                : null,
+                : const Text(
+                    'Tap to filter chats or manage project',
+                    style: TextStyle(fontSize: 10.5, color: Color(0xFF6B8E83)),
+                  ),
+            trailing: PopupMenuButton<String>(
+              icon: const Icon(Icons.more_horiz, size: 16, color: Color(0xFF6B8E83)),
+              tooltip: 'Project options',
+              onSelected: (action) async {
+                if (action == 'filter') {
+                  setState(() {
+                    _selectedProjectFilterId = p.id;
+                    _selectedProjectFilterName = p.name;
+                    _selectedWorkspaceTab = 0;
+                    _conversationLimit = _pageSize;
+                  });
+                } else if (action == 'assign_current') {
+                  final activeId = ref.read(chatStreamProvider).activeConversationId;
+                  await ref.read(workspaceRepositoryProvider).updateConversation(
+                        conversationId: activeId,
+                        projectId: p.id,
+                      );
+                  _refreshConversationProviders(userId);
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Added current conversation to "${p.name}".')),
+                    );
+                  }
+                } else if (action == 'rename') {
+                  final newName = await showDialog<String>(
+                    context: context,
+                    builder: (_) => _TextInputDialog(
+                      title: 'Rename Project',
+                      initialValue: p.name,
+                      hintText: 'Project name',
+                      submitLabel: 'Save',
+                      maxLength: 80,
+                    ),
+                  );
+                  if (newName != null && newName.trim().isNotEmpty) {
+                    await ref.read(workspaceRepositoryProvider).updateProject(
+                          projectId: p.id,
+                          name: newName.trim(),
+                        );
+                    ref.invalidate(userProjectsProvider(userId));
+                  }
+                } else if (action == 'delete') {
+                  await ref.read(workspaceRepositoryProvider).deleteProject(p.id);
+                  if (_selectedProjectFilterId == p.id) {
+                    setState(() {
+                      _selectedProjectFilterId = null;
+                      _selectedProjectFilterName = null;
+                    });
+                  }
+                  ref.invalidate(userProjectsProvider(userId));
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'filter', child: Text('View project chats')),
+                PopupMenuItem(value: 'assign_current', child: Text('Link current chat here')),
+                PopupMenuItem(value: 'rename', child: Text('Rename project')),
+                PopupMenuItem(value: 'delete', child: Text('Delete project', style: TextStyle(color: Colors.red))),
+              ],
+            ),
+            onTap: () {
+              setState(() {
+                _selectedProjectFilterId = p.id;
+                _selectedProjectFilterName = p.name;
+                _selectedWorkspaceTab = 0;
+                _conversationLimit = _pageSize;
+              });
+            },
           ),
         ),
       ],
@@ -932,6 +1040,7 @@ class _IntelligenceWorkspaceSidebarState
                 ref.invalidate(userSavedItemsProvider(userId));
               },
             ),
+            onTap: () => _openSavedItemDialog(s, userId),
           ),
         ),
       ],
@@ -1364,7 +1473,7 @@ class _IntelligenceWorkspaceSidebarState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               const Text(
-                                'Control Centre',
+                                'Health Dashboard',
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.bold,
@@ -1546,6 +1655,64 @@ class _IntelligenceWorkspaceSidebarState
     if (confirm == true) {
       await ref.read(chatStreamProvider.notifier).deleteConversation(conv.id);
       _refreshConversationProviders(userId);
+    }
+  }
+
+  Future<void> _openSavedItemDialog(
+    WorkspaceSavedItem item,
+    String userId,
+  ) async {
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFFAF8F5),
+        title: Text(
+          item.title,
+          style: const TextStyle(fontFamily: 'serif', fontSize: 18, color: Color(0xFF00251D)),
+        ),
+        content: SingleChildScrollView(
+          child: Text(
+            item.contentSnippet,
+            style: const TextStyle(fontSize: 13, height: 1.45, color: Color(0xFF1B1C19)),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop('delete'),
+            child: const Text('Remove', style: TextStyle(color: Color(0xFF9E2A2B))),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Close'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF00251D),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.of(ctx).pop('explore'),
+            child: const Text('Explore in Chat'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'delete') {
+      await ref.read(workspaceRepositoryProvider).deleteSavedItem(item.id);
+      ref.invalidate(userSavedItemsProvider(userId));
+    } else if (action == 'explore') {
+      ref.read(chatStreamProvider.notifier).startNewConversation();
+      if (widget.isDrawer && mounted) {
+        Navigator.of(context).pop();
+      }
+      if (widget.navigateToWorkspaceOnSelect && mounted) {
+        context.go('/workspace');
+      }
+      unawaited(
+        ref.read(chatStreamProvider.notifier).sendMessage(
+          'Follow up on my saved research note "${item.title}": ${item.contentSnippet}',
+        ),
+      );
     }
   }
 

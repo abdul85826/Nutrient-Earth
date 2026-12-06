@@ -464,13 +464,31 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     String? colorHex,
     bool? isArchived,
   }) async {
+    final nowUtc = DateTime.now().toUtc();
     final updates = <String, dynamic>{
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
+      'updated_at': nowUtc.toIso8601String(),
     };
     if (name != null) updates['name'] = name;
     if (description != null) updates['description'] = description;
     if (colorHex != null) updates['color_hex'] = colorHex;
     if (isArchived != null) updates['is_archived'] = isArchived;
+
+    for (final list in _projectsCache.values) {
+      final idx = list.indexWhere((p) => p.id == projectId);
+      if (idx != -1) {
+        final existing = list[idx];
+        list[idx] = WorkspaceProject(
+          id: existing.id,
+          userId: existing.userId,
+          name: name ?? existing.name,
+          description: description ?? existing.description,
+          colorHex: colorHex ?? existing.colorHex,
+          isArchived: isArchived ?? existing.isArchived,
+          createdAt: existing.createdAt,
+          updatedAt: nowUtc,
+        );
+      }
+    }
 
     final client = _effectiveClient;
     if (client != null) {
@@ -821,12 +839,14 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
 // ------------------------------------------------------------------------------
 class DrawerConversationFilter {
   final String userId;
+  final String? projectId;
   final String? category;
   final bool archivedOnly;
   final int limit;
 
   const DrawerConversationFilter({
     required this.userId,
+    this.projectId,
     this.category,
     this.archivedOnly = false,
     this.limit = 50,
@@ -838,12 +858,14 @@ class DrawerConversationFilter {
       other is DrawerConversationFilter &&
           runtimeType == other.runtimeType &&
           userId == other.userId &&
+          projectId == other.projectId &&
           category == other.category &&
           archivedOnly == other.archivedOnly &&
           limit == other.limit;
 
   @override
-  int get hashCode => Object.hash(userId, category, archivedOnly, limit);
+  int get hashCode =>
+      Object.hash(userId, projectId, category, archivedOnly, limit);
 }
 
 final workspaceRepositoryProvider = Provider<WorkspaceRepository>((ref) {
@@ -860,6 +882,7 @@ final filteredConversationsProvider =
   final repo = ref.watch(workspaceRepositoryProvider);
   return repo.getConversations(
     userId: filter.userId,
+    projectId: filter.projectId,
     category: filter.category,
     includeArchived: filter.archivedOnly,
     archivedOnly: filter.archivedOnly,

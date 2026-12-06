@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
@@ -10,6 +12,7 @@ import '../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../core/domain/personalization/user_profile_context.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/diurnal_service.dart';
+import '../../../core/services/feedback_repository.dart';
 import '../../../core/services/profile_repository.dart';
 import '../../../core/services/task_repository.dart';
 import '../../../core/services/telemetry_service.dart';
@@ -18,6 +21,15 @@ import '../../../core/domain/streak/qualifying_activity_models.dart';
 import '../../../core/services/streak/streak_engine_service.dart';
 import '../../../core/services/search/universal_intelligence_search_engine.dart';
 import '../../onboarding/state/onboarding_journey_state.dart';
+import '../domain/daily_plan_scheduler.dart';
+
+enum DailyPlanTaskStatus {
+  scheduled,
+  completed,
+  missed,
+  skipped,
+  rescheduled,
+}
 
 class DailyPlanTask {
   final String id;
@@ -26,27 +38,58 @@ class DailyPlanTask {
   final String timeString;
   final bool isCompleted;
   final bool isUpNext;
+  final DailyPlanTaskStatus status;
+  final String? goalCategory;
 
   const DailyPlanTask({
     required this.id,
     required this.title,
     required this.note,
     required this.timeString,
-    this.isCompleted = false,
+    bool isCompleted = false,
     this.isUpNext = false,
-  });
+    DailyPlanTaskStatus? status,
+    this.goalCategory,
+  })  : isCompleted = isCompleted || status == DailyPlanTaskStatus.completed,
+        status = status ??
+            (isCompleted
+                ? DailyPlanTaskStatus.completed
+                : DailyPlanTaskStatus.scheduled);
+
+  bool get isMissed => status == DailyPlanTaskStatus.missed;
+  bool get isSkipped => status == DailyPlanTaskStatus.skipped;
+  bool get isRescheduled => status == DailyPlanTaskStatus.rescheduled;
 
   DailyPlanTask copyWith({
+    String? title,
+    String? note,
+    String? timeString,
     bool? isCompleted,
     bool? isUpNext,
+    DailyPlanTaskStatus? status,
+    String? goalCategory,
+    bool clearGoalCategory = false,
   }) {
+    final resolvedStatus = status ??
+        (isCompleted == null
+            ? this.status
+            : (isCompleted
+                ? DailyPlanTaskStatus.completed
+                : (this.status == DailyPlanTaskStatus.completed
+                    ? DailyPlanTaskStatus.scheduled
+                    : this.status)));
+    final resolvedCompleted =
+        status != null ? status == DailyPlanTaskStatus.completed : (isCompleted ?? this.isCompleted);
+
     return DailyPlanTask(
       id: id,
-      title: title,
-      note: note,
-      timeString: timeString,
-      isCompleted: isCompleted ?? this.isCompleted,
+      title: title ?? this.title,
+      note: note ?? this.note,
+      timeString: timeString ?? this.timeString,
+      isCompleted: resolvedCompleted,
       isUpNext: isUpNext ?? this.isUpNext,
+      status: resolvedStatus,
+      goalCategory: clearGoalCategory ? null : (goalCategory ?? this.goalCategory),
     );
   }
 }
@@ -62,8 +105,11 @@ class TodayState {
   final UniversalIntelligenceAnswer? universalAnswer;
   final String? researchError;
   final bool feedbackSubmitted;
+  final String? feedbackError;
   final UserProfileContext? userProfile;
   final String? activeContextTopic;
+  final bool showFullDaySchedule;
+  final DateTime? lastScheduleEvaluatedAt;
 
   const TodayState({
     required this.diurnal,
@@ -76,9 +122,15 @@ class TodayState {
     this.universalAnswer,
     this.researchError,
     this.feedbackSubmitted = false,
+    this.feedbackError,
     this.userProfile,
     this.activeContextTopic,
+    this.showFullDaySchedule = true,
+    this.lastScheduleEvaluatedAt,
   });
+
+  DailyPlanScheduleSummary get scheduleSummary =>
+      DailyPlanScheduler.evaluate(tasks, now: lastScheduleEvaluatedAt);
 
   int get completedTaskCount => tasks.where((t) => t.isCompleted).length;
   int get totalTaskCount => tasks.length;
@@ -97,8 +149,12 @@ class TodayState {
     UniversalIntelligenceAnswer? universalAnswer,
     String? researchError,
     bool? feedbackSubmitted,
+    String? feedbackError,
+    bool clearFeedbackError = false,
     UserProfileContext? userProfile,
     String? activeContextTopic,
+    bool? showFullDaySchedule,
+    DateTime? lastScheduleEvaluatedAt,
     bool clearAnswers = false,
   }) {
     return TodayState(
@@ -112,8 +168,13 @@ class TodayState {
       universalAnswer: clearAnswers ? null : (universalAnswer ?? this.universalAnswer),
       researchError: researchError,
       feedbackSubmitted: feedbackSubmitted ?? this.feedbackSubmitted,
+      feedbackError:
+          clearFeedbackError ? null : (feedbackError ?? this.feedbackError),
       userProfile: userProfile ?? this.userProfile,
       activeContextTopic: activeContextTopic ?? this.activeContextTopic,
+      showFullDaySchedule: showFullDaySchedule ?? this.showFullDaySchedule,
+      lastScheduleEvaluatedAt:
+          lastScheduleEvaluatedAt ?? this.lastScheduleEvaluatedAt,
     );
   }
 }
@@ -123,6 +184,8 @@ class TodayNotifier extends StateNotifier<TodayState> {
   final TaskRepository _taskRepository;
   final StreakEngineService _streakEngineService;
   final UniversalIntelligenceSearchEngine _searchEngine;
+  final FeedbackRepository _feedbackRepository;
+  final DateTime Function() _clock;
   final String? userId;
 
   TodayNotifier({
@@ -131,10 +194,15 @@ class TodayNotifier extends StateNotifier<TodayState> {
     TaskRepository? taskRepository,
     StreakEngineService? streakEngineService,
     UniversalIntelligenceSearchEngine? searchEngine,
+    FeedbackRepository? feedbackRepository,
+    DateTime Function()? clock,
   })  : _profileRepository = profileRepository ?? const SupabaseProfileRepository(),
         _taskRepository = taskRepository ?? const SupabaseTaskRepository(),
         _streakEngineService = streakEngineService ?? const SupabaseStreakEngineService(),
         _searchEngine = searchEngine ?? DefaultUniversalIntelligenceSearchEngine(),
+        _feedbackRepository =
+            feedbackRepository ?? const SupabaseFeedbackRepository(),
+        _clock = clock ?? DateTime.now,
         super(
           TodayState(
             diurnal: DiurnalService.getContext(),
@@ -175,6 +243,11 @@ class TodayNotifier extends StateNotifier<TodayState> {
     ]);
   }
 
+  List<DailyPlanTask> _applySchedule(List<DailyPlanTask> rawTasks, DateTime now) {
+    final summary = DailyPlanScheduler.evaluate(rawTasks, now: now);
+    return summary.views.map((v) => v.task).toList(growable: false);
+  }
+
   Future<void> loadDailyTasks() async {
     if (!mounted) return;
     state = state.copyWith(isTasksLoading: true, clearTasksError: true);
@@ -182,8 +255,10 @@ class TodayNotifier extends StateNotifier<TodayState> {
       final uid = _effectiveUserId;
       final tasks = await _taskRepository.getDailyTasks(userId: uid);
       if (!mounted) return;
+      final now = _clock();
       state = state.copyWith(
-        tasks: tasks,
+        tasks: _applySchedule(tasks, now),
+        lastScheduleEvaluatedAt: now,
         isTasksLoading: false,
         clearTasksError: true,
       );
@@ -244,8 +319,10 @@ class TodayNotifier extends StateNotifier<TodayState> {
         return;
       }
 
+      final now = _clock();
       state = state.copyWith(
-        tasks: created,
+        tasks: _applySchedule(created, now),
+        lastScheduleEvaluatedAt: now,
         isTasksLoading: false,
         clearTasksError: true,
       );
@@ -318,13 +395,123 @@ class TodayNotifier extends StateNotifier<TodayState> {
     return success;
   }
 
+  void toggleFullDaySchedule([bool? showFullDay]) {
+    if (!mounted) return;
+    state = state.copyWith(
+      showFullDaySchedule: showFullDay ?? !state.showFullDaySchedule,
+    );
+  }
+
+  void recalculatePlanNow() {
+    if (!mounted) return;
+    final now = _clock();
+    state = state.copyWith(
+      tasks: _applySchedule(state.tasks, now),
+      lastScheduleEvaluatedAt: now,
+    );
+  }
+
+  Future<bool> skipTask(int index) async {
+    if (!mounted || index < 0 || index >= state.tasks.length) return false;
+    final previousList = List<DailyPlanTask>.from(state.tasks);
+    final updatedList = List<DailyPlanTask>.from(state.tasks);
+    final target = updatedList[index];
+    final skippedTask = target.copyWith(
+      isCompleted: false,
+      isUpNext: false,
+      status: DailyPlanTaskStatus.skipped,
+    );
+    updatedList[index] = skippedTask;
+
+    final now = _clock();
+    final evaluated = _applySchedule(updatedList, now);
+    state = state.copyWith(
+      tasks: evaluated,
+      lastScheduleEvaluatedAt: now,
+      clearTasksError: true,
+    );
+
+    final uid = _effectiveUserId;
+    if (skippedTask.id.isNotEmpty) {
+      final persisted = await _taskRepository.updateTaskSchedule(
+        evaluated[index],
+        userId: uid,
+      );
+      if (!mounted) return persisted;
+      if (!persisted && SupabaseConfig.client?.auth.currentUser != null) {
+        state = state.copyWith(
+          tasks: previousList,
+          tasksError: 'Could not save skipped status. Check your connection and retry.',
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<bool> rescheduleTask(int index, {String? newTimeString}) async {
+    if (!mounted || index < 0 || index >= state.tasks.length) return false;
+    final previousList = List<DailyPlanTask>.from(state.tasks);
+    final updatedList = List<DailyPlanTask>.from(state.tasks);
+    final now = _clock();
+    final chosenSlot =
+        (newTimeString != null && newTimeString.trim().isNotEmpty)
+            ? newTimeString.trim()
+            : DailyPlanScheduler.suggestNextSlot(
+                now: now,
+                existingTasks: previousList,
+              );
+
+    final rescheduledTask = updatedList[index].copyWith(
+      timeString: chosenSlot,
+      isCompleted: false,
+      isUpNext: false,
+      status: DailyPlanTaskStatus.rescheduled,
+    );
+    updatedList[index] = rescheduledTask;
+
+    final evaluated = _applySchedule(updatedList, now);
+    state = state.copyWith(
+      tasks: evaluated,
+      lastScheduleEvaluatedAt: now,
+      clearTasksError: true,
+    );
+
+    final uid = _effectiveUserId;
+    if (rescheduledTask.id.isNotEmpty) {
+      final persisted = await _taskRepository.updateTaskSchedule(
+        evaluated[index],
+        userId: uid,
+      );
+      if (!mounted) return persisted;
+      if (!persisted && SupabaseConfig.client?.auth.currentUser != null) {
+        state = state.copyWith(
+          tasks: previousList,
+          tasksError: 'Could not reschedule task right now. Check your connection and retry.',
+        );
+        return false;
+      }
+    }
+    return true;
+  }
+
   Future<void> toggleTask(int index) async {
     if (!mounted || index < 0 || index >= state.tasks.length) return;
+    final previousList = List<DailyPlanTask>.from(state.tasks);
     final updatedList = List<DailyPlanTask>.from(state.tasks);
     final task = updatedList[index];
     final newStatus = !task.isCompleted;
-    updatedList[index] = task.copyWith(isCompleted: newStatus);
-    state = state.copyWith(tasks: updatedList, clearTasksError: true);
+    updatedList[index] = task.copyWith(
+      isCompleted: newStatus,
+      status: newStatus ? DailyPlanTaskStatus.completed : DailyPlanTaskStatus.scheduled,
+    );
+    final now = _clock();
+    final evaluated = _applySchedule(updatedList, now);
+    state = state.copyWith(
+      tasks: evaluated,
+      lastScheduleEvaluatedAt: now,
+      clearTasksError: true,
+    );
 
     final uid = _effectiveUserId;
     if (task.id.isNotEmpty) {
@@ -335,9 +522,8 @@ class TodayNotifier extends StateNotifier<TodayState> {
       );
       if (!mounted) return;
       if (!persisted && SupabaseConfig.client?.auth.currentUser != null) {
-        updatedList[index] = task;
         state = state.copyWith(
-          tasks: updatedList,
+          tasks: previousList,
           tasksError: 'Could not save task update. Check your connection and retry.',
         );
         return;
@@ -405,7 +591,12 @@ class TodayNotifier extends StateNotifier<TodayState> {
       return false;
     }
     final newTask = created ?? task;
-    state = state.copyWith(tasks: [...state.tasks, newTask], clearTasksError: true);
+    final now = _clock();
+    state = state.copyWith(
+      tasks: _applySchedule([...state.tasks, newTask], now),
+      lastScheduleEvaluatedAt: now,
+      clearTasksError: true,
+    );
     return true;
   }
 
@@ -497,13 +688,53 @@ class TodayNotifier extends StateNotifier<TodayState> {
     state = state.copyWith(clearAnswers: true);
   }
 
-  void submitFeedback(String text) {
-    if (text.trim().isEmpty) return;
-    state = state.copyWith(feedbackSubmitted: true);
+  Future<bool> submitFeedback(
+    String text, {
+    int rating = 1,
+    String category = 'today_banner',
+    String? messageId,
+  }) async {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return false;
+    final uid = _effectiveUserId;
+    if (uid == null || uid.trim().isEmpty) {
+      if (mounted) {
+        state = state.copyWith(
+          feedbackSubmitted: false,
+          feedbackError: 'Sign in required to save feedback to your research queue.',
+        );
+      }
+      return false;
+    }
+    try {
+      await _feedbackRepository.submitFeedback(
+        userId: uid,
+        feedbackText: trimmed,
+        rating: rating,
+        category: category,
+        messageId: messageId,
+      );
+      if (!mounted) return true;
+      state = state.copyWith(
+        feedbackSubmitted: true,
+        clearFeedbackError: true,
+      );
+      return true;
+    } catch (_) {
+      if (!mounted) return false;
+      state = state.copyWith(
+        feedbackSubmitted: false,
+        feedbackError: 'Could not save feedback right now. Please check your connection and try again.',
+      );
+      return false;
+    }
   }
 
   void resetFeedback() {
-    state = state.copyWith(feedbackSubmitted: false);
+    state = state.copyWith(
+      feedbackSubmitted: false,
+      clearFeedbackError: true,
+    );
   }
 }
 
@@ -513,12 +744,14 @@ final todayStateProvider = StateNotifierProvider<TodayNotifier, TodayState>((ref
   final taskRepo = ref.watch(taskRepositoryProvider);
   final streakService = ref.watch(streakEngineServiceProvider);
   final searchEngine = ref.watch(universalIntelligenceSearchEngineProvider);
+  final feedbackRepo = ref.watch(feedbackRepositoryProvider);
   return TodayNotifier(
     userId: user?.id,
     profileRepository: profileRepo,
     taskRepository: taskRepo,
     streakEngineService: streakService,
     searchEngine: searchEngine,
+    feedbackRepository: feedbackRepo,
   );
 });
 

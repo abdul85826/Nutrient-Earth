@@ -145,14 +145,14 @@
         <!-- Field 2: Biological Sex / Gender Selector -->
         <div class="flex flex-col gap-2.5">
           <div class="flex flex-col">
-            <label class="font-headline text-[16px] font-semibold text-on-surface">
+            <span id="biologicalSexLabel" class="font-headline text-[16px] font-semibold text-on-surface">
               Biological sex
-            </label>
+            </span>
             <span class="font-body text-[13px] text-on-surface-variant">
               Used for basal metabolic rate (BMR), hormonal context, and nutrient reference intakes
             </span>
           </div>
-          <div class="grid grid-cols-3 gap-2.5" id="genderGroup" role="radiogroup">
+          <div class="grid grid-cols-3 gap-2.5" id="genderGroup" role="radiogroup" aria-labelledby="biologicalSexLabel">
             <button type="button" class="gender-btn flex flex-col items-center justify-center p-3.5 rounded-2xl bg-surface-container-lowest border border-[#E4E9E2] text-center hover:bg-surface-container-low transition-all active:scale-[0.98] shadow-sm select-none" data-value="female">
               <span class="material-symbols-outlined text-[24px] text-secondary mb-1">female</span>
               <span class="font-headline text-[14px] font-semibold text-on-surface">Female</span>
@@ -420,7 +420,7 @@
           window.FlutterBridge.postMessage(jsonStr);
         }
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage(msg, '*');
+          var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
         }
         console.log('[NEBridge] ' + type, msg);
       },
@@ -435,14 +435,6 @@
     (function () {
       function initScreen() {
         console.log('[Stitch] Screen 09 loaded');
-
-        var backBtn = document.querySelector('header button[aria-label="Go back"]') || document.querySelector('header button');
-        if (backBtn) {
-          backBtn.addEventListener('click', function (e) {
-            e.preventDefault();
-            window.NEBridge.navigate('/onboarding/review-phase1');
-          });
-        }
 
         var continueBtn = document.getElementById('continueBtn') || document.querySelector('button.bg-primary-container');
         if (continueBtn) {

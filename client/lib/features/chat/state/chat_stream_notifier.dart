@@ -376,6 +376,38 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         );
       }
 
+      if (seq != _loadSequence || _isDisposed) return;
+
+      // Ensure user profile, confirmed memory records, and bitemporal facts are hydrated when reopening a thread
+      var activeProfile = state.userProfile;
+      if (activeProfile == null) {
+        try {
+          activeProfile = await _profileRepo.getCurrentUserProfile();
+        } catch (_) {}
+      }
+      final hydrationUid = activeProfile?.userId ??
+          SupabaseConfig.client?.auth.currentUser?.id;
+      var activeRecords = state.confirmedHealthRecords;
+      if (activeRecords.isEmpty && hydrationUid != null && hydrationUid.trim().isNotEmpty) {
+        try {
+          activeRecords = await _memoryService.getHealthRecords(
+            userId: hydrationUid,
+            confirmedOnly: true,
+          );
+        } catch (_) {}
+      }
+      if (_activeBitemporalFacts.isEmpty &&
+          hydrationUid != null &&
+          hydrationUid.trim().isNotEmpty &&
+          hydrationUid != 'default_user') {
+        try {
+          _activeBitemporalFacts = await _effectiveBitemporalMemory.getCurrentActiveFacts(
+            userId: hydrationUid,
+          );
+        } catch (_) {}
+      }
+      if (seq != _loadSequence || _isDisposed) return;
+
       state = state.copyWith(
         activeConversationId: conversationId,
         activeConversationTitle: convMeta?.title ?? state.activeConversationTitle,
@@ -384,6 +416,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         isCategoryManual: convMeta?.isCategoryManual ?? false,
         contextSummary: convMeta?.contextSummary,
         clearSummary: convMeta?.contextSummary == null,
+        userProfile: activeProfile,
+        confirmedHealthRecords: activeRecords,
         messages: restored,
         isLoadingHistory: false,
         clearHistoryError: true,
@@ -1014,10 +1048,19 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       // 4. Central Intelligence Orchestrator (8 Bounded Specialists + Twin Authorities)
       final orchestrator = _orchestrator;
       if (orchestrator != null) {
+        var effectiveProfile = state.userProfile;
+        if (effectiveProfile == null) {
+          try {
+            effectiveProfile = await _profileRepo.getCurrentUserProfile();
+            if (!_isDisposed && effectiveProfile != null) {
+              state = state.copyWith(userProfile: effectiveProfile);
+            }
+          } catch (_) {}
+        }
         final orchestrated = await orchestrator.executeQuery(
           query: trimmed,
-          userId: state.userProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id,
-          userProfile: state.userProfile,
+          userId: effectiveProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id,
+          userProfile: effectiveProfile,
           conversationId: convId,
           memoryContext: _buildBoundedMemoryContextString(),
           conversationHistory: boundedHistory,
@@ -1367,6 +1410,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     }
     for (final rec in state.confirmedHealthRecords.take(8)) {
       parts.add('${rec.recordType.name}: ${rec.entityName} = ${rec.recordValue}');
+    }
+    if (state.contextSummary != null && state.contextSummary!.trim().isNotEmpty) {
+      parts.add('Conversation Summary: ${state.contextSummary!.trim()}');
     }
     if (parts.isEmpty) return null;
     final joined = parts.join('\n');

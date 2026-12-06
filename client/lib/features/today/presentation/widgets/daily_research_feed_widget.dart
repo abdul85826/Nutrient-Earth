@@ -10,9 +10,11 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/domain/research/daily_research_models.dart';
 import '../../../../core/services/research/daily_research_service.dart';
+import '../../state/today_state.dart';
 
 class DailyResearchFeedWidget extends ConsumerStatefulWidget {
   final String userId;
@@ -69,7 +71,14 @@ class _DailyResearchFeedWidgetState extends ConsumerState<DailyResearchFeedWidge
 
   @override
   Widget build(BuildContext context) {
-    final editionAsync = ref.watch(todayResearchEditionProvider(widget.userId));
+    final userProfile = ref.watch(todayNotifierProvider.select((s) => s.userProfile));
+    final editionAsync = ref.watch(
+      todayResearchEditionWithContextProvider((
+        userId: widget.userId,
+        primaryGoals: userProfile?.primaryGoals ?? const [],
+        knownConditions: userProfile?.knownConditions ?? const [],
+      )),
+    );
 
     return editionAsync.when(
       loading: () => const Center(
@@ -423,12 +432,77 @@ class _ArticleCard extends ConsumerWidget {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 10),
+
+                  // Study Limitations & Evidence Scope
+                  Container(
+                    key: Key('research_limitations_${article.id}'),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF9EE),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.info_outline_rounded, size: 14, color: Color(0xFF92400E)),
+                            const SizedBox(width: 6),
+                            Text(
+                              isTamil ? 'ஆய்வின் வரம்புகள்' : 'Study Limitations & Context',
+                              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Color(0xFF92400E)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          article.effectiveStudyLimitations,
+                          style: const TextStyle(fontSize: 11.5, height: 1.35, color: Color(0xFF78350F)),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 12),
 
-                  // Citation Reference
-                  Text(
-                    article.citationReference,
-                    style: const TextStyle(fontSize: 10, fontStyle: FontStyle.italic, color: Color(0xFF6B7E73)),
+                  // Citation Reference (Clickable verified DOI / PMID link)
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () async {
+                      final doi = article.publicationDoi?.trim() ?? '';
+                      Uri? uri = doi.isNotEmpty ? Uri.tryParse('https://doi.org/$doi') : null;
+                      if (uri == null) {
+                        final pmidMatch = RegExp(r'PMID:\s*(\d+)').firstMatch(article.citationReference);
+                        if (pmidMatch != null) {
+                          uri = Uri.tryParse('https://pubmed.ncbi.nlm.nih.gov/${pmidMatch.group(1)}/');
+                        }
+                      }
+                      if (uri != null) {
+                        await launchUrl(uri, mode: LaunchMode.externalApplication);
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4.0),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.open_in_new_rounded, size: 13, color: Color(0xFF166534)),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              article.citationReference,
+                              style: const TextStyle(
+                                fontSize: 10.5,
+                                fontStyle: FontStyle.italic,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF166534),
+                                decoration: TextDecoration.underline,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),

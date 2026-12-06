@@ -113,6 +113,13 @@ class MockTaskRepositoryForE2E implements TaskRepository {
   Future<bool> toggleTaskCompletion(String taskId, bool isCompleted, {String? userId}) async => true;
 
   @override
+  Future<bool> updateTaskSchedule(DailyPlanTask task, {String? userId}) async {
+    final idx = createdTasks.indexWhere((t) => t.id == task.id);
+    if (idx != -1) createdTasks[idx] = task;
+    return true;
+  }
+
+  @override
   Future<bool> deleteTask(String taskId, {String? userId}) async {
     createdTasks.removeWhere((t) => t.id == taskId);
     return true;

@@ -7,7 +7,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../features/chat/state/chat_stream_notifier.dart';
+import '../../features/living_avatar/application/controllers/living_avatar_controller.dart';
 import '../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../features/onboarding/state/onboarding_journey_state.dart';
 import '../../features/today/state/today_state.dart';
@@ -37,6 +40,12 @@ class SessionCleanupService {
       final cleanId = userId.trim();
       SupabaseProfileRepository.clearMemoryCacheForUser(cleanId);
       await profileRepository.clearCacheForUser(cleanId);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.remove('ne_daily_tasks_cache_$cleanId');
+        await prefs.remove('ne_streak_cache_$cleanId');
+        await prefs.remove('ne_health_memory_$cleanId');
+      } catch (_) {}
     }
 
     await storageService.clearStagedOnboarding();
@@ -103,6 +112,8 @@ class SessionCleanupService {
         startupNotifier.resetNavigation();
         container.invalidate(currentProfileProvider);
         container.invalidate(todayStateProvider);
+        container.invalidate(chatStreamProvider);
+        container.invalidate(livingAvatarControllerProvider);
       },
     );
 

@@ -1,23 +1,33 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/learn_repository.dart';
 
 class LearnDetailModal extends StatelessWidget {
   final LearnItem item;
+  final VoidCallback? onAskAiTap;
 
   const LearnDetailModal({
     super.key,
     required this.item,
+    this.onAskAiTap,
   });
 
-  static Future<void> show(BuildContext context, LearnItem item) {
+  static Future<void> show(
+    BuildContext context,
+    LearnItem item, {
+    VoidCallback? onAskAiTap,
+  }) {
     return showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => LearnDetailModal(item: item),
+      builder: (context) => LearnDetailModal(
+        item: item,
+        onAskAiTap: onAskAiTap,
+      ),
     );
   }
 
@@ -26,6 +36,9 @@ class LearnDetailModal extends StatelessWidget {
     final isVideo = item.type == LearnContentType.video;
 
     return Container(
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.of(context).size.height * 0.88,
+      ),
       decoration: const BoxDecoration(
         color: NETokens.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -163,12 +176,14 @@ class LearnDetailModal extends StatelessWidget {
                       children: [
                         const Icon(Icons.verified_outlined, size: 14, color: NETokens.emerald),
                         const SizedBox(width: 6),
-                        Text(
-                          item.sourceName,
-                          style: GoogleFonts.manrope(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                            color: NETokens.textSecondary,
+                        Expanded(
+                          child: Text(
+                            item.provenanceLabel,
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: NETokens.textSecondary,
+                            ),
                           ),
                         ),
                       ],
@@ -234,9 +249,126 @@ class LearnDetailModal extends StatelessWidget {
                           ),
                         ),
                     ],
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 16),
+
+                    // Study Limitations & Evidence Scope
+                    Container(
+                      key: const Key('learn_detail_limitations_box'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF9EE),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFDE68A)),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.info_outline_rounded,
+                                size: 15,
+                                color: Color(0xFF92400E),
+                              ),
+                              const SizedBox(width: 6),
+                              Text(
+                                'STUDY LIMITATIONS & CONTEXT',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: const Color(0xFF92400E),
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            item.effectiveStudyLimitations,
+                            style: GoogleFonts.manrope(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                              color: const Color(0xFF78350F),
+                              height: 1.38,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
                   ],
                 ),
+              ),
+            ),
+
+            // Pinned Action Buttons (always visible on compact viewports)
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 16),
+              decoration: const BoxDecoration(
+                color: NETokens.background,
+                border: Border(
+                  top: BorderSide(color: NETokens.borderDefault, width: 0.75),
+                ),
+              ),
+              child: Row(
+                children: [
+                  if (item.externalSourceUri != null)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        key: const Key('learn_detail_open_source_btn'),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: NETokens.primary,
+                          side: const BorderSide(color: NETokens.borderDefault),
+                          backgroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 16),
+                        label: Text(
+                          'Read Verified Study',
+                          style: GoogleFonts.manrope(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        onPressed: () async {
+                          final uri = item.externalSourceUri;
+                          if (uri == null) return;
+                          await launchUrl(uri, mode: LaunchMode.externalApplication);
+                        },
+                      ),
+                    ),
+                  if (item.externalSourceUri != null && onAskAiTap != null)
+                    const SizedBox(width: 10),
+                  if (onAskAiTap != null)
+                    Expanded(
+                      child: FilledButton.icon(
+                        key: const Key('learn_detail_ask_ai_btn'),
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF0B2B26),
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 10),
+                        ),
+                        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
+                        label: Text(
+                          'Explore with AI',
+                          style: GoogleFonts.manrope(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        onPressed: () {
+                          Navigator.of(context).pop();
+                          onAskAiTap!();
+                        },
+                      ),
+                    ),
+                ],
               ),
             ),
           ],

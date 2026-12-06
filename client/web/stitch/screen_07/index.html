@@ -1100,14 +1100,15 @@
       if (backBtn) {
         backBtn.addEventListener('click', (e) => {
           e.preventDefault();
-          window.NEBridge.navigate('/onboarding/daily-impact');
+          window.NEBridge.send('GO_BACK');
         });
       }
 
       if (skipBtn) {
         skipBtn.addEventListener('click', (e) => {
           e.preventDefault();
-          window.NEBridge.navigate('/onboarding/review-phase1');
+          const returnTo = new URLSearchParams(window.location.search).get('returnTo');
+          window.NEBridge.navigate(returnTo || '/onboarding/review-phase1');
         });
       }
 
@@ -1127,6 +1128,10 @@
           if (customIntolerances) intolerances.push(customIntolerances);
           if (customAvoid) foodsToAvoid.push(customAvoid);
 
+          const activeAllergyStateBtn = document.querySelector('.allergy-state-btn.bg-\\[\\#00251D\\]');
+          const allergyState = activeAllergyStateBtn ? activeAllergyStateBtn.getAttribute('data-target') : 'no';
+          const strictlyNoAllergies = allergyState === 'no' && allergens.length === 0;
+
           saveState();
 
           const urlParams = new URLSearchParams(window.location.search);
@@ -1138,6 +1143,7 @@
             pattern: diet,
             dietPattern: diet,
             customDietaryPattern: customDiet,
+            strictlyNoRestrictions: strictlyNoAllergies,
             allergens: allergens,
             customAllergen: customAllergens,
             foodIntolerances: intolerances,
@@ -1164,7 +1170,7 @@
           window.FlutterBridge.postMessage(jsonStr);
         }
         if (window.parent && window.parent !== window) {
-          window.parent.postMessage(msg, '*');
+          var targetOrigin = (window.location.origin && window.location.origin !== 'null') ? window.location.origin : window.location.href; window.parent.postMessage(msg, targetOrigin);
         }
         console.log('[NEBridge] ' + type, msg);
       },
