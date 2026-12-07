@@ -185,13 +185,14 @@
 </div>
 <!-- Age Confirmation Requirement Row (WCAG 2.2 AA compliant with 48px touch target) -->
 <div class="pt-1">
-<label class="flex items-center gap-3 p-2.5 rounded-xl border border-border-hairline bg-surface-linen/40 hover:bg-surface-linen/70 cursor-pointer select-none transition-colors" for="age-checkbox">
+<label class="flex items-center gap-3 p-2.5 rounded-xl border border-border-hairline bg-surface-linen/40 hover:bg-surface-linen/70 cursor-pointer select-none transition-colors" for="age-checkbox" id="age-checkbox-card">
 <input class="w-5 h-5 rounded border-border-subtle text-botanical-deep focus:ring-botanical-deep focus:ring-offset-0 cursor-pointer shrink-0" id="age-checkbox" aria-label="I confirm I am at least 18 years old" title="I confirm I am at least 18 years old" onchange="handleAgeToggle(this)" type="checkbox">
 <div class="flex flex-col">
 <span class="text-[16px] font-semibold text-forest-dark leading-snug">I confirm that I am 18 or older.</span>
 <span class="text-[13px] font-label text-forest-muted mt-0.5" id="age-helper-text">Required to activate account creation</span>
 </div>
 </label>
+<p class="hidden text-xs text-[#BA1A1A] font-medium mt-1.5 px-1" id="age-error-msg" role="alert"></p>
 </div>
 </div>
 <!-- Inline Email Entry Field (Reveals gracefully on click) -->
@@ -342,12 +343,43 @@
     }, 300);
   }
 
+  function requireAgeConfirmation() {
+    const checkbox = document.getElementById('age-checkbox');
+    const card = document.getElementById('age-checkbox-card');
+    const ageErr = document.getElementById('age-error-msg');
+    if (checkbox && checkbox.checked) {
+      return true;
+    }
+    const msg = 'Please confirm you are 18 or older to continue.';
+    if (card) {
+      card.classList.remove('border-border-hairline');
+      card.classList.add('border-[#BA1A1A]', 'bg-[#FFF8F7]');
+    }
+    if (ageErr) {
+      ageErr.textContent = msg;
+      ageErr.classList.remove('hidden');
+    }
+    showToast(msg);
+    if (checkbox) checkbox.focus();
+    return false;
+  }
+
   function handleAgeToggle(checkbox) {
     const googleBtn = document.getElementById('btn-google-auth');
     const submitBtn = document.getElementById('submit-email-btn');
     const helper = document.getElementById('age-helper-text');
+    const card = document.getElementById('age-checkbox-card');
+    const ageErr = document.getElementById('age-error-msg');
 
     if (checkbox.checked) {
+      if (card) {
+        card.classList.remove('border-[#BA1A1A]', 'bg-[#FFF8F7]');
+        card.classList.add('border-border-hairline');
+      }
+      if (ageErr) {
+        ageErr.classList.add('hidden');
+        ageErr.textContent = '';
+      }
       if (googleBtn) {
         googleBtn.removeAttribute('disabled');
         googleBtn.classList.remove('opacity-50', 'cursor-not-allowed');
@@ -359,22 +391,14 @@
       }
       if (helper) {
         helper.textContent = 'Age verified (18+ confirmed)';
-        helper.classList.remove('text-forest-muted');
+        helper.classList.remove('text-forest-muted', 'text-[#BA1A1A]');
         helper.classList.add('text-botanical-deep', 'font-medium');
       }
       showToast('Age confirmed. You can now proceed.');
     } else {
-      if (googleBtn) {
-        googleBtn.setAttribute('disabled', 'true');
-        googleBtn.classList.add('opacity-50', 'cursor-not-allowed');
-        googleBtn.classList.remove('hover:bg-[#FAFCF8]', 'active:scale-[0.99]');
-      }
-      if (submitBtn) {
-        submitBtn.setAttribute('disabled', 'true');
-        submitBtn.classList.add('opacity-50', 'cursor-not-allowed');
-      }
       if (helper) {
-        helper.textContent = 'Required to activate account creation';
+        const isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+        helper.textContent = isSignInMode ? 'Confirm 18+ requirement to continue sign in' : 'Required to activate account creation';
         helper.classList.remove('text-botanical-deep', 'font-medium');
         helper.classList.add('text-forest-muted');
       }
@@ -407,10 +431,8 @@
   }
 
   function handleGoogleAuth() {
-    const checkbox = document.getElementById('age-checkbox');
-    if (!checkbox || !checkbox.checked) {
-      checkbox.checked = true;
-      handleAgeToggle(checkbox);
+    if (!requireAgeConfirmation()) {
+      return;
     }
     showToast('Connecting with Google...');
     if (window.NEBridge && typeof window.NEBridge.send === 'function') {
@@ -672,7 +694,8 @@
       var submitEmailBtn = document.getElementById('submit-email-btn');
       if (submitEmailBtn) submitEmailBtn.disabled = false;
       var label = document.getElementById('submit-email-label');
-      if (label) label.textContent = 'Continue with email';
+      var isSignInSentMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+      if (label) label.textContent = isSignInSentMode ? 'Sign in with email' : 'Continue with email';
       hideTurnstileError();
       showToast('Verification code & magic link sent!');
       return;
@@ -727,10 +750,8 @@
       submitEmailBtn.addEventListener('click', function(e) {
         e.preventDefault();
 
-        var checkbox = document.getElementById('age-checkbox');
-        if (checkbox && !checkbox.checked) {
-          checkbox.checked = true;
-          handleAgeToggle(checkbox);
+        if (!requireAgeConfirmation()) {
+          return;
         }
 
         var emailInput = document.getElementById('email-field');

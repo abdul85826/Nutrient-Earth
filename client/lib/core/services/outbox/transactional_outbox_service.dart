@@ -91,7 +91,7 @@ class DefaultTransactionalOutboxService implements TransactionalOutboxService {
     return _outbox
         .where((e) =>
             (e.status == OutboxJobStatus.pending || e.status == OutboxJobStatus.failed) &&
-            e.nextRetryAt.isBefore(now))
+            !e.nextRetryAt.isAfter(now))
         .toList();
   }
 

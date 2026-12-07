@@ -51,8 +51,9 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
 
   @visibleForTesting
   static String previousRouteForScreen(int screenIndex, {String? returnTo}) {
-    if (returnTo != null && returnTo.isNotEmpty) {
-      return returnTo;
+    final safeReturnTo = AuthDestinationResolver.sanitizeReturnTo(returnTo);
+    if (safeReturnTo != null) {
+      return safeReturnTo;
     }
     switch (screenIndex) {
       case 2:
@@ -211,8 +212,9 @@ class _StitchScreenHostWidgetState
       return;
     }
     if (widget.screenIndex == 3) {
-      if (widget.returnTo != null && widget.returnTo!.isNotEmpty) {
-        context.go(widget.returnTo!);
+      final safeReturnTo = AuthDestinationResolver.sanitizeReturnTo(widget.returnTo);
+      if (safeReturnTo != null) {
+        context.go(safeReturnTo);
         return;
       }
       String? mode;
@@ -679,9 +681,8 @@ class _StitchScreenHostWidgetState
       }
     }
 
-    final next = (widget.returnTo != null && widget.returnTo!.isNotEmpty)
-        ? widget.returnTo!
-        : defaultNextRoute;
+    final safeReturnTo = AuthDestinationResolver.sanitizeReturnTo(widget.returnTo);
+    final next = safeReturnTo ?? defaultNextRoute;
     if (mounted) context.go(next);
   }
 
@@ -730,11 +731,35 @@ class _StitchScreenHostWidgetState
               route = '/onboarding/completion';
             }
           }
+          if (widget.screenIndex == 3 && route.startsWith('/auth')) {
+            final targetUri = Uri.tryParse(route);
+            final targetMode = targetUri?.queryParameters['mode'] ?? 'signup';
+            final safeReturnTo =
+                AuthDestinationResolver.sanitizeReturnTo(widget.returnTo);
+            if (targetMode == 'signup') {
+              final onboardingDone =
+                  ref.read(onboardingJourneyProvider).onboardingFinished ||
+                      ref.read(onboardingStorageServiceProvider).isOnboardingCompleted;
+              if (!onboardingDone) {
+                // New account creation follows the onboarding-first path rather than bouncing back to /welcome.
+                route = '/onboarding/health-goals';
+              } else if (safeReturnTo != null &&
+                  !(targetUri?.queryParameters.containsKey('returnTo') ?? false)) {
+                route = '/auth?mode=signup&returnTo=${Uri.encodeComponent(safeReturnTo)}';
+              }
+            } else if (targetMode == 'signin' &&
+                safeReturnTo != null &&
+                !(targetUri?.queryParameters.containsKey('returnTo') ?? false)) {
+              route = '/auth?mode=signin&returnTo=${Uri.encodeComponent(safeReturnTo)}';
+            }
+          }
           if (widget.screenIndex >= 4 &&
               widget.screenIndex <= 17 &&
               route == '/today') {
-            if (widget.returnTo != null && widget.returnTo!.isNotEmpty) {
-              route = widget.returnTo!;
+            final safeReturnTo =
+                AuthDestinationResolver.sanitizeReturnTo(widget.returnTo);
+            if (safeReturnTo != null) {
+              route = safeReturnTo;
             } else {
               final authService = ref.read(authServiceProvider);
               final user = authService.currentUser;

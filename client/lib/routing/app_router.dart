@@ -49,46 +49,8 @@ Listenable? _buildAuthRefreshListenable() {
 /// Explicitly validates `returnTo` query parameters so only safe, internal,
 /// non-looping application paths are honored after authentication.
 @visibleForTesting
-String? sanitizeInternalReturnTo(String? rawReturnTo) {
-  if (rawReturnTo == null || rawReturnTo.trim().isEmpty) return null;
-  String decoded;
-  try {
-    decoded = Uri.decodeComponent(rawReturnTo.trim());
-  } catch (_) {
-    return null;
-  }
-  if (!decoded.startsWith('/') || decoded.startsWith('//') || decoded.contains('://')) {
-    return null;
-  }
-  final parsed = Uri.tryParse(decoded);
-  if (parsed == null || parsed.hasScheme || parsed.hasAuthority) {
-    return null;
-  }
-  final path = parsed.path;
-  if (path.isEmpty ||
-      path == '/' ||
-      path == '/splash' ||
-      path.startsWith('/auth') ||
-      path.startsWith('/welcome') ||
-      path.startsWith('/onboarding/completion')) {
-    return null;
-  }
-  const allowedPrefixes = {
-    '/today',
-    '/profile',
-    '/workspace',
-    '/chat',
-    '/onboarding',
-    '/processing-view',
-    '/answer-experience',
-    '/explore',
-    '/research',
-  };
-  final isAllowed = allowedPrefixes.any(
-    (prefix) => path == prefix || path.startsWith('$prefix/'),
-  );
-  return isAllowed ? decoded : null;
-}
+String? sanitizeInternalReturnTo(String? rawReturnTo) =>
+    AuthDestinationResolver.sanitizeReturnTo(rawReturnTo);
 
 /// Route redirect guard for App Router
 String? appRouterRedirect(
@@ -275,7 +237,7 @@ GoRouter createAppRouter({
         builder: (context, state) => StitchScreenHostWidget(
           key: ValueKey('stitch_auth_${state.uri.queryParameters['mode'] ?? 'signup'}'),
           screenIndex: 3,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
           authMode: state.uri.queryParameters['mode'],
         ),
       ),
@@ -284,7 +246,7 @@ GoRouter createAppRouter({
         builder: (context, state) => StitchScreenHostWidget(
           key: ValueKey('stitch_verify_${state.uri.queryParameters['mode'] ?? 'signup'}'),
           screenIndex: 3,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
           authMode: state.uri.queryParameters['mode'],
         ),
       ),
@@ -294,7 +256,7 @@ GoRouter createAppRouter({
           code: state.uri.queryParameters['code'],
           error: state.uri.queryParameters['error'],
           errorDescription: state.uri.queryParameters['error_description'],
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
@@ -303,7 +265,7 @@ GoRouter createAppRouter({
           code: state.uri.queryParameters['code'],
           error: state.uri.queryParameters['error'],
           errorDescription: state.uri.queryParameters['error_description'],
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -312,14 +274,14 @@ GoRouter createAppRouter({
         path: '/onboarding/health-goals',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 4,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/goals',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 4,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
@@ -332,14 +294,14 @@ GoRouter createAppRouter({
         path: '/onboarding/practical-difficulties',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 5,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/difficulties',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 5,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -348,14 +310,14 @@ GoRouter createAppRouter({
         path: '/onboarding/daily-impact',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 6,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/impact',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 6,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -364,7 +326,7 @@ GoRouter createAppRouter({
         path: '/onboarding/food-choices',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 7,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -373,7 +335,7 @@ GoRouter createAppRouter({
         path: '/onboarding/review-phase1',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 8,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -382,7 +344,7 @@ GoRouter createAppRouter({
         path: '/onboarding/personal-details',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 9,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -391,14 +353,14 @@ GoRouter createAppRouter({
         path: '/onboarding/body-measurements',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 10,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/measurements',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 10,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -407,14 +369,14 @@ GoRouter createAppRouter({
         path: '/onboarding/health-concerns',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 11,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/concerns',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 11,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -423,14 +385,14 @@ GoRouter createAppRouter({
         path: '/onboarding/food-restrictions',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 12,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/restrictions',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 12,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -439,7 +401,7 @@ GoRouter createAppRouter({
         path: '/onboarding/eating-routine',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 13,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -448,14 +410,14 @@ GoRouter createAppRouter({
         path: '/onboarding/daily-activity',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 14,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/activity',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 14,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -464,14 +426,14 @@ GoRouter createAppRouter({
         path: '/onboarding/sleep-patterns',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 15,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/sleep',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 15,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -480,14 +442,14 @@ GoRouter createAppRouter({
         path: '/onboarding/knowledge-level',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 16,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
       GoRoute(
         path: '/onboarding/knowledge',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 16,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 
@@ -496,7 +458,7 @@ GoRouter createAppRouter({
         path: '/onboarding/completion',
         builder: (context, state) => StitchScreenHostWidget(
           screenIndex: 17,
-          returnTo: state.uri.queryParameters['returnTo'],
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
         ),
       ),
 

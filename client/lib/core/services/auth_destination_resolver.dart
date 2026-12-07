@@ -15,18 +15,62 @@ import 'profile_repository.dart';
 class AuthDestinationResolver {
   const AuthDestinationResolver._();
 
+  static const Set<String> _allowedReturnPrefixes = {
+    '/today',
+    '/profile',
+    '/workspace',
+    '/chat',
+    '/onboarding',
+    '/processing-view',
+    '/answer-experience',
+    '/explore',
+    '/research',
+  };
+
+  /// Validates and normalizes `returnTo` so only internal, non-looping
+  /// application routes are accepted across auth and onboarding flows.
+  static String? sanitizeReturnTo(String? rawReturnTo) {
+    if (rawReturnTo == null || rawReturnTo.trim().isEmpty) return null;
+    final String decoded;
+    try {
+      decoded = Uri.decodeComponent(rawReturnTo.trim());
+    } catch (_) {
+      return null;
+    }
+    if (!decoded.startsWith('/') ||
+        decoded.startsWith('//') ||
+        decoded.contains('://')) {
+      return null;
+    }
+    final parsed = Uri.tryParse(decoded);
+    if (parsed == null || parsed.hasScheme || parsed.hasAuthority) {
+      return null;
+    }
+    final path = parsed.path;
+    if (path.isEmpty ||
+        path == '/' ||
+        path == '/splash' ||
+        path.startsWith('/auth') ||
+        path.startsWith('/welcome') ||
+        path.startsWith('/onboarding/completion')) {
+      return null;
+    }
+    final isAllowed = _allowedReturnPrefixes.any(
+      (prefix) => path == prefix || path.startsWith('$prefix/'),
+    );
+    return isAllowed ? decoded : null;
+  }
+
   /// Resolves the canonical destination route for an authenticated user.
   static Future<String> resolveDestination({
     required ProfileRepository profileRepository,
     required String userId,
     String? returnTo,
   }) async {
-    // 1. Honor valid, safe returnTo parameters if specified (e.g. deep-linking to /today or specific screen)
-    if (returnTo != null && returnTo.isNotEmpty) {
-      final decoded = Uri.decodeComponent(returnTo);
-      if (!decoded.startsWith('/auth') && !decoded.startsWith('/welcome')) {
-        return decoded;
-      }
+    // 1. Honor valid, safe internal returnTo parameters if specified.
+    final safeReturnTo = sanitizeReturnTo(returnTo);
+    if (safeReturnTo != null) {
+      return safeReturnTo;
     }
 
     // 2. Query persisted profile context (Supabase remote first, local cache fallback)

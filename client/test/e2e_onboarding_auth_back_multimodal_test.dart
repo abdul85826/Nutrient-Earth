@@ -303,6 +303,13 @@ void main() {
         StitchScreenHostWidget.previousRouteForScreen(3, returnTo: '/profile'),
         '/profile',
       );
+      expect(
+        StitchScreenHostWidget.previousRouteForScreen(
+          3,
+          returnTo: 'https://evil.example/steal',
+        ),
+        '/',
+      );
       expect(StitchScreenHostWidget.previousRouteForScreen(4), '/welcome');
       expect(StitchScreenHostWidget.previousRouteForScreen(5), '/onboarding/health-goals');
       expect(StitchScreenHostWidget.previousRouteForScreen(8), '/onboarding/food-choices');

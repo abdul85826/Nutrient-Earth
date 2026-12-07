@@ -604,6 +604,11 @@ void main() {
       expect(s03, contains('support@nutrientearth.win'));
       expect(s03, contains('Welcome back to Nutrient Earth.'));
       expect(s03, contains('applyAuthModeUi'));
+      expect(s03, contains('requireAgeConfirmation'));
+      expect(s03, contains('Please confirm you are 18 or older to continue.'));
+      expect(s03, isNot(contains('checkbox.checked = true')));
+      final w03 = File('web/stitch/screen_03/index.html').readAsStringSync();
+      expect(w03, equals(s03));
 
       final s06 = File('assets/stitch/screen_06/index.html').readAsStringSync();
       expect(s06, contains('id="impact-cards-container"'));

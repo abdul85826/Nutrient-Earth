@@ -177,6 +177,17 @@ void main() {
         returnTo: '/welcome',
       );
       expect(destinationWelcome, equals('/today'));
+
+      final destinationExternal = await AuthDestinationResolver.resolveDestination(
+        profileRepository: mockRepo,
+        userId: 'usr_returning_user',
+        returnTo: 'https://evil.example/steal',
+      );
+      expect(destinationExternal, equals('/today'));
+      expect(
+        AuthDestinationResolver.sanitizeReturnTo('//evil.example/steal'),
+        isNull,
+      );
     });
 
     test('gracefully recovers from repository error by falling back to /onboarding/health-goals', () async {
