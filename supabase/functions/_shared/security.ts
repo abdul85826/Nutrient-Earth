@@ -153,3 +153,77 @@ export function rateLimitExceededResponse(
     },
   );
 }
+
+export async function readBoundedJsonBody<T extends Record<string, unknown>>(
+  req: Request,
+  maxBytes: number,
+  headers: Record<string, string>,
+  correlationId: string,
+): Promise<{ data?: T; errorResponse?: Response }> {
+  const declaredLenHeader = req.headers.get('content-length');
+  if (declaredLenHeader) {
+    const declaredLen = Number(declaredLenHeader);
+    if (Number.isFinite(declaredLen) && declaredLen > maxBytes) {
+      return {
+        errorResponse: new Response(
+          JSON.stringify({
+            error: 'Payload Too Large: Request body exceeds permitted limit.',
+            code: 'PAYLOAD_TOO_LARGE',
+            correlationId,
+          }),
+          { status: 413, headers: { ...headers, 'Content-Type': 'application/json' } },
+        ),
+      };
+    }
+  }
+
+  let rawText = '';
+  try {
+    rawText = await req.text();
+  } catch {
+    return {
+      errorResponse: new Response(
+        JSON.stringify({ error: 'Bad Request: Unable to read request body.', correlationId }),
+        { status: 400, headers: { ...headers, 'Content-Type': 'application/json' } },
+      ),
+    };
+  }
+
+  const actualBytes = new TextEncoder().encode(rawText).byteLength;
+  if (actualBytes > maxBytes) {
+    return {
+      errorResponse: new Response(
+        JSON.stringify({
+          error: 'Payload Too Large: Request body exceeds permitted limit.',
+          code: 'PAYLOAD_TOO_LARGE',
+          correlationId,
+        }),
+        { status: 413, headers: { ...headers, 'Content-Type': 'application/json' } },
+      ),
+    };
+  }
+
+  if (!rawText.trim()) {
+    return { data: {} as T };
+  }
+
+  try {
+    const parsed = JSON.parse(rawText);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {
+        errorResponse: new Response(
+          JSON.stringify({ error: 'Bad Request: JSON object body required.', correlationId }),
+          { status: 400, headers: { ...headers, 'Content-Type': 'application/json' } },
+        ),
+      };
+    }
+    return { data: parsed as T };
+  } catch {
+    return {
+      errorResponse: new Response(
+        JSON.stringify({ error: 'Bad Request: Invalid JSON syntax.', correlationId }),
+        { status: 400, headers: { ...headers, 'Content-Type': 'application/json' } },
+      ),
+    };
+  }
+}

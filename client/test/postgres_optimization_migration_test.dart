@@ -141,6 +141,22 @@ void main() {
       expect(advisorSql, contains('ON public.recommendation_dependencies'));
       expect(advisorSql, contains('ON public.research_questions'));
       expect(advisorSql, contains('REVOKE ALL ON FUNCTION public.trg_mark_memory_dependencies_stale() FROM PUBLIC, anon, authenticated;'));
+
+      final rpcPrivFile = _resolveRepoFile(
+        'supabase/migrations/20261207025445_rpc_least_privilege_and_invoker.sql',
+      );
+      expect(rpcPrivFile.existsSync(), isTrue);
+      final rpcPrivSql = rpcPrivFile.readAsStringSync();
+      expect(rpcPrivSql, contains('SECURITY INVOKER'));
+      expect(rpcPrivSql, contains('WHERE user_id = v_user_id'));
+      expect(
+        rpcPrivSql,
+        contains('REVOKE EXECUTE ON FUNCTION public.record_provenance_anchor_result(pg_catalog.uuid, pg_catalog.text, pg_catalog.text, pg_catalog.text, pg_catalog.int8, pg_catalog.text) FROM PUBLIC, anon, authenticated;'),
+      );
+      expect(
+        rpcPrivSql,
+        contains('GRANT EXECUTE ON FUNCTION public.record_provenance_anchor_result(pg_catalog.uuid, pg_catalog.text, pg_catalog.text, pg_catalog.text, pg_catalog.int8, pg_catalog.text) TO service_role;'),
+      );
     });
 
     test('All indexes in 20261203000002 use IF NOT EXISTS or DROP IF EXISTS', () {

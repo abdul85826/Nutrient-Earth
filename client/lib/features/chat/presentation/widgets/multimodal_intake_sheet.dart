@@ -67,7 +67,9 @@ class _MultimodalIntakeSheet extends StatefulWidget {
 }
 
 class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
-  static const int _maxUploadBytes = 20 * 1024 * 1024; // 20 MB upload ceiling
+  static const int _maxUploadBytes = 15 * 1024 * 1024; // Aligned with 15 MiB health-reports storage limit
+  static const int _maxImageBytes = 10 * 1024 * 1024;
+  static const int _maxPdfBytes = 12 * 1024 * 1024;
 
   final TextEditingController _promptController = TextEditingController();
   final ImagePicker _imagePicker = ImagePicker();
@@ -129,10 +131,10 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
         });
         return;
       }
-      if (bytes.length > _maxUploadBytes) {
+      if (bytes.length > _maxImageBytes) {
         setState(() {
           _isPicking = false;
-          _validationError = 'Captured image exceeds the 20 MB upload limit.';
+          _validationError = 'Captured image exceeds the 10 MB image upload limit.';
         });
         return;
       }
@@ -319,7 +321,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
       if (bytes.length > _maxUploadBytes) {
         setState(() {
           _isPicking = false;
-          _validationError = 'Selected file "$name" exceeds the 20 MB upload limit.';
+          _validationError = 'Selected file "$name" exceeds the 15 MB upload limit.';
         });
         return;
       }
@@ -328,24 +330,43 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
       UserInputType inputType;
       InputSourceType sourceType;
       String mime;
-      String? error;
 
       if (ext == 'jpg' || ext == 'jpeg' || ext == 'png' || ext == 'webp') {
+        if (bytes.length > _maxImageBytes) {
+          setState(() {
+            _isPicking = false;
+            _validationError = 'Selected image "$name" exceeds the 10 MB image upload limit.';
+          });
+          return;
+        }
         inputType = UserInputType.image;
         sourceType = InputSourceType.galleryUpload;
         mime = ext == 'png' ? 'image/png' : (ext == 'webp' ? 'image/webp' : 'image/jpeg');
         quality = await ImageQualityService.assessDecodedImageQuality(bytes);
       } else if (ext == 'pdf') {
+        if (bytes.length > _maxPdfBytes) {
+          setState(() {
+            _isPicking = false;
+            _validationError = 'Selected PDF "$name" exceeds the 12 MB document upload limit.';
+          });
+          return;
+        }
         inputType = UserInputType.documentPdf;
         sourceType = InputSourceType.filePicker;
         mime = 'application/pdf';
       } else if (ext == 'mp4' || ext == 'webm') {
         final videoCheck = VideoUploadIngestionService.validateVideoPayload(bytes);
         if (!videoCheck.isValid) {
-          inputType = ext == 'webm' ? UserInputType.audio : UserInputType.videoUpload;
+          if (ext == 'mp4') {
+            setState(() {
+              _isPicking = false;
+              _validationError = videoCheck.errorMessage ?? 'Unsupported MP4 video payload.';
+            });
+            return;
+          }
+          inputType = UserInputType.audio;
           sourceType = InputSourceType.filePicker;
-          mime = ext == 'webm' ? 'audio/webm' : 'video/mp4';
-          if (ext == 'mp4') error = videoCheck.errorMessage;
+          mime = 'audio/webm';
         } else {
           inputType = UserInputType.videoUpload;
           sourceType = InputSourceType.filePicker;
@@ -365,7 +386,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
         _detectedType = inputType;
         _sourceType = sourceType;
         _imageQuality = quality;
-        _validationError = error;
+        _validationError = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -377,6 +398,9 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
   }
 
   void _submit() {
+    if (_validationError != null && _bytes != null) {
+      return;
+    }
     final text = _promptController.text.trim();
     if (_bytes == null && text.isEmpty) {
       setState(() {

@@ -21,6 +21,7 @@ import {
   extractClientIp,
   forbiddenOriginResponse,
   rateLimitExceededResponse,
+  readBoundedJsonBody,
 } from '../_shared/security.ts';
 
 // Singleton adapter instances maintaining warm circuit breaker & connection pool
@@ -100,8 +101,17 @@ serve(async (req: Request) => {
       return rateLimitExceededResponse(corsHeaders, userLimit.retryAfterSeconds, correlationId);
     }
 
-    // 3. Parse and Validate Request Payload
-    const body = (await req.json()) as SynthesizerRequest;
+    // 3. Parse and Validate Bounded Request Payload (max 25 MB JSON payload)
+    const parsedBody = await readBoundedJsonBody<SynthesizerRequest & Record<string, unknown>>(
+      req,
+      25 * 1024 * 1024,
+      corsHeaders,
+      correlationId,
+    );
+    if (parsedBody.errorResponse) {
+      return parsedBody.errorResponse;
+    }
+    const body = parsedBody.data as SynthesizerRequest;
     const hasUploadedMedia = Boolean(body?.image || body?.audio || body?.document || body?.video);
     const rawQuery = typeof body?.query === 'string' ? body.query.trim() : '';
 

@@ -277,9 +277,17 @@ void main() {
         final code = File(fnPath).readAsStringSync();
         expect(code, contains('buildStrictCorsHeaders'));
         expect(code, contains('checkSlidingRateLimit'));
+        expect(code, contains('readBoundedJsonBody'));
         expect(code, isNot(contains("origin || '*'")));
         expect(code, isNot(contains(".endsWith('.vercel.app')")));
       }
+
+      expect(sharedSec, contains('PAYLOAD_TOO_LARGE'));
+
+      final intakeCode = File('lib/features/chat/presentation/widgets/multimodal_intake_sheet.dart').readAsStringSync();
+      expect(intakeCode, contains('15 * 1024 * 1024'));
+      expect(intakeCode, contains('10 * 1024 * 1024'));
+      expect(intakeCode, contains('12 * 1024 * 1024'));
 
       final synthCode = File('../supabase/functions/research-synthesizer/index.ts').readAsStringSync();
       expect(synthCode, isNot(contains('let authenticatedUserId: string | null = null')));

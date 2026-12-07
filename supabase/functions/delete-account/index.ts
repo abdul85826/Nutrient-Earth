@@ -19,6 +19,7 @@ import {
   extractClientIp,
   forbiddenOriginResponse,
   rateLimitExceededResponse,
+  readBoundedJsonBody,
 } from '../_shared/security.ts';
 
 async function purgeUserStorageFolder(
@@ -127,7 +128,16 @@ serve(async (req: Request) => {
       );
     }
 
-    const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+    const parsedBody = await readBoundedJsonBody<Record<string, unknown>>(
+      req,
+      64 * 1024,
+      corsHeaders,
+      correlationId,
+    );
+    if (parsedBody.errorResponse) {
+      return parsedBody.errorResponse;
+    }
+    const body = parsedBody.data ?? {};
     if (body?.confirm !== 'DELETE') {
       return new Response(
         JSON.stringify({ error: 'Confirmation required: send { "confirm": "DELETE" }.', correlationId }),

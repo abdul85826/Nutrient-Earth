@@ -144,33 +144,29 @@ BEGIN
 END $$;
 
 -- ------------------------------------------------------------------------------
--- TEST 4: Search-path manipulation attempt & authorized User A update
+-- TEST 4: Authenticated callers are also rejected from calling record_provenance_anchor_result directly (service_role only)
 -- ------------------------------------------------------------------------------
--- Attempt to tamper with search path prior to execution
-SET LOCAL search_path = public, pg_temp;
-
 DO $$
 DECLARE
-    v_status TEXT;
-    v_tx TEXT;
+    v_caught BOOLEAN := false;
 BEGIN
-    PERFORM public.record_provenance_anchor_result(
-        'm1000000-0000-0000-0000-000000000001'::uuid,
-        'verified',
-        'sepolia',
-        '0xverified_tx_hash_111',
-        1234567::bigint,
-        '0xcontract123'
-    );
+    BEGIN
+        PERFORM public.record_provenance_anchor_result(
+            'm1000000-0000-0000-0000-000000000001'::uuid,
+            'verified',
+            'sepolia',
+            '0xclient_forged_tx_hash',
+            1234567::bigint,
+            '0xcontract123'
+        );
+    EXCEPTION WHEN OTHERS THEN
+        v_caught := true;
+        RAISE NOTICE 'TEST 4 PASSED: Authenticated caller blocked from privileged anchor mutation: %', SQLERRM;
+    END;
 
-    SELECT anchor_status, tx_hash INTO v_status, v_tx
-    FROM public.research_provenance_manifests
-    WHERE id = 'm1000000-0000-0000-0000-000000000001';
-
-    IF v_status <> 'verified' OR v_tx <> '0xverified_tx_hash_111' THEN
-        RAISE EXCEPTION 'TEST 4 FAILED: Legitimate update did not commit expected values.';
+    IF NOT v_caught THEN
+        RAISE EXCEPTION 'TEST 4 FAILED: Authenticated caller should not execute service_role anchor function!';
     END IF;
-    RAISE NOTICE 'TEST 4 PASSED: Legitimate update succeeded safely regardless of caller search_path.';
 END $$;
 
 -- ------------------------------------------------------------------------------
