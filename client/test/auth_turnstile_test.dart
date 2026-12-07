@@ -4,6 +4,8 @@
 // protected GoRouter route guards across unauthenticated vs authenticated state.
 // ==============================================================================
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -202,6 +204,20 @@ void main() {
       expect(
         SupabaseAuthService.normalizeCaptchaToken(' 0.cf_valid_token '),
         equals('0.cf_valid_token'),
+      );
+    });
+
+    test('Web Screen 03 Turnstile lifecycle handles error codes, retry, and layout readiness', () {
+      final html = File('assets/stitch/screen_03/index.html').readAsStringSync();
+      expect(html, contains('turnstileLayoutAttempts'));
+      expect(html, contains('turnstileTimeoutCount <= 1'));
+      expect(html, contains('reloadTurnstileApiScript'));
+      expect(html, contains('Please complete the security check above before continuing.'));
+      expect(html, contains('describeTurnstileError'));
+      expect(
+        RegExp(r'function restoreEmailSubmitButton\(\) \{[^}]*submitBtn\.disabled = false;')
+            .hasMatch(html),
+        isTrue,
       );
     });
   });

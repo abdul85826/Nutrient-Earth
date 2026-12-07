@@ -3,6 +3,9 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 
+import 'app_config_web_loader_stub.dart'
+    if (dart.library.js_interop) 'app_config_web_loader_web.dart';
+
 class AppConfig {
   AppConfig._();
 
@@ -42,7 +45,11 @@ class AppConfig {
 
     if (isWeb || supabaseUrl.isEmpty || supabaseAnonKey.isEmpty) {
       try {
-        final jsonString = await rootBundle.loadString('assets/config.json');
+        String? jsonString;
+        if (kIsWeb && isWebOverride == null) {
+          jsonString = await fetchWebConfigJsonNoStore();
+        }
+        jsonString ??= await rootBundle.loadString('assets/config.json');
         final decoded = json.decode(jsonString);
 
         if (decoded is! Map<String, dynamic>) {

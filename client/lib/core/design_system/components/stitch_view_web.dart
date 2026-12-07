@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
@@ -77,6 +78,9 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
   late final String _viewType;
   web.HTMLIFrameElement? _iframe;
   JSFunction? _messageListener;
+  String? _pendingInitialUrl;
+  bool _initialUrlAssigned = false;
+  bool _disposed = false;
 
   @override
   void initState() {
@@ -89,12 +93,12 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
     final cacheBustedUrl = widget.initialUrl.contains('?')
         ? '${widget.initialUrl}&_v=$uniqueId'
         : '${widget.initialUrl}?_v=$uniqueId';
+    _pendingInitialUrl = cacheBustedUrl;
 
     ui_web.platformViewRegistry.registerViewFactory(
       _viewType,
       (int viewId) {
         _iframe = web.HTMLIFrameElement()
-          ..src = cacheBustedUrl
           ..style.border = 'none'
           ..style.width = '100%'
           ..style.height = '100%'
@@ -103,11 +107,33 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
           ..style.display = 'block'
           ..style.overflow = 'auto';
         widget.onIframeCreated?.call(_iframe);
+        unawaited(_attachAndLoadIframe(_iframe!));
         return _iframe!;
       },
     );
 
     _setupListener();
+  }
+
+  Future<void> _attachAndLoadIframe(web.HTMLIFrameElement iframe) async {
+    // Wait until Flutter slots <flt-platform-view> into <flt-glass-pane> with
+    // non-zero layout dimensions (up to ~320ms), preventing nested cross-origin
+    // widgets such as Cloudflare Turnstile from initializing inside a 0x0 frame.
+    for (var attempt = 0; attempt < 20; attempt++) {
+      if (_disposed || !mounted || _iframe != iframe) return;
+      if (iframe.isConnected &&
+          iframe.clientWidth > 0 &&
+          iframe.clientHeight > 0) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 16));
+    }
+    if (_disposed || !mounted || _iframe != iframe) return;
+    final targetUrl = _pendingInitialUrl;
+    if (targetUrl != null && !_initialUrlAssigned) {
+      _initialUrlAssigned = true;
+      iframe.src = targetUrl;
+    }
   }
 
   @override
@@ -118,7 +144,10 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
       final cacheBustedUrl = widget.initialUrl.contains('?')
           ? '${widget.initialUrl}&_v=$updateId'
           : '${widget.initialUrl}?_v=$updateId';
-      _iframe!.src = cacheBustedUrl;
+      _pendingInitialUrl = cacheBustedUrl;
+      if (_initialUrlAssigned) {
+        _iframe!.src = cacheBustedUrl;
+      }
     }
   }
 
@@ -159,6 +188,7 @@ class _StitchWebWidgetState extends State<_StitchWebWidget> {
 
   @override
   void dispose() {
+    _disposed = true;
     widget.onIframeCreated?.call(null);
     if (_messageListener != null) {
       web.window.removeEventListener('message', _messageListener!);

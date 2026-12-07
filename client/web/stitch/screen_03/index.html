@@ -10,7 +10,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet">
 <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&amp;display=swap" rel="stylesheet">
 <!-- Cloudflare Turnstile Explicit JavaScript API -->
-<script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer></script>
+<script id="turnstile-api-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit" async defer onload="window.__neTurnstileScriptLoaded && window.__neTurnstileScriptLoaded()" onerror="window.__neTurnstileScriptFailed && window.__neTurnstileScriptFailed()"></script>
 <style>
     @layer base {
       html, body {
@@ -148,9 +148,10 @@
 </div>
 <!-- Cloudflare Turnstile Container -->
 <div class="py-1 flex flex-col items-center justify-center min-h-[65px]" id="turnstile-wrapper">
-  <div id="turnstile-container"></div>
-  <p class="hidden text-xs text-[#BA1A1A] font-medium mt-1 text-center" id="turnstile-error"></p>
-  <button class="hidden mt-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-surface-linen border border-border-subtle text-botanical-deep hover:bg-white cursor-pointer" id="turnstile-retry-btn" onclick="window.resetTurnstile && window.resetTurnstile()" type="button">Retry verification check</button>
+  <p class="text-xs text-forest-muted font-medium mb-1.5" id="turnstile-status">Loading security verification...</p>
+  <div class="min-w-[300px] min-h-[65px] flex items-center justify-center" id="turnstile-container"></div>
+  <p class="hidden text-xs text-[#BA1A1A] font-medium mt-1.5 text-center leading-relaxed" id="turnstile-error" role="alert"></p>
+  <button class="hidden mt-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-surface-linen border border-border-subtle text-botanical-deep hover:bg-white cursor-pointer transition-colors" id="turnstile-retry-btn" onclick="window.retryTurnstile && window.retryTurnstile()" type="button">Retry verification check</button>
 </div>
 <button class="w-full h-[44px] rounded-xl bg-botanical-deep text-white font-headline font-semibold text-[14px] hover:bg-forest-dark active:scale-[0.99] transition-all flex items-center justify-center gap-2 cursor-pointer" id="submit-email-btn" type="button">
 <span id="submit-email-label">Continue with email</span>
@@ -528,6 +529,21 @@
   var currentTurnstileToken = null;
   var isSubmitting = false;
   var turnstileInitAttempts = 0;
+  var turnstileLayoutAttempts = 0;
+  var turnstileTimeoutCount = 0;
+  var hasTurnstileError = false;
+  var turnstileScriptFailed = false;
+  var turnstilePollTimer = null;
+
+  function restoreEmailSubmitButton() {
+    var submitBtn = document.getElementById('submit-email-btn');
+    if (submitBtn) {
+      submitBtn.disabled = false;
+      var label = document.getElementById('submit-email-label');
+      var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
+      if (label) label.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
+    }
+  }
 
   function isLocalOrPreviewHost() {
     var host = (window.location.hostname || '').toLowerCase();
@@ -549,6 +565,18 @@
       return '1x00000000000000000000AA';
     }
     return window.NE_TURNSTILE_SITE_KEY || '0x4AAAAAAF7pSMBIkjdSvcBE';
+  }
+
+  function setTurnstileStatus(msg) {
+    var statusEl = document.getElementById('turnstile-status');
+    if (!statusEl) return;
+    if (msg) {
+      statusEl.textContent = msg;
+      statusEl.classList.remove('hidden');
+    } else {
+      statusEl.textContent = '';
+      statusEl.classList.add('hidden');
+    }
   }
 
   function showTurnstileError(msg, showRetry) {
@@ -575,23 +603,101 @@
     }
   }
 
+  function describeTurnstileError(errCode) {
+    var codeStr = String(errCode || 'unknown').trim();
+    if (codeStr.indexOf('110200') !== -1) {
+      return 'Security check could not authorize this domain (code ' + codeStr + '). Please tap Retry or contact support@nutrientearth.win.';
+    }
+    if (codeStr.indexOf('110100') !== -1 || codeStr.indexOf('110110') !== -1) {
+      return 'Security verification configuration error (code ' + codeStr + '). Please contact support@nutrientearth.win.';
+    }
+    if (codeStr.indexOf('600') === 0) {
+      return 'Security check could not verify this browser session (code ' + codeStr + '). Allow challenges.cloudflare.com (check script blockers or VPN), tap Retry verification check, or continue with Google.';
+    }
+    return 'Security check could not complete (code ' + codeStr + '). Please check your network connection and tap Retry verification check.';
+  }
+
+  function clearTurnstileWidget() {
+    if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
+      try {
+        turnstile.remove(turnstileWidgetId);
+      } catch (_) {}
+    }
+    turnstileWidgetId = null;
+    var container = document.getElementById('turnstile-container');
+    if (container) container.innerHTML = '';
+  }
+
+  window.__neTurnstileScriptLoaded = function() {
+    turnstileScriptFailed = false;
+    if (turnstileWidgetId === null) {
+      renderTurnstileWidget();
+    }
+  };
+
+  window.__neTurnstileScriptFailed = function() {
+    turnstileScriptFailed = true;
+    hasTurnstileError = true;
+    setTurnstileStatus('');
+    showTurnstileError('Verification script could not load from Cloudflare. Disable blockers or check your network, then tap Retry verification check.', true);
+  };
+
+  function reloadTurnstileApiScript() {
+    var existing = document.getElementById('turnstile-api-script');
+    if (existing && existing.parentNode) {
+      existing.parentNode.removeChild(existing);
+    }
+    var script = document.createElement('script');
+    script.id = 'turnstile-api-script';
+    script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&_r=' + Date.now();
+    script.async = true;
+    script.defer = true;
+    script.onload = function() {
+      window.__neTurnstileScriptLoaded();
+    };
+    script.onerror = function() {
+      window.__neTurnstileScriptFailed();
+    };
+    document.head.appendChild(script);
+  }
+
   function renderTurnstileWidget() {
+    if (turnstilePollTimer !== null) {
+      clearTimeout(turnstilePollTimer);
+      turnstilePollTimer = null;
+    }
     var container = document.getElementById('turnstile-container');
     if (!container) return;
     if (turnstileWidgetId !== null) return; // Already initialized
 
+    var measureEl = document.getElementById('turnstile-wrapper') || container;
+    var rect = measureEl.getBoundingClientRect();
+    if ((rect.width <= 0 || window.innerWidth <= 0 || window.innerHeight <= 0) && turnstileLayoutAttempts < 40) {
+      turnstileLayoutAttempts++;
+      turnstilePollTimer = setTimeout(renderTurnstileWidget, 100);
+      return;
+    }
+
     if (typeof turnstile === 'undefined') {
-      turnstileInitAttempts++;
-      if (turnstileInitAttempts > 25) {
-        showTurnstileError('Verification script could not load. Tap Retry or check network.', true);
+      if (turnstileScriptFailed) {
+        setTurnstileStatus('');
+        showTurnstileError('Verification script could not load from Cloudflare. Check blockers or network, then tap Retry verification check.', true);
         return;
       }
-      setTimeout(renderTurnstileWidget, 200);
+      turnstileInitAttempts++;
+      if (turnstileInitAttempts > 40) {
+        setTurnstileStatus('');
+        showTurnstileError('Verification script could not load. Tap Retry verification check or verify network connectivity.', true);
+        return;
+      }
+      setTurnstileStatus('Loading security verification...');
+      turnstilePollTimer = setTimeout(renderTurnstileWidget, 200);
       return;
     }
 
     try {
       var siteKey = getSiteKey();
+      setTurnstileStatus('');
       turnstileWidgetId = turnstile.render(container, {
         sitekey: siteKey,
         theme: 'light',
@@ -599,6 +705,9 @@
         callback: function(token) {
           console.log('[Turnstile] Token successfully acquired');
           currentTurnstileToken = token;
+          hasTurnstileError = false;
+          turnstileTimeoutCount = 0;
+          setTurnstileStatus('');
           hideTurnstileError();
         },
         'expired-callback': function() {
@@ -606,53 +715,89 @@
           currentTurnstileToken = null;
           showTurnstileError('Verification expired. Completing check again...', true);
           if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
-            turnstile.reset(turnstileWidgetId);
+            try {
+              turnstile.reset(turnstileWidgetId);
+            } catch (_) {}
           }
         },
         'error-callback': function(code) {
-          console.error('[Turnstile] Verification error:', code);
+          var errCode = (code !== undefined && code !== null && String(code).trim() !== '') ? String(code).trim() : 'unknown';
+          console.error('[Turnstile] Verification error:', errCode);
           currentTurnstileToken = null;
+          hasTurnstileError = true;
+          setTurnstileStatus('');
           // Code 110200 = domain mismatch on Cloudflare widget allowlist -> only swap to test key on local loopback dev hosts
-          if (String(code).indexOf('110200') !== -1 && isLocalOrPreviewHost() && siteKey !== '1x00000000000000000000AA') {
-            try {
-              turnstile.remove(turnstileWidgetId);
-            } catch (_) {}
-            turnstileWidgetId = null;
-            container.innerHTML = '';
+          if (errCode.indexOf('110200') !== -1 && isLocalOrPreviewHost() && siteKey !== '1x00000000000000000000AA') {
+            clearTurnstileWidget();
+            hasTurnstileError = false;
             window.NE_TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
             renderTurnstileWidget();
             return;
           }
-          showTurnstileError('Security check unavailable for this domain right now. Please tap Retry or contact support.', true);
+          showTurnstileError(describeTurnstileError(errCode), true);
         },
         'timeout-callback': function() {
           console.warn('[Turnstile] Challenge timeout');
           currentTurnstileToken = null;
-          if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
-            turnstile.reset(turnstileWidgetId);
+          turnstileTimeoutCount++;
+          if (turnstileTimeoutCount <= 1 && turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
+            try {
+              turnstile.reset(turnstileWidgetId);
+            } catch (_) {}
+            return;
           }
+          hasTurnstileError = true;
+          setTurnstileStatus('');
+          showTurnstileError('Security check timed out before completion. Tap Retry verification check to try again.', true);
         }
       });
     } catch (e) {
       console.error('[Turnstile] Render exception:', e);
-      showTurnstileError('Verification service could not be rendered.', true);
+      hasTurnstileError = true;
+      setTurnstileStatus('');
+      showTurnstileError('Verification service could not be rendered. Tap Retry verification check.', true);
     }
   }
+
+  window.retryTurnstile = function() {
+    currentTurnstileToken = null;
+    isSubmitting = false;
+    hasTurnstileError = false;
+    turnstileTimeoutCount = 0;
+    turnstileInitAttempts = 0;
+    turnstileLayoutAttempts = 0;
+    hideTurnstileError();
+    setTurnstileStatus('Refreshing security verification...');
+    restoreEmailSubmitButton();
+    clearTurnstileWidget();
+    if (typeof turnstile === 'undefined') {
+      turnstileScriptFailed = false;
+      reloadTurnstileApiScript();
+      return;
+    }
+    renderTurnstileWidget();
+  };
 
   window.resetTurnstile = function() {
     currentTurnstileToken = null;
     isSubmitting = false;
-    var submitBtn = document.getElementById('submit-email-btn');
-    if (submitBtn) {
-      submitBtn.disabled = false;
-      var label = document.getElementById('submit-email-label');
-      var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
-      if (label) label.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
+    restoreEmailSubmitButton();
+    if (typeof turnstile === 'undefined') {
+      renderTurnstileWidget();
+      return;
     }
-    if (turnstileWidgetId !== null && typeof turnstile !== 'undefined') {
-      try {
-        turnstile.reset(turnstileWidgetId);
-      } catch (_) {}
+    if (hasTurnstileError || turnstileWidgetId === null) {
+      hasTurnstileError = false;
+      turnstileTimeoutCount = 0;
+      clearTurnstileWidget();
+      renderTurnstileWidget();
+      return;
+    }
+    try {
+      turnstile.reset(turnstileWidgetId);
+    } catch (_) {
+      clearTurnstileWidget();
+      renderTurnstileWidget();
     }
   };
 
@@ -691,24 +836,14 @@
         otpCodeInput.value = '';
         setTimeout(function() { otpCodeInput.focus(); }, 100);
       }
-      var submitEmailBtn = document.getElementById('submit-email-btn');
-      if (submitEmailBtn) submitEmailBtn.disabled = false;
-      var label = document.getElementById('submit-email-label');
-      var isSignInSentMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
-      if (label) label.textContent = isSignInSentMode ? 'Sign in with email' : 'Continue with email';
+      restoreEmailSubmitButton();
       hideTurnstileError();
       showToast('Verification code & magic link sent!');
       return;
     }
     if (data.type === 'EMAIL_SEND_FAILED') {
       isSubmitting = false;
-      var submitBtnFail = document.getElementById('submit-email-btn');
-      if (submitBtnFail) submitBtnFail.disabled = false;
-      var failLabel = document.getElementById('submit-email-label');
-      if (failLabel) {
-        var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
-        failLabel.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
-      }
+      restoreEmailSubmitButton();
       showTurnstileError(data.error || 'Could not send verification email. Please check your details and try again.', true);
       window.resetTurnstile();
       return;
@@ -760,6 +895,20 @@
         if (!emailVal || !emailRegex.test(emailVal)) {
           showTurnstileError('Please enter a valid email address.');
           if (emailInput) emailInput.focus();
+          return;
+        }
+
+        if (!currentTurnstileToken && !window.FlutterBridge && document.getElementById('turnstile-container')) {
+          showTurnstileError(
+            hasTurnstileError
+              ? 'Complete or retry the Cloudflare security check above before continuing.'
+              : 'Please complete the security check above before continuing.',
+            true
+          );
+          var turnstileWrap = document.getElementById('turnstile-wrapper');
+          if (turnstileWrap && typeof turnstileWrap.scrollIntoView === 'function') {
+            turnstileWrap.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          }
           return;
         }
 

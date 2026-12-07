@@ -607,8 +607,23 @@ void main() {
       expect(s03, contains('requireAgeConfirmation'));
       expect(s03, contains('Please confirm you are 18 or older to continue.'));
       expect(s03, isNot(contains('checkbox.checked = true')));
+      expect(s03, contains('id="turnstile-status"'));
+      expect(s03, contains('window.retryTurnstile'));
+      expect(s03, contains('describeTurnstileError'));
+      expect(s03, contains("codeStr.indexOf('600') === 0"));
+      expect(s03, isNot(contains('Security check unavailable for this domain right now')));
       final w03 = File('web/stitch/screen_03/index.html').readAsStringSync();
       expect(w03, equals(s03));
+
+      final webIndex = File('web/index.html').readAsStringSync();
+      expect(webIndex, isNot(contains('challenges.cloudflare.com/turnstile')));
+
+      final webViewCode = File('lib/core/design_system/components/stitch_view_web.dart').readAsStringSync();
+      expect(webViewCode, contains('_attachAndLoadIframe'));
+      expect(webViewCode, contains('iframe.isConnected'));
+
+      final vercelJson = File('../vercel.json').readAsStringSync();
+      expect(vercelJson, contains('/assets/(?!config'));
 
       final s06 = File('assets/stitch/screen_06/index.html').readAsStringSync();
       expect(s06, contains('id="impact-cards-container"'));

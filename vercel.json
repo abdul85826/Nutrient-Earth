@@ -35,7 +35,7 @@
       ]
     },
     {
-      "source": "/assets/(.*)",
+      "source": "/assets/(?!config\\.json$|assets/config\\.json$|AssetManifest\\.|FontManifest\\.json$)(.*)",
       "headers": [
         {
           "key": "Cache-Control",
