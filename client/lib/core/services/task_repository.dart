@@ -165,10 +165,15 @@ class SupabaseTaskRepository implements TaskRepository {
       }).select(_taskColumns).maybeSingle();
 
       if (inserted != null) {
-        return _taskFromMap(
+        final created = _taskFromMap(
           Map<String, dynamic>.from(inserted as Map),
           fallback: task,
         );
+        final cached = await _loadCachedTasks(targetUserId);
+        if (cached != null) {
+          await _saveCachedTasks(targetUserId, [...cached, created]);
+        }
+        return created;
       }
       return task;
     } catch (_) {
@@ -238,6 +243,16 @@ class SupabaseTaskRepository implements TaskRepository {
     }
   }
 
+  /// Evicts a single task from the per-user offline task cache.
+  Future<void> evictTaskFromCache(String targetUserId, String taskId) async {
+    final cached = await _loadCachedTasks(targetUserId);
+    if (cached == null) return;
+    await _saveCachedTasks(
+      targetUserId,
+      cached.where((t) => t.id != taskId).toList(),
+    );
+  }
+
   @override
   Future<bool> deleteTask(String taskId, {String? userId}) async {
     final client = SupabaseConfig.client;
@@ -252,6 +267,7 @@ class SupabaseTaskRepository implements TaskRepository {
           .delete()
           .eq('id', taskId)
           .eq('user_id', targetUserId);
+      await evictTaskFromCache(targetUserId, taskId);
       return true;
     } catch (_) {
       return false;

@@ -10,6 +10,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/chat/state/chat_stream_notifier.dart';
+import '../../features/explore/state/explore_state.dart';
 import '../../features/living_avatar/application/controllers/living_avatar_controller.dart';
 import '../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../features/onboarding/state/onboarding_journey_state.dart';
@@ -19,6 +20,7 @@ import 'auth_service.dart';
 import 'lifecycle/user_account_lifecycle_service.dart';
 import 'profile_repository.dart';
 import 'startup_coordinator.dart';
+import 'workspace/workspace_repository.dart';
 
 class SessionCleanupService {
   SessionCleanupService._();
@@ -44,7 +46,11 @@ class SessionCleanupService {
         final prefs = await SharedPreferences.getInstance();
         await prefs.remove('ne_daily_tasks_cache_$cleanId');
         await prefs.remove('ne_streak_cache_$cleanId');
+        await prefs.remove('ne_streak_idem_$cleanId');
+        await prefs.remove('ne_streak_pending_$cleanId');
         await prefs.remove('ne_health_memory_$cleanId');
+        await prefs.remove('ne_feedback_history_$cleanId');
+        await prefs.remove('ne_active_conv_$cleanId');
       } catch (_) {}
     }
 
@@ -107,14 +113,16 @@ class SessionCleanupService {
       authService: authService,
       profileRepository: profileRepository,
       storageService: storageService,
-      onResetMemoryState: () {
-        journeyNotifier.reset();
-        startupNotifier.resetNavigation();
-        container.invalidate(currentProfileProvider);
-        container.invalidate(todayStateProvider);
-        container.invalidate(chatStreamProvider);
-        container.invalidate(livingAvatarControllerProvider);
-      },
+        onResetMemoryState: () {
+          journeyNotifier.reset();
+          startupNotifier.resetNavigation();
+          container.invalidate(workspaceRepositoryProvider);
+          container.invalidate(currentProfileProvider);
+          container.invalidate(todayStateProvider);
+          container.invalidate(chatStreamProvider);
+          container.invalidate(exploreStateProvider);
+          container.invalidate(livingAvatarControllerProvider);
+        },
     );
 
     beforeNavigate?.call();
@@ -255,8 +263,12 @@ class SessionCleanupService {
         onResetMemoryState: () {
           journeyNotifier.reset();
           startupNotifier.resetNavigation();
+          container.invalidate(workspaceRepositoryProvider);
           container.invalidate(currentProfileProvider);
           container.invalidate(todayStateProvider);
+          container.invalidate(chatStreamProvider);
+          container.invalidate(exploreStateProvider);
+          container.invalidate(livingAvatarControllerProvider);
         },
       );
 

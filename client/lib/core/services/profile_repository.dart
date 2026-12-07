@@ -5,11 +5,13 @@
 // ==============================================================================
 
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config/supabase_config.dart';
 import '../domain/personalization/user_profile_context.dart';
+import 'auth_service.dart';
 
 abstract class ProfileRepository {
   Future<UserProfileContext?> getCurrentUserProfile({String? explicitUserId});
@@ -40,12 +42,16 @@ class SupabaseProfileRepository implements ProfileRepository {
 
   final SharedPreferences? _prefsOverride;
   final SupabaseClient? _clientOverride;
+  final Future<void> Function(Map<String, dynamic> payload)? _remoteUpsertOverride;
 
   const SupabaseProfileRepository({
     SharedPreferences? prefs,
     SupabaseClient? client,
+    @visibleForTesting
+    Future<void> Function(Map<String, dynamic> payload)? remoteUpsertOverride,
   })  : _prefsOverride = prefs,
-        _clientOverride = client;
+        _clientOverride = client,
+        _remoteUpsertOverride = remoteUpsertOverride;
 
   @override
   UserProfileContext? getCachedProfileSync(String? userId) {
@@ -106,6 +112,15 @@ class SupabaseProfileRepository implements ProfileRepository {
     return _readFromLocalCache(trimmedUserId);
   }
 
+  /// Persists the user's profile context under the following contract:
+  /// - Authenticated remote mode (`client != null && user != null && user.id == profile.userId`,
+  ///   or test `remoteUpsertOverride != null`): `public.profiles.upsert` is authoritative.
+  ///   On remote failure, returns `false` and does NOT overwrite the account-scoped local
+  ///   cache so failed syncs never masquerade as synced (`onboardingCompleted == true`)
+  ///   or trigger staged onboarding purge.
+  /// - Offline / local cache mode (`client == null` or unit tests without a signed-in
+  ///   Supabase session): persists strictly under `ne_cached_profile_<userId>` and
+  ///   returns `localSuccess`.
   @override
   Future<bool> saveUserProfile(UserProfileContext profile) async {
     final client = _getClient();
@@ -118,25 +133,29 @@ class SupabaseProfileRepository implements ProfileRepository {
     }
 
     final trimmedUserId = activeUserId.trim();
-    bool remoteSuccess = false;
+    final hasAuthenticatedRemote = _remoteUpsertOverride != null ||
+        (client != null && user != null && user.id == trimmedUserId);
 
-    // 1. Save to Supabase if authenticated and online
-    if (client != null && user != null && user.id == trimmedUserId) {
+    // 1. Authenticated remote path: treat Supabase upsert as authoritative
+    if (hasAuthenticatedRemote) {
       try {
         final payload = Map<String, dynamic>.from(profile.toJson());
         payload['user_id'] = trimmedUserId;
 
-        await client.from('profiles').upsert(payload);
-        remoteSuccess = true;
+        if (_remoteUpsertOverride != null) {
+          await _remoteUpsertOverride(payload);
+        } else {
+          await client!.from('profiles').upsert(payload);
+        }
+        await _cacheLocally(trimmedUserId, profile);
+        return true;
       } catch (_) {
-        remoteSuccess = false;
+        return false;
       }
     }
 
-    // 2. Persist locally strictly under this user's unique cache key
-    final localSuccess = await _cacheLocally(trimmedUserId, profile);
-
-    return remoteSuccess || localSuccess;
+    // 2. Offline / local-cache fallback mode (no active Supabase session)
+    return _cacheLocally(trimmedUserId, profile);
   }
 
   @override
@@ -326,6 +345,7 @@ final profileRepositoryProvider = Provider<ProfileRepository>((ref) {
 /// Asynchronous state provider reflecting the authentic user's profile context.
 /// Emits null when signed-out or when the profile is not yet created.
 final currentProfileProvider = FutureProvider<UserProfileContext?>((ref) async {
+  ref.watch(currentUserProvider);
   final repository = ref.watch(profileRepositoryProvider);
   return repository.getCurrentUserProfile();
 });

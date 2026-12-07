@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/domain/blockchain/blockchain_anchor_provider.dart';
 import '../../../core/domain/blockchain/evidence_integrity_service.dart';
+import '../../../core/services/auth_service.dart';
 import '../../../core/services/profile_repository.dart';
 import '../../../core/services/research_persistence_service.dart';
 import '../../../core/services/research_pipeline_service.dart';
@@ -209,6 +210,7 @@ class ExploreNotifier extends StateNotifier<ExploreState> {
 }
 
 final exploreStateProvider = StateNotifierProvider<ExploreNotifier, ExploreState>((ref) {
+  ref.watch(currentUserProvider);
   return ExploreNotifier(
     profileRepo: ref.watch(profileRepositoryProvider),
     persistenceService: ref.watch(researchPersistenceServiceProvider),

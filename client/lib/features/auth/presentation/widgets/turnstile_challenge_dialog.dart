@@ -61,6 +61,27 @@ class TurnstileChallengeDialog extends StatefulWidget {
     );
   }
 
+  @visibleForTesting
+  static String describeTurnstileError(String rawCode) {
+    final code = rawCode.trim().isEmpty ? 'unknown' : rawCode.trim();
+    if (code == 'script_load_failed' || code == 'turnstile_unavailable') {
+      return 'Could not load Cloudflare verification script. Check network or blockers and tap Retry.';
+    }
+    if (code == 'script_timeout') {
+      return 'Cloudflare verification took too long to load. Check network connectivity and tap Retry.';
+    }
+    if (code.contains('110200')) {
+      return 'Security check could not authorize domain ($code). Tap Retry or contact support@nutrientearth.win.';
+    }
+    if (code.contains('110100') || code.contains('110110')) {
+      return 'Security verification configuration error ($code). Please contact support@nutrientearth.win.';
+    }
+    if (code.startsWith('600')) {
+      return 'Security check could not verify this WebView session ($code). Tap Retry or continue with Google.';
+    }
+    return 'Security check error ($code). Please retry or verify network connectivity.';
+  }
+
   @override
   State<TurnstileChallengeDialog> createState() =>
       _TurnstileChallengeDialogState();
@@ -181,8 +202,7 @@ class _TurnstileChallengeDialogState extends State<TurnstileChallengeDialog> {
           final code = decoded['code']?.toString() ?? 'unknown';
           setState(() {
             _isLoading = false;
-            _errorText =
-                'Security check error ($code). Please retry or verify network connectivity.';
+            _errorText = TurnstileChallengeDialog.describeTurnstileError(code);
           });
           break;
       }
@@ -229,7 +249,6 @@ class _TurnstileChallengeDialogState extends State<TurnstileChallengeDialog> {
       padding: 4px;
     }
   </style>
-  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=neTurnstileReady" async defer></script>
 </head>
 <body>
   <div id="turnstile-box"></div>
@@ -243,6 +262,10 @@ class _TurnstileChallengeDialogState extends State<TurnstileChallengeDialog> {
           }
         } catch (_) {}
       }
+      window.neTurnstileFailed = function () {
+        rendered = true;
+        emit({ type: 'error', code: 'script_load_failed' });
+      };
       window.neTurnstileReady = function () {
         if (!window.turnstile) {
           emit({ type: 'error', code: 'turnstile_unavailable' });
@@ -278,6 +301,7 @@ class _TurnstileChallengeDialogState extends State<TurnstileChallengeDialog> {
       }, 15000);
     })();
   </script>
+  <script id="turnstile-api-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=neTurnstileReady" onerror="window.neTurnstileFailed && window.neTurnstileFailed()" defer></script>
 </body>
 </html>
 ''';

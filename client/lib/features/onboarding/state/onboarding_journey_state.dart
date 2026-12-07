@@ -729,8 +729,16 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
         onboardingCompleted: true,
       );
 
-      // Save profile to Supabase
-      await profileRepo.saveUserProfile(profile);
+      // Save profile to authoritative repository before seeding tasks or marking completion
+      final saved = await profileRepo.saveUserProfile(profile);
+      if (!saved) {
+        state = state.copyWith(
+          isSaving: false,
+          saveError:
+              'Unable to save your health profile right now. Your answers have been preserved safely — please retry.',
+        );
+        return false;
+      }
 
       // Seed goal-tailored daily plan tasks based on authentic selected goals/concerns
       // Deduplicate against existing tasks so re-onboarding or profile edits do not duplicate habits.

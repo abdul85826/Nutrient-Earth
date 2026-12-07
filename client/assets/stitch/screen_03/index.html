@@ -149,7 +149,7 @@
 <!-- Cloudflare Turnstile Container -->
 <div class="py-1 flex flex-col items-center justify-center min-h-[65px]" id="turnstile-wrapper">
   <p class="text-xs text-forest-muted font-medium mb-1.5" id="turnstile-status">Loading security verification...</p>
-  <div class="min-w-[300px] min-h-[65px] flex items-center justify-center" id="turnstile-container"></div>
+  <div class="w-full max-w-full min-h-[65px] flex items-center justify-center overflow-x-auto" id="turnstile-container"></div>
   <p class="hidden text-xs text-[#BA1A1A] font-medium mt-1.5 text-center leading-relaxed" id="turnstile-error" role="alert"></p>
   <button class="hidden mt-2 px-3.5 py-1.5 rounded-full text-xs font-semibold bg-surface-linen border border-border-subtle text-botanical-deep hover:bg-white cursor-pointer transition-colors" id="turnstile-retry-btn" onclick="window.retryTurnstile && window.retryTurnstile()" type="button">Retry verification check</button>
 </div>
@@ -408,11 +408,53 @@
 
   var submittedUserEmail = '';
 
+  function mountTurnstileInEmailForm() {
+    var wrap = document.getElementById('turnstile-wrapper');
+    var submitEmailBtn = document.getElementById('submit-email-btn');
+    if (wrap) {
+      wrap.classList.remove('hidden');
+      if (submitEmailBtn && submitEmailBtn.parentNode && wrap.parentNode !== submitEmailBtn.parentNode) {
+        submitEmailBtn.parentNode.insertBefore(wrap, submitEmailBtn);
+      }
+    }
+  }
+
+  function mountTurnstileForOtpResend() {
+    var wrap = document.getElementById('turnstile-wrapper');
+    var otpErr = document.getElementById('otp-error-msg');
+    if (wrap) {
+      wrap.classList.remove('hidden');
+      if (otpErr && otpErr.parentNode && wrap.parentNode !== otpErr.parentNode) {
+        otpErr.parentNode.insertBefore(wrap, otpErr);
+      }
+    }
+  }
+
+  function restoreResendButton() {
+    isResendingOtp = false;
+    var resendBtn = document.getElementById('resend-otp-btn');
+    if (resendBtn) {
+      resendBtn.disabled = false;
+      resendBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      resendBtn.textContent = 'Resend verification code';
+    }
+  }
+
   function backToEmailInput() {
+    isVerifyingOtp = false;
+    isResendingOtp = false;
     var otpContainer = document.getElementById('otp-input-container');
     var emailContainer = document.getElementById('email-input-container');
     if (otpContainer) otpContainer.classList.add('hidden');
     if (emailContainer) emailContainer.classList.remove('hidden');
+    mountTurnstileInEmailForm();
+    restoreResendButton();
+    var submitOtpBtn = document.getElementById('submit-otp-btn');
+    if (submitOtpBtn) submitOtpBtn.disabled = false;
+    var otpLabel = document.getElementById('submit-otp-label');
+    if (otpLabel) otpLabel.textContent = 'Verify & Continue';
+    var otpErrEl = document.getElementById('otp-error-msg');
+    if (otpErrEl) otpErrEl.classList.add('hidden');
     var submitEmailBtn = document.getElementById('submit-email-btn');
     if (submitEmailBtn) {
       submitEmailBtn.disabled = false;
@@ -420,14 +462,39 @@
       var isSignInMode = new URLSearchParams(window.location.search).get('mode') === 'signin';
       if (label) label.textContent = isSignInMode ? 'Sign in with email' : 'Continue with email';
     }
+    if (window.retryTurnstile) {
+      window.retryTurnstile();
+    }
   }
 
   function resendOtpCode() {
-    if (!submittedUserEmail) return;
+    if (!submittedUserEmail || isVerifyingOtp || isResendingOtp) return;
+    var resendBtn = document.getElementById('resend-otp-btn');
+    if (resendBtn && resendBtn.disabled) return;
+    var otpErr = document.getElementById('otp-error-msg');
+    if (!window.FlutterBridge && document.getElementById('turnstile-container')) {
+      mountTurnstileForOtpResend();
+      if (!window.__neGetTurnstileToken || !window.__neGetTurnstileToken()) {
+        if (window.retryTurnstile) window.retryTurnstile();
+        if (otpErr) {
+          otpErr.textContent = 'Complete the security check above, then tap Resend verification code.';
+          otpErr.classList.remove('hidden');
+        }
+        return;
+      }
+    }
+    if (otpErr) otpErr.classList.add('hidden');
+    isResendingOtp = true;
+    if (resendBtn) {
+      resendBtn.disabled = true;
+      resendBtn.classList.add('opacity-50', 'cursor-not-allowed');
+      resendBtn.textContent = 'Resending verification code...';
+    }
+    var tok = window.__neConsumeTurnstileToken ? window.__neConsumeTurnstileToken() : null;
     showToast('Resending verification email...');
     window.NEBridge.send('RESEND_OTP', {
       email: submittedUserEmail,
-      captchaToken: currentTurnstileToken || null
+      captchaToken: tok
     });
   }
 
@@ -479,7 +546,12 @@
     }
 
   function handleSignInToggle() {
-      openEmailFlow();
+      var otpContainer = document.getElementById('otp-input-container');
+      if (otpContainer && !otpContainer.classList.contains('hidden')) {
+        backToEmailInput();
+      } else {
+        openEmailFlow();
+      }
       var params = new URLSearchParams(window.location.search);
       var isSignIn = params.get('mode') === 'signin';
       var nextMode = isSignIn ? 'signup' : 'signin';
@@ -528,12 +600,24 @@
   var turnstileWidgetId = null;
   var currentTurnstileToken = null;
   var isSubmitting = false;
+  var isVerifyingOtp = false;
+  var isResendingOtp = false;
   var turnstileInitAttempts = 0;
   var turnstileLayoutAttempts = 0;
   var turnstileTimeoutCount = 0;
   var hasTurnstileError = false;
   var turnstileScriptFailed = false;
+  var turnstileScriptGeneration = 0;
   var turnstilePollTimer = null;
+
+  window.__neGetTurnstileToken = function() {
+    return currentTurnstileToken;
+  };
+  window.__neConsumeTurnstileToken = function() {
+    var tok = currentTurnstileToken || null;
+    currentTurnstileToken = null;
+    return tok;
+  };
 
   function restoreEmailSubmitButton() {
     var submitBtn = document.getElementById('submit-email-btn');
@@ -647,15 +731,18 @@
     if (existing && existing.parentNode) {
       existing.parentNode.removeChild(existing);
     }
+    var gen = ++turnstileScriptGeneration;
     var script = document.createElement('script');
     script.id = 'turnstile-api-script';
     script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&_r=' + Date.now();
     script.async = true;
     script.defer = true;
     script.onload = function() {
+      if (gen !== turnstileScriptGeneration) return;
       window.__neTurnstileScriptLoaded();
     };
     script.onerror = function() {
+      if (gen !== turnstileScriptGeneration) return;
       window.__neTurnstileScriptFailed();
     };
     document.head.appendChild(script);
@@ -709,6 +796,11 @@
           turnstileTimeoutCount = 0;
           setTurnstileStatus('');
           hideTurnstileError();
+          var otpErrEl = document.getElementById('otp-error-msg');
+          if (otpErrEl && (otpErrEl.textContent || '').indexOf('Complete the security check') !== -1) {
+            otpErrEl.classList.add('hidden');
+            otpErrEl.textContent = '';
+          }
         },
         'expired-callback': function() {
           console.warn('[Turnstile] Token expired');
@@ -849,8 +941,14 @@
       return;
     }
     if (data.type === 'OTP_VERIFICATION_FAILED') {
+      isVerifyingOtp = false;
       var submitOtpBtn = document.getElementById('submit-otp-btn');
       if (submitOtpBtn) submitOtpBtn.disabled = false;
+      var resendAfterFailBtn = document.getElementById('resend-otp-btn');
+      if (resendAfterFailBtn && !isResendingOtp) {
+        resendAfterFailBtn.disabled = false;
+        resendAfterFailBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+      }
       var otpLabel = document.getElementById('submit-otp-label');
       if (otpLabel) otpLabel.textContent = 'Verify & Continue';
       var errEl = document.getElementById('otp-error-msg');
@@ -861,14 +959,26 @@
       return;
     }
     if (data.type === 'RESEND_SUCCESS') {
+      restoreResendButton();
+      var otpErrOk = document.getElementById('otp-error-msg');
+      if (otpErrOk) otpErrOk.classList.add('hidden');
+      clearTurnstileWidget();
+      var wrap = document.getElementById('turnstile-wrapper');
+      if (wrap) wrap.classList.add('hidden');
+      hideTurnstileError();
       showToast('New verification code sent to your email.');
       return;
     }
     if (data.type === 'RESEND_FAILED') {
+      restoreResendButton();
       var otpErr = document.getElementById('otp-error-msg');
       if (otpErr) {
         otpErr.textContent = data.error || 'Could not resend verification code.';
         otpErr.classList.remove('hidden');
+      }
+      if (!window.FlutterBridge && window.retryTurnstile) {
+        mountTurnstileForOtpResend();
+        window.retryTurnstile();
       }
     }
   });
@@ -935,6 +1045,7 @@
     if (submitOtpBtn) {
       submitOtpBtn.addEventListener('click', function(e) {
         e.preventDefault();
+        if (isVerifyingOtp || isResendingOtp) return;
         var otpField = document.getElementById('otp-code-field');
         var code = otpField ? otpField.value.trim() : '';
         var errEl = document.getElementById('otp-error-msg');
@@ -947,7 +1058,13 @@
           return;
         }
         if (errEl) errEl.classList.add('hidden');
+        isVerifyingOtp = true;
         submitOtpBtn.disabled = true;
+        var resendWhileVerifyingBtn = document.getElementById('resend-otp-btn');
+        if (resendWhileVerifyingBtn) {
+          resendWhileVerifyingBtn.disabled = true;
+          resendWhileVerifyingBtn.classList.add('opacity-50', 'cursor-not-allowed');
+        }
         var label = document.getElementById('submit-otp-label');
         if (label) label.textContent = 'Verifying code...';
 

@@ -487,7 +487,7 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
   late bool _isSignInMode;
   bool _useOtpMode = false;
   bool _awaitingOtpVerification = false;
-  bool _ageConfirmed = true;
+  bool _ageConfirmed = false;
   bool _obscurePassword = true;
   bool _isBusy = false;
   String? _errorMessage;
@@ -514,6 +514,8 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
       if (uri?.queryParameters.containsKey('mode') ?? false) {
         setState(() {
           _isSignInMode = uri!.queryParameters['mode'] == 'signin';
+          _errorMessage = null;
+          _infoMessage = null;
         });
       }
     }
@@ -739,8 +741,11 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                             label: 'Create account',
                             selected: !_isSignInMode,
                             onTap: () {
+                              if (_isBusy) return;
                               setState(() {
                                 _isSignInMode = false;
+                                _awaitingOtpVerification = false;
+                                _otpCtrl.clear();
                                 _errorMessage = null;
                                 _infoMessage = null;
                               });
@@ -753,8 +758,11 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                             label: 'Sign in',
                             selected: _isSignInMode,
                             onTap: () {
+                              if (_isBusy) return;
                               setState(() {
                                 _isSignInMode = true;
+                                _awaitingOtpVerification = false;
+                                _otpCtrl.clear();
                                 _errorMessage = null;
                                 _infoMessage = null;
                               });
@@ -944,8 +952,11 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                               ),
                             ),
                           ),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          const SizedBox(height: 6),
+                          Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
                             children: [
                               TextButton(
                                 onPressed: _isBusy

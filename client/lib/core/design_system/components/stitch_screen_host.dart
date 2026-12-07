@@ -968,6 +968,10 @@ class _StitchScreenHostWidgetState
 
         // 1. Validate email structure
         if (email == null || email.trim().isEmpty) {
+          _platformView.sendMessage({
+            'type': 'EMAIL_SEND_FAILED',
+            'error': 'Please enter a valid email address.',
+          });
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -981,8 +985,12 @@ class _StitchScreenHostWidgetState
 
         final cleanEmail = email.trim().toLowerCase();
         final emailRegex = RegExp(
-            r'^[a-zA-Z0-9.!#$%&’*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$');
+            r"^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$");
         if (!emailRegex.hasMatch(cleanEmail) || cleanEmail.length > 254) {
+          _platformView.sendMessage({
+            'type': 'EMAIL_SEND_FAILED',
+            'error': 'Please enter a valid email format (e.g. name@example.com).',
+          });
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -997,6 +1005,10 @@ class _StitchScreenHostWidgetState
 
         // 2. Validate CAPTCHA Token length if provided
         if (captchaToken != null && captchaToken.length > 4096) {
+          _platformView.sendMessage({
+            'type': 'EMAIL_SEND_FAILED',
+            'error': 'Security verification token invalid. Please refresh and retry.',
+          });
           if (mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
@@ -1021,14 +1033,14 @@ class _StitchScreenHostWidgetState
           _authLoadingMessage = 'Sending secure verification code...';
         });
 
-        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
-          providedToken: captchaToken,
-          failureEventType: 'EMAIL_SEND_FAILED',
-          actionLabel: 'Verify you are human before requesting a sign-in code.',
-        );
-        if (!resolvedCaptcha.$1) break;
-
         try {
+          final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+            providedToken: captchaToken,
+            failureEventType: 'EMAIL_SEND_FAILED',
+            actionLabel: 'Verify you are human before requesting a sign-in code.',
+          );
+          if (!resolvedCaptcha.$1) break;
+
           final authService = ref.read(authServiceProvider);
           await authService.signInWithOtp(
             email: cleanEmail,
@@ -1124,6 +1136,7 @@ class _StitchScreenHostWidgetState
           }
           break;
         }
+        if (_isAuthenticating) break;
 
         setState(() {
           _isAuthenticating = true;
@@ -1218,15 +1231,26 @@ class _StitchScreenHostWidgetState
 
       case 'RESEND_OTP':
         final email = msg['email'] as String?;
-        if (email == null || email.trim().isEmpty) break;
+        if (email == null || email.trim().isEmpty) {
+          _platformView.sendMessage({
+            'type': 'RESEND_FAILED',
+            'error': 'Enter a valid email address to resend your code.',
+          });
+          break;
+        }
+        if (_isAuthenticating) break;
         final cleanEmail = email.trim().toLowerCase();
-        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
-          providedToken: msg['captchaToken'] as String?,
-          failureEventType: 'RESEND_FAILED',
-          actionLabel: 'Verify you are human before resending your code.',
-        );
-        if (!resolvedCaptcha.$1) break;
+        setState(() {
+          _isAuthenticating = true;
+          _authLoadingMessage = 'Resending verification code...';
+        });
         try {
+          final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+            providedToken: msg['captchaToken'] as String?,
+            failureEventType: 'RESEND_FAILED',
+            actionLabel: 'Verify you are human before resending your code.',
+          );
+          if (!resolvedCaptcha.$1) break;
           final authService = ref.read(authServiceProvider);
           await authService.resendOtp(
             email: cleanEmail,
@@ -1261,6 +1285,10 @@ class _StitchScreenHostWidgetState
             'type': 'RESEND_FAILED',
             'error': 'Failed to resend code: $e',
           });
+        } finally {
+          if (mounted) {
+            setState(() => _isAuthenticating = false);
+          }
         }
         break;
 
@@ -1285,15 +1313,15 @@ class _StitchScreenHostWidgetState
         final router = GoRouter.maybeOf(context);
         final profileSync = ref.read(profileSyncServiceProvider);
         final profileRepo = ref.read(profileRepositoryProvider);
-        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
-          providedToken: msg['captchaToken'] as String?,
-          failureEventType: 'PASSWORD_AUTH_FAILED',
-          actionLabel: type == 'EMAIL_PASSWORD_SIGN_IN'
-              ? 'Verify you are human before signing in.'
-              : 'Verify you are human before creating your account.',
-        );
-        if (!resolvedCaptcha.$1) break;
         try {
+          final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+            providedToken: msg['captchaToken'] as String?,
+            failureEventType: 'PASSWORD_AUTH_FAILED',
+            actionLabel: type == 'EMAIL_PASSWORD_SIGN_IN'
+                ? 'Verify you are human before signing in.'
+                : 'Verify you are human before creating your account.',
+          );
+          if (!resolvedCaptcha.$1) break;
           final authService = ref.read(authServiceProvider);
           final res = type == 'EMAIL_PASSWORD_SIGN_IN'
               ? await authService.signIn(
@@ -1366,14 +1394,25 @@ class _StitchScreenHostWidgetState
 
       case 'RESET_PASSWORD':
         final email = (msg['email'] as String?)?.trim().toLowerCase() ?? '';
-        if (email.isEmpty) break;
-        final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
-          providedToken: msg['captchaToken'] as String?,
-          failureEventType: 'PASSWORD_RESET_FAILED',
-          actionLabel: 'Verify you are human before resetting your password.',
-        );
-        if (!resolvedCaptcha.$1) break;
+        if (email.isEmpty) {
+          _platformView.sendMessage({
+            'type': 'PASSWORD_RESET_FAILED',
+            'error': 'Enter your email address first to reset your password.',
+          });
+          break;
+        }
+        if (_isAuthenticating) break;
+        setState(() {
+          _isAuthenticating = true;
+          _authLoadingMessage = 'Sending password reset link...';
+        });
         try {
+          final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
+            providedToken: msg['captchaToken'] as String?,
+            failureEventType: 'PASSWORD_RESET_FAILED',
+            actionLabel: 'Verify you are human before resetting your password.',
+          );
+          if (!resolvedCaptcha.$1) break;
           await ref.read(authServiceProvider).resetPasswordForEmail(
                 email: email,
                 captchaToken: resolvedCaptcha.$2,
@@ -1389,6 +1428,10 @@ class _StitchScreenHostWidgetState
             'type': 'PASSWORD_RESET_FAILED',
             'error': _friendlyAuthErrorMessage(e),
           });
+        } finally {
+          if (mounted) {
+            setState(() => _isAuthenticating = false);
+          }
         }
         break;
 

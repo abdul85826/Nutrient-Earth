@@ -170,6 +170,7 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
         });
         return;
       }
+      ref.invalidate(currentProfileProvider);
       await ref.read(todayStateProvider.notifier).loadUserProfile();
       if (!mounted) return;
       Navigator.of(context).pop(true);

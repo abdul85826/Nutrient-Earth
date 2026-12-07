@@ -30,7 +30,13 @@ class ProfileSyncService {
         _taskRepo = taskRepo;
 
   /// Idempotently synchronizes staged onboarding state to the authenticated profile.
-  /// Returns true if synchronization occurred, or false if no staged onboarding was present.
+  /// Persistence & recovery contract:
+  /// - Local staged onboarding (`ne_staged_onboarding_v1`) is cleared ONLY when
+  ///   `notifier.saveAndComplete` confirms `profileRepo.saveUserProfile` succeeded.
+  /// - If the authoritative remote write fails, staged onboarding storage and
+  ///   `OnboardingJourneyNotifier` state remain intact for safe retry, and `false` is returned.
+  /// - Returns `true` only when synchronization completes, or `false` if no staged
+  ///   onboarding was present or synchronization failed.
   Future<bool> synchronizeStagedOnboarding({
     required User user,
     required OnboardingJourneyNotifier notifier,

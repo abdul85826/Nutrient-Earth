@@ -325,8 +325,14 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     if (isPinned != null) updates['is_pinned'] = isPinned;
     if (isArchived != null) updates['is_archived'] = isArchived;
 
-    // Update local cache
-    for (final list in _conversationsCache.values) {
+    final client = _effectiveClient;
+    final authUserId = client?.auth.currentUser?.id;
+
+    // Update local cache (strictly scoped when an authenticated user is active)
+    final targetConvLists = authUserId != null
+        ? [if (_conversationsCache[authUserId] != null) _conversationsCache[authUserId]!]
+        : _conversationsCache.values;
+    for (final list in targetConvLists) {
       final idx = list.indexWhere((c) => c.id == conversationId);
       if (idx != -1) {
         list[idx] = list[idx].copyWith(
@@ -344,14 +350,13 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
       }
     }
 
-    final client = _effectiveClient;
-    if (client != null && client.auth.currentUser != null) {
+    if (client != null && authUserId != null) {
       try {
         await client
             .from('ai_conversations')
             .update(updates)
             .eq('id', conversationId)
-            .eq('user_id', client.auth.currentUser!.id);
+            .eq('user_id', authUserId);
       } catch (e) {
         debugPrint('[WorkspaceRepo] updateConversation DB notice: $e');
       }
@@ -360,21 +365,29 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
 
   @override
   Future<void> deleteConversation(String conversationId) async {
-    for (final list in _conversationsCache.values) {
+    final client = _effectiveClient;
+    final authUserId = client?.auth.currentUser?.id;
+
+    final targetConvLists = authUserId != null
+        ? [if (_conversationsCache[authUserId] != null) _conversationsCache[authUserId]!]
+        : _conversationsCache.values;
+    for (final list in targetConvLists) {
       list.removeWhere((c) => c.id == conversationId);
     }
-    for (final map in _messagesCache.values) {
+    final targetMsgMaps = authUserId != null
+        ? [if (_messagesCache[authUserId] != null) _messagesCache[authUserId]!]
+        : _messagesCache.values;
+    for (final map in targetMsgMaps) {
       map.remove(conversationId);
     }
 
-    final client = _effectiveClient;
-    if (client != null && client.auth.currentUser != null) {
+    if (client != null && authUserId != null) {
       try {
         await client
             .from('ai_conversations')
             .delete()
             .eq('id', conversationId)
-            .eq('user_id', client.auth.currentUser!.id);
+            .eq('user_id', authUserId);
       } catch (e) {
         debugPrint('[WorkspaceRepo] deleteConversation DB notice: $e');
       }
@@ -445,7 +458,8 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     _projectsCache.putIfAbsent(userId, () => []).insert(0, item);
 
     final client = _effectiveClient;
-    if (client != null) {
+    final authUserId = client?.auth.currentUser?.id;
+    if (client != null && authUserId != null && authUserId == userId) {
       try {
         await client.from('workspace_projects').insert(item.toJson());
       } catch (e) {
@@ -473,7 +487,13 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     if (colorHex != null) updates['color_hex'] = colorHex;
     if (isArchived != null) updates['is_archived'] = isArchived;
 
-    for (final list in _projectsCache.values) {
+    final client = _effectiveClient;
+    final authUserId = client?.auth.currentUser?.id;
+
+    final targetProjectLists = authUserId != null
+        ? [if (_projectsCache[authUserId] != null) _projectsCache[authUserId]!]
+        : _projectsCache.values;
+    for (final list in targetProjectLists) {
       final idx = list.indexWhere((p) => p.id == projectId);
       if (idx != -1) {
         final existing = list[idx];
@@ -490,10 +510,13 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
       }
     }
 
-    final client = _effectiveClient;
-    if (client != null) {
+    if (client != null && authUserId != null) {
       try {
-        await client.from('workspace_projects').update(updates).eq('id', projectId);
+        await client
+            .from('workspace_projects')
+            .update(updates)
+            .eq('id', projectId)
+            .eq('user_id', authUserId);
       } catch (e) {
         debugPrint('[WorkspaceRepo] updateProject DB notice: $e');
       }
@@ -502,14 +525,23 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
 
   @override
   Future<void> deleteProject(String projectId) async {
-    for (final list in _projectsCache.values) {
+    final client = _effectiveClient;
+    final authUserId = client?.auth.currentUser?.id;
+
+    final targetProjectLists = authUserId != null
+        ? [if (_projectsCache[authUserId] != null) _projectsCache[authUserId]!]
+        : _projectsCache.values;
+    for (final list in targetProjectLists) {
       list.removeWhere((p) => p.id == projectId);
     }
 
-    final client = _effectiveClient;
-    if (client != null) {
+    if (client != null && authUserId != null) {
       try {
-        await client.from('workspace_projects').delete().eq('id', projectId);
+        await client
+            .from('workspace_projects')
+            .delete()
+            .eq('id', projectId)
+            .eq('user_id', authUserId);
       } catch (e) {
         debugPrint('[WorkspaceRepo] deleteProject DB notice: $e');
       }
@@ -571,7 +603,8 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
     _savedItemsCache.putIfAbsent(item.userId, () => []).insert(0, item);
 
     final client = _effectiveClient;
-    if (client != null) {
+    final authUserId = client?.auth.currentUser?.id;
+    if (client != null && authUserId != null && authUserId == item.userId) {
       try {
         await client.from('workspace_saved_items').insert(item.toJson());
       } catch (e) {
@@ -584,14 +617,23 @@ class SupabaseWorkspaceRepository implements WorkspaceRepository {
 
   @override
   Future<void> deleteSavedItem(String itemId) async {
-    for (final list in _savedItemsCache.values) {
+    final client = _effectiveClient;
+    final authUserId = client?.auth.currentUser?.id;
+
+    final targetSavedLists = authUserId != null
+        ? [if (_savedItemsCache[authUserId] != null) _savedItemsCache[authUserId]!]
+        : _savedItemsCache.values;
+    for (final list in targetSavedLists) {
       list.removeWhere((s) => s.id == itemId);
     }
 
-    final client = _effectiveClient;
-    if (client != null) {
+    if (client != null && authUserId != null) {
       try {
-        await client.from('workspace_saved_items').delete().eq('id', itemId);
+        await client
+            .from('workspace_saved_items')
+            .delete()
+            .eq('id', itemId)
+            .eq('user_id', authUserId);
       } catch (e) {
         debugPrint('[WorkspaceRepo] deleteSavedItem DB notice: $e');
       }
