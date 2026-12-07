@@ -623,7 +623,8 @@ void main() {
       expect(webViewCode, contains('iframe.isConnected'));
 
       final vercelJson = File('../vercel.json').readAsStringSync();
-      expect(vercelJson, contains('/assets/(?!config'));
+      expect(vercelJson, contains('/assets/((?!config'));
+      expect(vercelJson, isNot(contains('"/assets/(?!')));
 
       final s06 = File('assets/stitch/screen_06/index.html').readAsStringSync();
       expect(s06, contains('id="impact-cards-container"'));

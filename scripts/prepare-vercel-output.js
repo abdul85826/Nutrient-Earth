@@ -88,7 +88,7 @@ const config = {
   version: 3,
   routes: [
     {
-      src: '^/assets/(?!config\\.json$|assets/config\\.json$|AssetManifest\\.|FontManifest\\.json$)(.*)$',
+      src: '^/assets/((?!config\\.json$|assets/config\\.json$|AssetManifest\\.|FontManifest\\.json$).*)$',
       headers: {
         'cache-control': 'public, max-age=31536000, immutable'
       },
