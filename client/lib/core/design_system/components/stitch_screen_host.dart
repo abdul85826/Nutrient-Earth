@@ -343,6 +343,7 @@ class _StitchScreenHostWidgetState
       'primaryGoals': effectiveGoals,
       'missedCount': scheduleSummary.missedCount,
       'focusCount': scheduleSummary.focusViews.length,
+      'tasksError': todayState.tasksError,
       'learnItems': currentLearnItems.map((i) => i.toJson()).toList(),
     });
   }
@@ -1880,20 +1881,21 @@ class _StitchScreenHostWidgetState
         break;
 
       case 'SKIP_TASK':
-        final rawSkipIdx = msg['index'] ?? msg['taskId'];
-        final skipIndex = rawSkipIdx is int
-            ? rawSkipIdx
-            : int.tryParse(rawSkipIdx?.toString() ?? '-1') ?? -1;
+        final skipIndex = _resolveDailyTaskIndex(msg);
         if (skipIndex >= 0) {
           await ref.read(todayStateProvider.notifier).skipTask(skipIndex);
         }
         break;
 
+      case 'DELETE_TASK':
+        final deleteIndex = _resolveDailyTaskIndex(msg);
+        if (deleteIndex >= 0) {
+          await ref.read(todayStateProvider.notifier).deleteTask(deleteIndex);
+        }
+        break;
+
       case 'RESCHEDULE_TASK':
-        final rawReschedIdx = msg['index'] ?? msg['taskId'];
-        final reschedIndex = rawReschedIdx is int
-            ? rawReschedIdx
-            : int.tryParse(rawReschedIdx?.toString() ?? '-1') ?? -1;
+        final reschedIndex = _resolveDailyTaskIndex(msg);
         final inlineSlot = msg['newTimeString']?.toString();
         if (reschedIndex >= 0) {
           if (inlineSlot != null && inlineSlot.trim().isNotEmpty) {
@@ -2125,85 +2127,109 @@ class _StitchScreenHostWidgetState
     submitTextResearchQuery(context, ref, text);
   }
 
+  int _resolveDailyTaskIndex(Map<String, dynamic> msg) {
+    final tasks = ref.read(todayStateProvider).tasks;
+    final taskId = msg['taskId']?.toString().trim();
+    if (taskId != null && taskId.isNotEmpty) {
+      final matchedIdx = tasks.indexWhere((t) => t.id == taskId);
+      if (matchedIdx != -1) return matchedIdx;
+    }
+    final rawIdx = msg['index'];
+    if (rawIdx is int) return rawIdx;
+    return int.tryParse(rawIdx?.toString() ?? '-1') ?? -1;
+  }
+
   Future<void> _showAddTaskDialog(BuildContext context) async {
     final titleCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     final timeCtrl = TextEditingController(text: '9:00 AM');
 
+    String? titleError;
     final created = await showDialog<DailyPlanTask>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(NETokens.radiusLg),
-        ),
-        title: const Text(
-          'Add daily habit',
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 18,
-            color: NETokens.primary,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: NETokens.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(NETokens.radiusLg),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('stitch_add_task_title_field'),
-              controller: titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Habit title',
-                hintText: 'e.g. Post-lunch 12-minute walk',
-              ),
-              textInputAction: TextInputAction.next,
+          title: const Text(
+            'Add daily habit',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 18,
+              color: NETokens.primary,
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('stitch_add_task_time_field'),
-              controller: timeCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Time slot',
-                hintText: 'e.g. 1:30 PM',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('stitch_add_task_title_field'),
+                controller: titleCtrl,
+                onChanged: (_) {
+                  if (titleError != null) {
+                    setDialogState(() => titleError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Habit title',
+                  hintText: 'e.g. Post-lunch 12-minute walk',
+                  errorText: titleError,
+                ),
+                textInputAction: TextInputAction.next,
               ),
-              textInputAction: TextInputAction.next,
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('stitch_add_task_time_field'),
+                controller: timeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Time slot',
+                  hintText: 'e.g. 1:30 PM',
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('stitch_add_task_note_field'),
+                controller: noteCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Optional note',
+                  hintText: 'Why or how much',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('stitch_add_task_note_field'),
-              controller: noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Optional note',
-                hintText: 'Why or how much',
+            FilledButton(
+              key: const Key('stitch_add_task_confirm_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: NETokens.deepGreen,
+                foregroundColor: Colors.white,
               ),
+              onPressed: () {
+                final title = titleCtrl.text.trim();
+                if (title.isEmpty) {
+                  setDialogState(() => titleError = 'Please enter a habit title.');
+                  return;
+                }
+                Navigator.of(dialogCtx).pop(
+                  DailyPlanTask(
+                    id: 'task_${DateTime.now().millisecondsSinceEpoch}',
+                    title: title,
+                    note: noteCtrl.text.trim(),
+                    timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
+                  ),
+                );
+              },
+              child: const Text('Add habit'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
-          ),
-          FilledButton(
-            key: const Key('stitch_add_task_confirm_btn'),
-            style: FilledButton.styleFrom(
-              backgroundColor: NETokens.deepGreen,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              final title = titleCtrl.text.trim();
-              if (title.isEmpty) return;
-              Navigator.of(dialogCtx).pop(
-                DailyPlanTask(
-                  id: 'task_${DateTime.now().millisecondsSinceEpoch}',
-                  title: title,
-                  note: noteCtrl.text.trim(),
-                  timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
-                ),
-              );
-            },
-            child: const Text('Add habit'),
-          ),
-        ],
       ),
     );
 
@@ -2224,59 +2250,74 @@ class _StitchScreenHostWidgetState
     );
     final timeCtrl = TextEditingController(text: suggested);
 
+    String? timeError;
     final chosen = await showDialog<String>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(NETokens.radiusLg),
-        ),
-        title: const Text(
-          'Reschedule daily habit',
-          style: TextStyle(
-            fontWeight: FontWeight.w700,
-            fontSize: 17,
-            color: NETokens.primary,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: NETokens.background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(NETokens.radiusLg),
           ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              task.title,
-              style: const TextStyle(
-                fontWeight: FontWeight.w600,
-                fontSize: 13.5,
-                color: NETokens.primary,
-              ),
+          title: const Text(
+            'Reschedule daily habit',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 17,
+              color: NETokens.primary,
             ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: timeCtrl,
-              decoration: const InputDecoration(
-                labelText: 'New time window',
-                hintText: 'e.g. 4:30 PM',
-                border: OutlineInputBorder(),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                task.title,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w600,
+                  fontSize: 13.5,
+                  color: NETokens.primary,
+                ),
               ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: timeCtrl,
+                onChanged: (_) {
+                  if (timeError != null) {
+                    setDialogState(() => timeError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'New time window',
+                  hintText: 'e.g. 4:30 PM',
+                  border: const OutlineInputBorder(),
+                  errorText: timeError,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
+            ),
+            FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: NETokens.deepGreen,
+                foregroundColor: Colors.white,
+              ),
+              onPressed: () {
+                final val = timeCtrl.text.trim();
+                if (val.isEmpty) {
+                  setDialogState(() => timeError = 'Please enter a time slot.');
+                  return;
+                }
+                Navigator.of(dialogCtx).pop(val);
+              },
+              child: const Text('Save time'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
-          ),
-          FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: NETokens.deepGreen,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () =>
-                Navigator.of(dialogCtx).pop(timeCtrl.text.trim()),
-            child: const Text('Save time'),
-          ),
-        ],
       ),
     );
     timeCtrl.dispose();
@@ -2296,7 +2337,7 @@ class _StitchScreenHostWidgetState
       ref.listen(
         todayStateProvider.select(
           (s) =>
-              '${s.userProfile?.displayName ?? ''}:${s.userProfile?.hasAvatar ?? false}:${s.userProfile?.skinTone ?? ''}:${s.userProfile?.heightCm ?? ''}:${s.userProfile?.weightKg ?? ''}:${s.userProfile?.primaryGoals.join(',') ?? ''}:${s.tasks.length}:${s.completedTaskCount}:${s.telemetry.streakDays}:${s.telemetry.streakLabel}:${s.isTasksLoading}',
+              '${s.userProfile?.displayName ?? ''}:${s.userProfile?.hasAvatar ?? false}:${s.userProfile?.skinTone ?? ''}:${s.userProfile?.heightCm ?? ''}:${s.userProfile?.weightKg ?? ''}:${s.userProfile?.primaryGoals.join(',') ?? ''}:${s.tasks.map((t) => '${t.id}:${t.status.name}:${t.timeString}:${t.isCompleted}:${t.isUpNext}').join('|')}:${s.tasksError ?? ''}:${s.telemetry.streakDays}:${s.telemetry.streakLabel}:${s.isTasksLoading}',
         ),
         (_, __) => _pushTodayStateToScreen18(),
       );

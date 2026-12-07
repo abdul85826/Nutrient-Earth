@@ -11,6 +11,7 @@ class DailyPlanSection extends StatefulWidget {
   final ValueChanged<int> onToggleTask;
   final ValueChanged<int>? onSkipTask;
   final ValueChanged<int>? onRescheduleTask;
+  final ValueChanged<int>? onDeleteTask;
   final VoidCallback? onWhyRoutineTap;
   final ValueChanged<DailyPlanTask>? onViewEvidenceTap;
   final String? goalLabel;
@@ -28,6 +29,7 @@ class DailyPlanSection extends StatefulWidget {
     required this.onToggleTask,
     this.onSkipTask,
     this.onRescheduleTask,
+    this.onDeleteTask,
     this.onWhyRoutineTap,
     this.onViewEvidenceTap,
     this.goalLabel,
@@ -506,6 +508,19 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                         ),
                       ),
                     ),
+                  if (widget.onDeleteTask != null)
+                    InkWell(
+                      key: Key('daily_task_delete_$index'),
+                      onTap: () => widget.onDeleteTask!(index),
+                      child: Text(
+                        'Delete',
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: NETokens.error,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -657,15 +672,20 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                       ),
                     ),
                   ],
-                  if (!task.isCompleted &&
-                      !isSkipped &&
-                      (isMissed || widget.onRescheduleTask != null || widget.onSkipTask != null))
+                  if ((!task.isCompleted &&
+                          !isSkipped &&
+                          (isMissed ||
+                              widget.onRescheduleTask != null ||
+                              widget.onSkipTask != null)) ||
+                      widget.onDeleteTask != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 5),
                       child: Wrap(
                         spacing: 12,
                         children: [
-                          if (widget.onRescheduleTask != null)
+                          if (!task.isCompleted &&
+                              !isSkipped &&
+                              widget.onRescheduleTask != null)
                             InkWell(
                               key: Key('daily_task_reschedule_$index'),
                               onTap: () => widget.onRescheduleTask!(index),
@@ -678,7 +698,9 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                                 ),
                               ),
                             ),
-                          if (widget.onSkipTask != null)
+                          if (!task.isCompleted &&
+                              !isSkipped &&
+                              widget.onSkipTask != null)
                             InkWell(
                               key: Key('daily_task_skip_$index'),
                               onTap: () => widget.onSkipTask!(index),
@@ -688,6 +710,19 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                                   fontSize: 11,
                                   fontWeight: FontWeight.w600,
                                   color: NETokens.textMuted,
+                                ),
+                              ),
+                            ),
+                          if (widget.onDeleteTask != null)
+                            InkWell(
+                              key: Key('daily_task_delete_$index'),
+                              onTap: () => widget.onDeleteTask!(index),
+                              child: Text(
+                                'Delete',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: NETokens.error,
                                 ),
                               ),
                             ),

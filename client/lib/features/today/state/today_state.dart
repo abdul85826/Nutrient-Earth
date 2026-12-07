@@ -551,33 +551,77 @@ class TodayNotifier extends StateNotifier<TodayState> {
           );
         } catch (_) {}
       } else {
-        final remainingCompleted = updatedList.where((t) => t.isCompleted).length;
-        try {
-          UserStreakSummary updatedStreak;
-          final service = _streakEngineService;
-          if (service is SupabaseStreakEngineService) {
-            updatedStreak = await service.revertTodayTaskQualification(
-              userId: uid,
-              remainingCompletedTasksToday: remainingCompleted,
-            );
-          } else if (service is InMemoryStreakEngineService) {
-            updatedStreak = await service.revertTodayTaskQualification(
-              userId: uid,
-              remainingCompletedTasksToday: remainingCompleted,
-            );
-          } else {
-            updatedStreak = await service.reconcileStreak(userId: uid);
-          }
-          if (!mounted) return;
-          state = state.copyWith(
-            telemetry: state.telemetry.copyWith(
-              streakDays: updatedStreak.currentStreak,
-              streakLabel: updatedStreak.streakLabel,
-            ),
-          );
-        } catch (_) {}
+        await _revertTodayStreakIfUncompleted(uid, updatedList);
       }
     }
+  }
+
+  Future<void> _revertTodayStreakIfUncompleted(
+    String uid,
+    List<DailyPlanTask> updatedList,
+  ) async {
+    final remainingCompleted = updatedList.where((t) => t.isCompleted).length;
+    try {
+      UserStreakSummary updatedStreak;
+      final service = _streakEngineService;
+      if (service is SupabaseStreakEngineService) {
+        updatedStreak = await service.revertTodayTaskQualification(
+          userId: uid,
+          remainingCompletedTasksToday: remainingCompleted,
+        );
+      } else if (service is InMemoryStreakEngineService) {
+        updatedStreak = await service.revertTodayTaskQualification(
+          userId: uid,
+          remainingCompletedTasksToday: remainingCompleted,
+        );
+      } else {
+        updatedStreak = await service.reconcileStreak(userId: uid);
+      }
+      if (!mounted) return;
+      state = state.copyWith(
+        telemetry: state.telemetry.copyWith(
+          streakDays: updatedStreak.currentStreak,
+          streakLabel: updatedStreak.streakLabel,
+        ),
+      );
+    } catch (_) {}
+  }
+
+  Future<bool> deleteTask(int index) async {
+    if (!mounted || index < 0 || index >= state.tasks.length) return false;
+    final previousList = List<DailyPlanTask>.from(state.tasks);
+    final updatedList = List<DailyPlanTask>.from(state.tasks);
+    final removedTask = updatedList.removeAt(index);
+
+    final now = _clock();
+    final evaluated = _applySchedule(updatedList, now);
+    state = state.copyWith(
+      tasks: evaluated,
+      lastScheduleEvaluatedAt: now,
+      clearTasksError: true,
+    );
+
+    final uid = _effectiveUserId;
+    if (removedTask.id.isNotEmpty) {
+      final persisted = await _taskRepository.deleteTask(
+        removedTask.id,
+        userId: uid,
+      );
+      if (!mounted) return persisted;
+      if (!persisted && SupabaseConfig.client?.auth.currentUser != null) {
+        state = state.copyWith(
+          tasks: previousList,
+          tasksError:
+              'Could not delete habit right now. Check your connection and retry.',
+        );
+        return false;
+      }
+    }
+
+    if (removedTask.isCompleted && uid != null && uid.isNotEmpty) {
+      await _revertTodayStreakIfUncompleted(uid, updatedList);
+    }
+    return true;
   }
 
   Future<bool> addTask(DailyPlanTask task) async {

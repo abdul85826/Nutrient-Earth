@@ -101,74 +101,86 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     final noteCtrl = TextEditingController();
     final timeCtrl = TextEditingController(text: '9:00 AM');
 
+    String? titleError;
     final created = await showDialog<DailyPlanTask>(
       context: context,
-      builder: (dialogCtx) => AlertDialog(
-        backgroundColor: NETokens.background,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusLg)),
-        title: const Text(
-          'Add daily habit',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: NETokens.primary),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              key: const Key('add_task_title_field'),
-              controller: titleCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Habit title',
-                hintText: 'e.g. Post-lunch 12-minute walk',
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          backgroundColor: NETokens.background,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(NETokens.radiusLg)),
+          title: const Text(
+            'Add daily habit',
+            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 18, color: NETokens.primary),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                key: const Key('add_task_title_field'),
+                controller: titleCtrl,
+                onChanged: (_) {
+                  if (titleError != null) {
+                    setDialogState(() => titleError = null);
+                  }
+                },
+                decoration: InputDecoration(
+                  labelText: 'Habit title',
+                  hintText: 'e.g. Post-lunch 12-minute walk',
+                  errorText: titleError,
+                ),
+                textInputAction: TextInputAction.next,
               ),
-              textInputAction: TextInputAction.next,
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('add_task_time_field'),
+                controller: timeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Time slot',
+                  hintText: 'e.g. 1:30 PM',
+                ),
+                textInputAction: TextInputAction.next,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const Key('add_task_note_field'),
+                controller: noteCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Optional note',
+                  hintText: 'Why or how much',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(),
+              child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
             ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('add_task_time_field'),
-              controller: timeCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Time slot',
-                hintText: 'e.g. 1:30 PM',
+            FilledButton(
+              key: const Key('add_task_confirm_btn'),
+              style: FilledButton.styleFrom(
+                backgroundColor: NETokens.deepGreen,
+                foregroundColor: Colors.white,
               ),
-              textInputAction: TextInputAction.next,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              key: const Key('add_task_note_field'),
-              controller: noteCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Optional note',
-                hintText: 'Why or how much',
-              ),
+              onPressed: () {
+                final title = titleCtrl.text.trim();
+                if (title.isEmpty) {
+                  setDialogState(() => titleError = 'Please enter a habit title.');
+                  return;
+                }
+                Navigator.of(dialogCtx).pop(
+                  DailyPlanTask(
+                    id: 'task_${DateTime.now().millisecondsSinceEpoch}',
+                    title: title,
+                    note: noteCtrl.text.trim(),
+                    timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
+                  ),
+                );
+              },
+              child: const Text('Add habit'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogCtx).pop(),
-            child: const Text('Cancel', style: TextStyle(color: NETokens.textMuted)),
-          ),
-          FilledButton(
-            key: const Key('add_task_confirm_btn'),
-            style: FilledButton.styleFrom(
-              backgroundColor: NETokens.deepGreen,
-              foregroundColor: Colors.white,
-            ),
-            onPressed: () {
-              final title = titleCtrl.text.trim();
-              if (title.isEmpty) return;
-              Navigator.of(dialogCtx).pop(
-                DailyPlanTask(
-                  id: 'task_${DateTime.now().millisecondsSinceEpoch}',
-                  title: title,
-                  note: noteCtrl.text.trim(),
-                  timeString: timeCtrl.text.trim().isEmpty ? 'Daily' : timeCtrl.text.trim(),
-                ),
-              );
-            },
-            child: const Text('Add habit'),
-          ),
-        ],
       ),
     );
 
@@ -271,6 +283,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                       },
                       onSkipTask: (index) async {
                         await notifier.skipTask(index);
+                      },
+                      onDeleteTask: (index) async {
+                        await notifier.deleteTask(index);
                       },
                       onRescheduleTask: (index) async {
                         if (index < 0 || index >= state.tasks.length) return;

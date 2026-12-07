@@ -322,6 +322,36 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('0 of 3 done'), findsOneWidget);
 
+      // Add Habit validation (empty title shows error instead of silent failure), then create + delete
+      final addBtn = find.byKey(const Key('daily_plan_add_btn'));
+      await tester.ensureVisible(addBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(addBtn);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const Key('add_task_confirm_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('Please enter a habit title.'), findsOneWidget);
+
+      await tester.enterText(
+        find.byKey(const Key('add_task_title_field')),
+        'Evening herbal tea check',
+      );
+      await tester.tap(find.byKey(const Key('add_task_confirm_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 of 4 done'), findsOneWidget);
+      expect(find.text('Evening herbal tea check'), findsOneWidget);
+
+      final deleteBtn = find.byKey(const Key('daily_task_delete_3'));
+      await tester.ensureVisible(deleteBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(deleteBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.text('0 of 3 done'), findsOneWidget);
+      expect(find.text('Evening herbal tea check'), findsNothing);
+
       // Section 5: Learn Section
       expect(find.text('Learn for today'), findsOneWidget);
 
@@ -337,6 +367,44 @@ void main() {
       expect(find.text('New Conversation'), findsOneWidget);
       expect(find.text('CONVERSATIONS'), findsOneWidget);
       expect(find.textContaining('Sarah Jenkins'), findsNothing);
+    });
+
+    test('TodayNotifier.deleteTask removes task and reconciles streak cleanly', () async {
+      final taskRepo = InMemoryTaskRepository({
+        'user-del': [
+          const DailyPlanTask(
+            id: 'del-1',
+            title: 'Hydrate',
+            note: '250ml',
+            timeString: '8:00 AM',
+          ),
+        ],
+      });
+      final streakService = InMemoryStreakEngineService();
+      final container = ProviderContainer(
+        overrides: [
+          taskRepositoryProvider.overrideWithValue(taskRepo),
+          streakEngineServiceProvider.overrideWithValue(streakService),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final notifier = TodayNotifier(
+        userId: 'user-del',
+        taskRepository: taskRepo,
+        streakEngineService: streakService,
+      );
+      await notifier.loadDailyTasks();
+      expect(notifier.state.tasks.length, 1);
+
+      await notifier.toggleTask(0);
+      expect(notifier.state.tasks.first.isCompleted, isTrue);
+      expect(notifier.state.telemetry.streakDays, 1);
+
+      final deleted = await notifier.deleteTask(0);
+      expect(deleted, isTrue);
+      expect(notifier.state.tasks, isEmpty);
+      expect(notifier.state.telemetry.streakDays, 0);
     });
   });
 }

@@ -296,6 +296,10 @@
     </div>
     <span id="daily-plan-missed-pill" class="hidden px-2 py-0.5 rounded-full bg-[#FEF3C7] text-[#92400E] text-[10.5px] font-bold border border-[#FDE68A]"></span>
   </div>
+  <div id="daily-plan-error-banner" class="hidden rounded-[12px] bg-[#FEF2F2] border border-[#FECACA] px-3 py-2 flex items-center justify-between gap-2">
+    <span id="daily-plan-error-text" class="text-[12px] font-semibold text-[#991B1B] leading-snug"></span>
+    <button type="button" onclick="handleRefreshDailyPlan()" class="text-[11.5px] font-bold text-[#991B1B] hover:underline shrink-0 cursor-pointer">Retry</button>
+  </div>
   <!-- Dynamic Task List populated by JS -->
   <div id="daily-plan-tasks" class="space-y-1.5 divide-y divide-[#F1EBE0]">
     <!-- Populated by JavaScript renderDailyTasks() -->
@@ -594,6 +598,23 @@
     }
   };
 
+  window.deleteTaskItem = function(index) {
+    if (index >= 0 && index < dailyTasks.length) {
+      var target = dailyTasks[index];
+      dailyTasks.splice(index, 1);
+      renderDailyTasks();
+      if (window.NEBridge) {
+        window.NEBridge.send('DELETE_TASK', { index: index, taskId: target.id });
+      }
+    }
+  };
+
+  window.handleRefreshDailyPlan = function() {
+    if (window.NEBridge) {
+      window.NEBridge.send('REFRESH_DAILY_PLAN');
+    }
+  };
+
   // Render Daily Tasks List (single active NOW invariant + Missed/Skipped/Rescheduled controls)
   function renderDailyTasks() {
     var container = document.getElementById('daily-plan-tasks');
@@ -703,6 +724,7 @@
         }
         html += '    <button type="button" onclick="event.stopPropagation(); rescheduleTaskItem(' + index + ')" class="text-[11.5px] font-semibold text-[#4F6359] hover:text-[#051F20] cursor-pointer">Reschedule</button>';
         html += '    <button type="button" onclick="event.stopPropagation(); skipTaskItem(' + index + ')" class="text-[11.5px] font-semibold text-[#7D8F85] hover:text-[#051F20] cursor-pointer">Skip</button>';
+        html += '    <button type="button" data-delete-task-id="' + escapeHtml(task.id) + '" onclick="event.stopPropagation(); deleteTaskItem(' + index + ')" class="text-[11.5px] font-semibold text-[#991B1B] hover:underline cursor-pointer">Delete</button>';
         html += '  </div>';
         html += '</div>';
       } else {
@@ -736,12 +758,13 @@
         if (task.note) {
           html += '  <p class="text-[12px] text-[#4F6359] pl-9 mt-0.5">' + escapeHtml(task.note) + '</p>';
         }
+        html += '  <div class="pl-9 mt-1 flex items-center gap-3">';
         if (!isCompleted && !isSkipped) {
-          html += '  <div class="pl-9 mt-1 flex items-center gap-3">';
           html += '    <button type="button" onclick="event.stopPropagation(); rescheduleTaskItem(' + index + ')" class="text-[11px] font-bold text-[#166534] hover:underline cursor-pointer">Reschedule</button>';
           html += '    <button type="button" onclick="event.stopPropagation(); skipTaskItem(' + index + ')" class="text-[11px] font-semibold text-[#7D8F85] hover:text-[#051F20] cursor-pointer">Skip</button>';
-          html += '  </div>';
         }
+        html += '    <button type="button" data-delete-task-id="' + escapeHtml(task.id) + '" onclick="event.stopPropagation(); deleteTaskItem(' + index + ')" class="text-[11px] font-semibold text-[#991B1B] hover:underline cursor-pointer">Delete</button>';
+        html += '  </div>';
         html += '</div>';
       }
     });
@@ -1267,6 +1290,18 @@
             hasAvatarProfile = stored;
             renderAvatarState(hasAvatarProfile);
           } catch (e) {}
+        }
+
+        var taskErrBanner = document.getElementById('daily-plan-error-banner');
+        var taskErrText = document.getElementById('daily-plan-error-text');
+        if (taskErrBanner && taskErrText) {
+          if (typeof data.tasksError === 'string' && data.tasksError.trim().length > 0) {
+            taskErrText.textContent = data.tasksError.trim();
+            taskErrBanner.classList.remove('hidden');
+          } else {
+            taskErrText.textContent = '';
+            taskErrBanner.classList.add('hidden');
+          }
         }
 
         if (Array.isArray(data.tasks)) {
