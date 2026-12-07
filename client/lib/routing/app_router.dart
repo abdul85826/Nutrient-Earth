@@ -481,6 +481,10 @@ GoRouter createAppRouter({
         path: '/chat',
         builder: (context, state) => const IntelligenceWorkspaceScreen(),
       ),
+      GoRoute(
+        path: '/explore',
+        builder: (context, state) => const IntelligenceWorkspaceScreen(),
+      ),
     ],
   );
 }

@@ -30,11 +30,14 @@ import 'package:nutrient_earth_client/core/services/research_persistence_service
 import 'package:nutrient_earth_client/core/services/session_cleanup_service.dart';
 import 'package:nutrient_earth_client/core/services/streak/streak_engine_service.dart';
 import 'package:nutrient_earth_client/core/services/task_repository.dart';
+import 'package:nutrient_earth_client/core/services/web_storage_cleanup.dart';
 import 'package:nutrient_earth_client/core/services/workspace/workspace_repository.dart';
+import 'package:nutrient_earth_client/features/chat/presentation/intelligence_workspace_screen.dart';
 import 'package:nutrient_earth_client/features/explore/state/explore_state.dart';
 import 'package:nutrient_earth_client/features/onboarding/data/onboarding_storage_service.dart';
 import 'package:nutrient_earth_client/features/onboarding/state/onboarding_journey_state.dart';
 import 'package:nutrient_earth_client/features/profile/presentation/profile_screen.dart';
+import 'package:nutrient_earth_client/routing/app_router.dart';
 
 class _TestAuthService implements AuthService {
   User? _user;
@@ -332,10 +335,13 @@ void main() {
       'ne_health_memory_usr_clean': '[]',
       'ne_feedback_history_usr_clean': '[]',
       'ne_active_conv_usr_clean': 'conv-123',
+      'ne_msgs_usr_clean_conv1': '[{"text":"secret"}]',
+      'ne_msgs_usr_clean_conv2': '[{"text":"secret2"}]',
       'ne_streak_idem_usr_other': '["idem_keep"]',
       'ne_streak_pending_usr_other': '[{"id":"pending_keep"}]',
       'ne_feedback_history_usr_other': '["keep"]',
       'ne_active_conv_usr_other': 'conv-keep',
+      'ne_msgs_usr_other_conv1': '[{"text":"other-secret"}]',
     });
 
     final auth = _TestAuthService()..signInMock('usr_clean');
@@ -357,10 +363,13 @@ void main() {
     expect(prefs.containsKey('ne_health_memory_usr_clean'), isFalse);
     expect(prefs.containsKey('ne_feedback_history_usr_clean'), isFalse);
     expect(prefs.containsKey('ne_active_conv_usr_clean'), isFalse);
+    expect(prefs.containsKey('ne_msgs_usr_clean_conv1'), isFalse);
+    expect(prefs.containsKey('ne_msgs_usr_clean_conv2'), isFalse);
     expect(prefs.getString('ne_streak_idem_usr_other'), '["idem_keep"]');
     expect(prefs.getString('ne_streak_pending_usr_other'), '[{"id":"pending_keep"}]');
     expect(prefs.getString('ne_feedback_history_usr_other'), '["keep"]');
     expect(prefs.getString('ne_active_conv_usr_other'), 'conv-keep');
+    expect(prefs.getString('ne_msgs_usr_other_conv1'), '[{"text":"other-secret"}]');
   });
 
   test('SupabaseWorkspaceRepository isolates project & saved-item caches per user', () async {
@@ -486,5 +495,89 @@ void main() {
     expect(recoveringRepo.getCachedProfileSync('usr_sync_fail')?.onboardingCompleted, isTrue);
     expect(prefs.containsKey('ne_cached_profile_usr_sync_fail'), isTrue);
     expect(prefs.containsKey('ne_staged_onboarding_v1'), isFalse);
+  });
+
+  test('buildSessionWebStorageCleanupKeys targets explicit Stitch session keys without leaking other users', () {
+    final keys = buildSessionWebStorageCleanupKeys(userId: 'usr_alpha');
+    expect(
+      keys,
+      containsAll([
+        'nutrient_earth_selected_goals',
+        'nutrient_earth_selected_difficulties',
+        'nutrient_earth_daily_impacts',
+        'nutrient_earth_diet_pattern',
+        'nutrient_earth_allergens',
+        'ne_daily_plan_tasks',
+        'ne_avatar_created',
+        'ne_avatar_skin_tone',
+        'ne_avatar_created_usr_alpha',
+        'ne_avatar_skin_tone_usr_alpha',
+      ]),
+    );
+    expect(keys, isNot(contains('ne_avatar_created_usr_beta')));
+    expect(keys, isNot(contains('config.json')));
+  });
+
+  testWidgets('/explore fails closed when unauthenticated and resolves IntelligenceWorkspaceScreen when authenticated', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    final auth = _TestAuthService();
+    addTearDown(auth.dispose);
+    final profileRepo = _ScopedProfileRepository(auth);
+    const storage = OnboardingStorageService();
+
+    // Unauthenticated access redirects away from /explore -> /welcome
+    final unauthRouter = createAppRouter(
+      authService: auth,
+      profileRepository: profileRepo,
+      storageService: storage,
+      initialLocation: '/explore',
+    );
+    addTearDown(unauthRouter.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('explore_unauth_scope'),
+        overrides: [
+          authServiceProvider.overrideWithValue(auth),
+          profileRepositoryProvider.overrideWithValue(profileRepo),
+        ],
+        child: MaterialApp.router(routerConfig: unauthRouter),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(unauthRouter.routeInformationProvider.value.uri.path, equals('/welcome'));
+
+    // Authenticated access renders IntelligenceWorkspaceScreen without GoRouter 404
+    auth.signInMock('usr_explore_ok');
+    profileRepo.store['usr_explore_ok'] =
+        _sampleProfile('usr_explore_ok', name: 'Explorer', age: 30);
+
+    final authRouter = createAppRouter(
+      authService: auth,
+      profileRepository: profileRepo,
+      storageService: storage,
+      initialLocation: '/explore',
+    );
+    addTearDown(authRouter.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        key: const ValueKey('explore_auth_scope'),
+        overrides: [
+          authServiceProvider.overrideWithValue(auth),
+          profileRepositoryProvider.overrideWithValue(profileRepo),
+          taskRepositoryProvider.overrideWithValue(InMemoryTaskRepository()),
+          streakEngineServiceProvider.overrideWithValue(InMemoryStreakEngineService()),
+          workspaceRepositoryProvider.overrideWithValue(SupabaseWorkspaceRepository()),
+        ],
+        child: MaterialApp.router(routerConfig: authRouter),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(IntelligenceWorkspaceScreen), findsOneWidget);
+    expect(find.text('Page Not Found'), findsNothing);
   });
 }

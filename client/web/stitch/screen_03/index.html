@@ -430,8 +430,10 @@
     }
   }
 
+  window.__neAuthOtpState = window.__neAuthOtpState || { verifying: false, resending: false };
+
   function restoreResendButton() {
-    isResendingOtp = false;
+    window.__neAuthOtpState.resending = false;
     var resendBtn = document.getElementById('resend-otp-btn');
     if (resendBtn) {
       resendBtn.disabled = false;
@@ -441,8 +443,8 @@
   }
 
   function backToEmailInput() {
-    isVerifyingOtp = false;
-    isResendingOtp = false;
+    window.__neAuthOtpState.verifying = false;
+    window.__neAuthOtpState.resending = false;
     var otpContainer = document.getElementById('otp-input-container');
     var emailContainer = document.getElementById('email-input-container');
     if (otpContainer) otpContainer.classList.add('hidden');
@@ -468,7 +470,7 @@
   }
 
   function resendOtpCode() {
-    if (!submittedUserEmail || isVerifyingOtp || isResendingOtp) return;
+    if (!submittedUserEmail || window.__neAuthOtpState.verifying || window.__neAuthOtpState.resending) return;
     var resendBtn = document.getElementById('resend-otp-btn');
     if (resendBtn && resendBtn.disabled) return;
     var otpErr = document.getElementById('otp-error-msg');
@@ -484,7 +486,7 @@
       }
     }
     if (otpErr) otpErr.classList.add('hidden');
-    isResendingOtp = true;
+    window.__neAuthOtpState.resending = true;
     if (resendBtn) {
       resendBtn.disabled = true;
       resendBtn.classList.add('opacity-50', 'cursor-not-allowed');
@@ -600,8 +602,7 @@
   var turnstileWidgetId = null;
   var currentTurnstileToken = null;
   var isSubmitting = false;
-  var isVerifyingOtp = false;
-  var isResendingOtp = false;
+  var otpState = window.__neAuthOtpState = window.__neAuthOtpState || { verifying: false, resending: false };
   var turnstileInitAttempts = 0;
   var turnstileLayoutAttempts = 0;
   var turnstileTimeoutCount = 0;
@@ -941,11 +942,11 @@
       return;
     }
     if (data.type === 'OTP_VERIFICATION_FAILED') {
-      isVerifyingOtp = false;
+      otpState.verifying = false;
       var submitOtpBtn = document.getElementById('submit-otp-btn');
       if (submitOtpBtn) submitOtpBtn.disabled = false;
       var resendAfterFailBtn = document.getElementById('resend-otp-btn');
-      if (resendAfterFailBtn && !isResendingOtp) {
+      if (resendAfterFailBtn && !otpState.resending) {
         resendAfterFailBtn.disabled = false;
         resendAfterFailBtn.classList.remove('opacity-50', 'cursor-not-allowed');
       }
@@ -1045,7 +1046,7 @@
     if (submitOtpBtn) {
       submitOtpBtn.addEventListener('click', function(e) {
         e.preventDefault();
-        if (isVerifyingOtp || isResendingOtp) return;
+        if (otpState.verifying || otpState.resending) return;
         var otpField = document.getElementById('otp-code-field');
         var code = otpField ? otpField.value.trim() : '';
         var errEl = document.getElementById('otp-error-msg');
@@ -1058,7 +1059,7 @@
           return;
         }
         if (errEl) errEl.classList.add('hidden');
-        isVerifyingOtp = true;
+        otpState.verifying = true;
         submitOtpBtn.disabled = true;
         var resendWhileVerifyingBtn = document.getElementById('resend-otp-btn');
         if (resendWhileVerifyingBtn) {

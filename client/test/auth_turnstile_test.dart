@@ -514,13 +514,25 @@ void main() {
       await firstVerify;
       await tester.pump();
 
-      // 5) screen_03 Turnstile script generation & OTP resend mutual-exclusion guards present in both copies
+      // 5) screen_03 Turnstile script generation & shared OTP state guards present in both copies
       final assetHtml = File('assets/stitch/screen_03/index.html').readAsStringSync();
       final webHtml = File('web/stitch/screen_03/index.html').readAsStringSync();
       expect(assetHtml, equals(webHtml));
       expect(assetHtml, contains('turnstileScriptGeneration'));
-      expect(assetHtml, contains('isVerifyingOtp'));
-      expect(assetHtml, contains('isResendingOtp'));
+      expect(assetHtml, contains('__neAuthOtpState'));
+      expect(assetHtml, isNot(contains('isVerifyingOtp')));
+      expect(assetHtml, isNot(contains('isResendingOtp')));
+
+      // 6) screen_02 mobile badge wrap & screen_17 basics label parity
+      final screen02Asset = File('assets/stitch/screen_02/index.html').readAsStringSync();
+      final screen02Web = File('web/stitch/screen_02/index.html').readAsStringSync();
+      expect(screen02Asset, equals(screen02Web));
+      expect(screen02Asset, contains('whitespace-normal sm:whitespace-nowrap'));
+
+      final screen17Asset = File('assets/stitch/screen_17/index.html').readAsStringSync();
+      final screen17Web = File('web/stitch/screen_17/index.html').readAsStringSync();
+      expect(screen17Asset, equals(screen17Web));
+      expect(screen17Asset, contains("'basics': 'I know the basics'"));
     });
   });
 }

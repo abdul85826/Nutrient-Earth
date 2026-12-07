@@ -20,6 +20,7 @@ import 'auth_service.dart';
 import 'lifecycle/user_account_lifecycle_service.dart';
 import 'profile_repository.dart';
 import 'startup_coordinator.dart';
+import 'web_storage_cleanup.dart';
 import 'workspace/workspace_repository.dart';
 
 class SessionCleanupService {
@@ -51,10 +52,17 @@ class SessionCleanupService {
         await prefs.remove('ne_health_memory_$cleanId');
         await prefs.remove('ne_feedback_history_$cleanId');
         await prefs.remove('ne_active_conv_$cleanId');
+        final msgPrefix = 'ne_msgs_${cleanId}_';
+        for (final key in prefs.getKeys().toList()) {
+          if (key.startsWith(msgPrefix)) {
+            await prefs.remove(key);
+          }
+        }
       } catch (_) {}
     }
 
     await storageService.clearStagedOnboarding();
+    await clearStitchSessionWebStorage(userId: userId);
     onResetMemoryState?.call();
   }
 

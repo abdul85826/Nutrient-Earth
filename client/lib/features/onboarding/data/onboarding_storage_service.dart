@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../core/services/web_storage_cleanup.dart';
 import '../state/onboarding_journey_state.dart';
 
 class OnboardingStorageService {
@@ -127,6 +128,7 @@ class OnboardingStorageService {
       final prefs = await _getPrefs();
       await prefs.remove(_storageKey);
       await prefs.remove(_timestampKey);
+      await clearStitchOnboardingWebStorage();
       debugPrint('[OnboardingStorage] Staged onboarding data wiped.');
     } catch (e) {
       debugPrint('[OnboardingStorage] Error clearing staged onboarding: $e');
