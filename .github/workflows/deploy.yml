@@ -37,6 +37,7 @@ jobs:
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
           channel: 'stable'
+          flutter-version: '3.47.1'
           cache: true
 
       - name: Verify Environment
@@ -85,6 +86,11 @@ jobs:
 
           if find build/web -type f -name ".env" | grep -q .; then
             echo "ERROR: Private environment file found in Web output."
+            exit 1
+          fi
+
+          if grep -rInE 'gsk_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{20,}|sk-or-[A-Za-z0-9_-]{20,}' build/web/main.dart.js build/web/assets/config.json 2>/dev/null | grep -q .; then
+            echo "ERROR: Provider API key pattern found in Web output (provider keys must never ship in the client bundle; the Edge Function holds them server-side)."
             exit 1
           fi
 
