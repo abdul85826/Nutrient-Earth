@@ -1994,6 +1994,31 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     return cleaned.isNotEmpty ? cleaned : rawQuery.trim();
   }
 
+  // Conservative publication-type appraisal: only explicit EuropePMC
+  // publication types may upgrade design/human grading; anything
+  // unrecognized stays unspecified (never upgraded to human evidence).
+  static StudyDesignGrade _studyDesignFromPubTypes(List<String> pubTypes) {
+    final joined = pubTypes.join(' ').toLowerCase();
+    if (joined.contains('meta-analysis') || joined.contains('systematic review')) {
+      return StudyDesignGrade.systematicReviewMetaAnalysis;
+    }
+    if (joined.contains('randomized')) {
+      return StudyDesignGrade.randomizedControlledTrial;
+    }
+    if (joined.contains('cohort')) return StudyDesignGrade.cohortStudy;
+    if (joined.contains('in vitro')) return StudyDesignGrade.inVitroPharmacokinetics;
+    if (joined.contains('case-control') ||
+        joined.contains('cross-sectional') ||
+        joined.contains('observational') ||
+        joined.contains('clinical trial')) {
+      return StudyDesignGrade.observational;
+    }
+    return StudyDesignGrade.unspecified;
+  }
+
+  static bool _isHumanTrialFromPubTypes(List<String> pubTypes) =>
+      pubTypes.join(' ').toLowerCase().contains('randomized');
+
   // 7. Research Paper & Study Evaluation
   Future<UniversalIntelligenceAnswer> _handleResearchPaperEvaluation(
     String query,
@@ -2072,6 +2097,8 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
                 ? 'https://pubmed.ncbi.nlm.nih.gov/${a.pmid}/'
                 : (a.doi != null && a.doi!.isNotEmpty ? 'https://doi.org/${a.doi}' : null),
             evidenceGrade: 'EuropePMC / PubMed Indexed Study',
+            studyDesign: _studyDesignFromPubTypes(a.publicationTypes),
+            isHumanTrial: _isHumanTrialFromPubTypes(a.publicationTypes),
           ),
         );
       }

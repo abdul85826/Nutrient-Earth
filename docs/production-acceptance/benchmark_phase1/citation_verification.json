@@ -1,0 +1,58 @@
+{
+  "generated_at_unix": 1796826390,
+  "checks": [
+    {
+      "case": "live_search_top_record",
+      "error": "ReadTimeout: HTTPSConnectionPool(host='www.ebi.ac.uk', port=443): Read timed out. (read timeout=60)"
+    },
+    {
+      "case": "curated_prisma_doi",
+      "doi": "10.1136/bmj.n71",
+      "exists_in_authoritative_source": true,
+      "record": {
+        "pmid": "33782057",
+        "doi": "10.1136/bmj.n71",
+        "title": "The PRISMA 2020 statement: an updated guideline for reporting systematic reviews.",
+        "pubYear": "2021",
+        "hasRetraction": null,
+        "pubTypeList_raw": {
+          "pubType": [
+            "other",
+            "Research Support, Non-U.S. Gov't",
+            "Journal Article",
+            "Research Support, N.I.H., Extramural"
+          ]
+        },
+        "pubType_raw": null,
+        "pubType_type": "ABSENT",
+        "pubTypeList_type": "dict"
+      }
+    },
+    {
+      "case": "curated_prisma_doi_crossref",
+      "doi": "10.1136/bmj.n71",
+      "http_status": 200,
+      "exists_in_authoritative_source": true,
+      "title": "The PRISMA 2020 statement: an updated guideline for reporting systematic reviews",
+      "publisher": "BMJ"
+    },
+    {
+      "case": "fabricated_pmid_negative_control",
+      "pmid": "99999999",
+      "exists_in_authoritative_source": false,
+      "expected": false
+    },
+    {
+      "case": "fabricated_doi_negative_control",
+      "doi": "10.9999/bench.fake.2026",
+      "exists_in_authoritative_source": false,
+      "expected": false
+    },
+    {
+      "case": "retraction_flag_surface",
+      "records_returned": 5,
+      "retracted_flagged": [],
+      "note": "hasRetraction field present on live records"
+    }
+  ]
+}

@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../config/app_config.dart';
 import '../../config/supabase_config.dart';
 import 'model_provider.dart';
+import '../../domain/personal_state/user_consent.dart';
+import '../../services/personal_state/personal_data_foundation_service.dart';
 
 class CachedModelEntry {
   final AIModelResponse response;
@@ -40,6 +42,7 @@ class AIModelRouter {
   final bool _hasCustomGemini;
   final bool _hasCustomOpenRouter;
   final bool _hasCustomDeepSeek;
+  final AiPersonalizationConsentChecker? _consentChecker;
 
   final Map<String, CachedModelEntry> _cache = {};
   static int _requestCounter = 0;
@@ -58,16 +61,20 @@ class AIModelRouter {
     AIModelProvider? openRouterProvider,
     AIModelProvider? deepSeekProvider,
     AIModelProvider? deterministicProvider,
+    AiPersonalizationConsentChecker? consentChecker,
     this.requestTimeout = const Duration(seconds: 15),
     this.cacheTtl = const Duration(minutes: 15),
   })  : _hasCustomGroq = groqProvider != null,
         _hasCustomGemini = geminiProvider != null,
         _hasCustomOpenRouter = openRouterProvider != null,
         _hasCustomDeepSeek = deepSeekProvider != null,
-        groqProvider = groqProvider ?? GroqAIProvider(),
-        geminiProvider = geminiProvider ?? GeminiAIProvider(),
-        openRouterProvider = openRouterProvider ?? OpenRouterAIProvider(),
-        deepSeekProvider = deepSeekProvider ?? DeepSeekEdgeProvider(),
+        _consentChecker = consentChecker,
+        groqProvider = groqProvider ?? GroqAIProvider(consentChecker: consentChecker),
+        geminiProvider = geminiProvider ?? GeminiAIProvider(consentChecker: consentChecker),
+        openRouterProvider =
+            openRouterProvider ?? OpenRouterAIProvider(consentChecker: consentChecker),
+        deepSeekProvider =
+            deepSeekProvider ?? DeepSeekEdgeProvider(consentChecker: consentChecker),
         deterministicProvider = deterministicProvider ?? DeterministicClinicalKnowledgeProvider();
 
   /// Evaluates whether a request can safely read/write cache entries.
@@ -89,6 +96,22 @@ class AIModelRouter {
     return true;
   }
 
+  /// Strips personal profile/memory fields before any provider (direct or
+  /// Edge) can receive them unless explicit `ai_personalization` consent
+  /// is granted for the authenticated user. Fail-closed on checker error
+  /// or missing user identity. Inert when no checker is injected (legacy
+  /// constructions); the Edge gate remains authoritative in production.
+  Future<AIModelRequest> _applyAiPersonalizationConsentGate(
+    AIModelRequest request,
+    String? userId,
+  ) async {
+    return applyAiPersonalizationConsentGate(
+      request,
+      _consentChecker,
+      userIdOverride: userId,
+    );
+  }
+
   static bool _containsRawClinicalPayload(String query) {
     final q = query.toLowerCase();
     return RegExp(
@@ -100,6 +123,14 @@ class AIModelRouter {
   /// Routes and generates response with multi-layer cascading fallback, accurate
   /// failure classification, and non-sensitive developer diagnostics.
   Future<AIModelResponse> routeAndExecute(AIModelRequest request, {String? userId}) async {
+    var gated = await _applyAiPersonalizationConsentGate(request, userId);
+    if (gated.userId == null && userId != null) {
+      gated = requestWithUserId(gated, userId);
+    }
+    return _routeAndExecute(gated, userId: userId);
+  }
+
+  Future<AIModelResponse> _routeAndExecute(AIModelRequest request, {String? userId}) async {
     final totalWatch = Stopwatch()..start();
     final reqId = (request.correlationId?.isNotEmpty == true)
         ? request.correlationId!
@@ -504,5 +535,11 @@ class AIModelRouter {
 }
 
 final modelRouterProvider = Provider<AIModelRouter>((ref) {
-  return AIModelRouter();
+  final foundation = SupabasePersonalDataFoundationService();
+  return AIModelRouter(
+    consentChecker: (userId) => foundation.checkConsent(
+      userId: userId,
+      scope: ConsentScope.aiPersonalization,
+    ),
+  );
 });

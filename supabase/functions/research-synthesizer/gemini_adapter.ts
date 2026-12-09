@@ -21,7 +21,7 @@ import {
   buildUnifiedSystemPrompt,
   isConversationalQuery,
   parseStructuredModelOutput,
-  sanitizeVerifiedCitations,
+  sanitizeVerifiedCitationsDetailed,
 } from './json_extract.ts';
 
 export class GeminiCircuitBreakerOpenError extends Error {
@@ -461,7 +461,13 @@ Respond ONLY with a valid JSON object matching this schema:
     const isConversational = isConversationalQuery(request) ||
       String(parsed.domainCategory || '').toLowerCase().includes('assistant');
 
-    const citations = sanitizeVerifiedCitations(parsed.citations);
+    const { kept: citations, dropped: provenanceDropped } = sanitizeVerifiedCitationsDetailed(
+      parsed.citations,
+      request.groundingContext,
+    );
+    if (provenanceDropped.length > 0) {
+      console.log(JSON.stringify({ event: 'citation_provenance_dropped', dropped: provenanceDropped }));
+    }
     const quick = String(parsed.quickAnswer || '').trim();
     const detailed = String(parsed.detailedExplanation || '').trim();
     const rawSummary = String(parsed.answerSummary || '').trim();

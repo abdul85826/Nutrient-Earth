@@ -20,6 +20,7 @@ class EuropePmcArticleRecord {
   final int citedByCount;
   final bool isOpenAccess;
   final bool hasRetraction;
+  final List<String> publicationTypes;
   final String rawSha256;
 
   const EuropePmcArticleRecord({
@@ -36,6 +37,7 @@ class EuropePmcArticleRecord {
     this.citedByCount = 0,
     this.isOpenAccess = false,
     this.hasRetraction = false,
+    this.publicationTypes = const [],
     required this.rawSha256,
   });
 
@@ -53,6 +55,7 @@ class EuropePmcArticleRecord {
         'citedByCount': citedByCount,
         'isOpenAccess': isOpenAccess,
         'hasRetraction': hasRetraction,
+        'publicationTypes': publicationTypes,
         'rawSha256': rawSha256,
       };
 }
@@ -106,7 +109,16 @@ class DirectEuropePmcClient extends DirectSourceClient {
       final pubYear = doc['pubYear']?.toString() ?? '';
       final cited = int.tryParse(doc['citedByCount']?.toString() ?? '0') ?? 0;
       final isOpenAccess = doc['isOpenAccess'] == 'Y';
-      final hasRetraction = doc['hasRetraction'] == 'Y' || (doc['pubType']?.toString().toLowerCase().contains('retraction') ?? false);
+      final pubTypeList = doc['pubTypeList'];
+      final pubTypeRaw =
+          pubTypeList is Map ? pubTypeList['pubType'] : doc['pubType'];
+      final publicationTypes = pubTypeRaw is List
+          ? pubTypeRaw.map((e) => e.toString()).toList()
+          : pubTypeRaw == null
+              ? const <String>[]
+              : pubTypeRaw.toString().split(',').map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+      final hasRetraction = doc['hasRetraction'] == 'Y' ||
+          publicationTypes.any((t) => t.toLowerCase().contains('retraction'));
 
       return EuropePmcArticleRecord(
         id: doc['id']?.toString(),
@@ -122,6 +134,7 @@ class DirectEuropePmcClient extends DirectSourceClient {
         citedByCount: cited,
         isOpenAccess: isOpenAccess,
         hasRetraction: hasRetraction,
+        publicationTypes: publicationTypes,
         rawSha256: response.sha256Hash,
       );
     }).toList();

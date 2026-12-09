@@ -73,3 +73,17 @@ export class ServerHealthPrivacyGuard {
     return false;
   }
 }
+
+/**
+ * Pure consent gate for server-side personalization context.
+ * True only when an explicit granted `ai_personalization` row exists.
+ * Absent/malformed/revoked consent fails closed (no personal context).
+ */
+export function hasAiPersonalizationConsent(consentRows: unknown): boolean {
+  if (!Array.isArray(consentRows)) return false;
+  return consentRows.some((r) => {
+    if (!r || typeof r !== 'object') return false;
+    const row = r as Record<string, unknown>;
+    return row.scope === 'ai_personalization' && row.is_granted === true;
+  });
+}

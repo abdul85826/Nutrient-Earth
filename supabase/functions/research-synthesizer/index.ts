@@ -11,8 +11,9 @@ import { GroqProviderAdapter, AudioValidationError } from './groq_adapter.ts';
 import { GeminiProviderAdapter, GeminiValidationError } from './gemini_adapter.ts';
 import { OpenRouterProviderAdapter } from './openrouter_adapter.ts';
 import { CentralModelRegistry } from './model_registry.ts';
-import { ServerHealthPrivacyGuard } from './health_privacy_guard.ts';
+import { ServerHealthPrivacyGuard, hasAiPersonalizationConsent } from './health_privacy_guard.ts';
 import { classifyUpstreamError, isConversationalQuery } from './json_extract.ts';
+import { createCitationVerifier } from './citation_verification.ts';
 import { SynthesizerRequest, ResearchAnswerPayload } from './types.ts';
 import {
   buildStrictCorsHeaders,
@@ -25,6 +26,7 @@ import {
 } from '../_shared/security.ts';
 
 // Singleton adapter instances maintaining warm circuit breaker & connection pool
+const citationVerifier = createCitationVerifier();
 const groqAdapter = new GroqProviderAdapter();
 const geminiAdapter = new GeminiProviderAdapter();
 const openrouterAdapter = new OpenRouterProviderAdapter();
@@ -170,8 +172,25 @@ serve(async (req: Request) => {
     }
 
     // 5. Retrieve Authorized User Context from Database (enforces RLS with user JWT)
-    let verifiedUserContext: import('./types.ts').AnonymizedUserProfileContext | undefined = undefined;
+    // Server-side consent gate: personalization context (profile, memory,
+    // bitemporal facts, client-sent context) requires an explicit granted
+    // ai_personalization consent row; absent/revoked/error fails closed.
+    let aiPersonalizationConsented = false;
     if (authenticatedUserId) {
+      try {
+        const { data: consentRows } = await supabase
+          .from('user_consents')
+          .select('scope, is_granted')
+          .eq('user_id', authenticatedUserId)
+          .eq('scope', 'ai_personalization');
+        aiPersonalizationConsented = hasAiPersonalizationConsent(consentRows);
+      } catch {
+        aiPersonalizationConsented = false;
+      }
+    }
+
+    let verifiedUserContext: import('./types.ts').AnonymizedUserProfileContext | undefined = undefined;
+    if (authenticatedUserId && aiPersonalizationConsented) {
       const memoryNotes: string[] = [];
       try {
         const { data: profileData } = await supabase
@@ -283,6 +302,7 @@ serve(async (req: Request) => {
       correlationId: effectiveCorrelationId,
       isAuthenticatedSession: authenticatedUserId != null,
       userContext: verifiedUserContext,
+      memoryContext: aiPersonalizationConsented ? body.memoryContext : undefined,
       containsPersonalHealthData: isPersonalHealthData,
     };
 
@@ -302,6 +322,7 @@ serve(async (req: Request) => {
       provider: route.providerId,
       model: route.modelId,
       hasContext: verifiedUserContext != null,
+      aiPersonalizationConsent: aiPersonalizationConsented,
       historyTurns: Array.isArray(body.conversationHistory) ? body.conversationHistory.length : 0,
     }));
 
@@ -314,6 +335,21 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, 'Content-Type': 'application/json', 'x-correlation-id': effectiveCorrelationId },
       });
     }
+
+    // Citation verification finalizer: bounded authoritative check with
+    // structured reason-code logging (public identifiers only, no content).
+    const finalizeCitations = async (answer: ResearchAnswerPayload) => {
+      const detailed = await citationVerifier.verifyDetailed(answer.citations ?? []);
+      answer.citations = detailed.kept;
+      if (detailed.outcomes.length > 0) {
+        console.log(JSON.stringify({
+          event: 'citation_verification',
+          correlationId: effectiveCorrelationId,
+          kept: detailed.kept.length,
+          outcomes: detailed.outcomes.map((o) => ({ id: o.identifier, reason: o.reason })),
+        }));
+      }
+    };
 
     // 7. Route Execution with Cascading Failover (respecting optimal route order, no duplicate calls)
     const providerFailures: Array<{ provider: string; error: string; category: string; httpStatus?: number }> = [];
@@ -329,6 +365,7 @@ serve(async (req: Request) => {
       if (p === 'groq' && groqAdapter.isProviderAvailable()) {
         try {
           const answer = await groqAdapter.synthesize(enrichedRequest, route.providerId === 'groq' ? route.modelId : undefined);
+          await finalizeCitations(answer);
           if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
@@ -356,6 +393,7 @@ serve(async (req: Request) => {
         try {
           const geminiModel = route.providerId === 'gemini' ? route.modelId : geminiAdapter.getModelId();
           const answer = await geminiAdapter.synthesize(enrichedRequest, geminiModel);
+          await finalizeCitations(answer);
           if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
@@ -392,6 +430,7 @@ serve(async (req: Request) => {
       if (p === 'openrouter' && openrouterAdapter.isProviderAvailable()) {
         try {
           const answer = await openrouterAdapter.synthesize(enrichedRequest);
+          await finalizeCitations(answer);
           if (transcribedSpeech) answer.transcript = transcribedSpeech;
           console.log(JSON.stringify({
             event: 'synthesizer_completed',
