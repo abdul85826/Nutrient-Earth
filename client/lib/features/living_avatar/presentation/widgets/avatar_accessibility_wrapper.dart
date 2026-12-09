@@ -22,19 +22,21 @@ class AvatarAccessibilityWrapper extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final semanticLabel = _buildSemanticDescription(scene);
+    final semanticLabel =
+        _buildSemanticDescription(scene, includeActionHint: onTap != null);
 
     return Semantics(
       label: semanticLabel,
-      button: true,
-      enabled: true,
+      button: onTap != null,
+      enabled: onTap != null,
       onTap: onTap,
       child: child,
     );
   }
 
   /// Builds a rich, dignified natural-language description of the avatar and its environment.
-  static String _buildSemanticDescription(AvatarSceneState scene) {
+  static String _buildSemanticDescription(AvatarSceneState scene,
+      {bool includeActionHint = false}) {
     final buffer = StringBuffer();
     final identity = scene.identity;
     final world = scene.world;
@@ -63,7 +65,9 @@ class AvatarAccessibilityWrapper extends StatelessWidget {
       buffer.write('Holding a ${appearance.handAttachment.displayName.toLowerCase()}. ');
     }
 
-    buffer.write('Breathing steadily. Double tap to customize.');
+    buffer.write(includeActionHint
+        ? 'Breathing steadily. Double tap to customize.'
+        : 'Breathing steadily.');
 
     return buffer.toString();
   }

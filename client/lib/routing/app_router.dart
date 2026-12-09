@@ -194,6 +194,24 @@ String? appRouterRedirect(
   return null;
 }
 
+/// Fallback for protected-but-routeless paths: land on Today (authenticated)
+/// or Welcome instead of the raw GoRouter error page, then redirect.
+class _RoutelessPathFallback extends StatelessWidget {
+  final bool authenticated;
+
+  const _RoutelessPathFallback({required this.authenticated});
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (context.mounted) {
+        context.go(authenticated ? '/today' : '/welcome');
+      }
+    });
+    return StitchScreenHostWidget(screenIndex: authenticated ? 18 : 2);
+  }
+}
+
 /// Factory function to create GoRouter instance
 GoRouter createAppRouter({
   AuthService? authService,
@@ -213,6 +231,11 @@ GoRouter createAppRouter({
       profileRepository: profileRepository,
       storageService: storageService,
       onboardingStateProvider: onboardingStateProvider,
+    ),
+    // Protected-but-routeless paths (/processing-view, /answer-experience,
+    // /research, /today/*) land here instead of the raw GoRouter error page.
+    errorBuilder: (context, state) => _RoutelessPathFallback(
+      authenticated: authService?.currentUser != null,
     ),
     routes: [
       // Screen 01: Brand Splash Screen (Canonical Default Entry)

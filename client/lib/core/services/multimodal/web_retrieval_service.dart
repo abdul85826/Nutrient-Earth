@@ -143,16 +143,67 @@ class WebRetrievalService {
     // 4. Polite Rate Limiting (Minimum 2 seconds between hits to same domain)
     await _enforcePoliteRateLimit(uri.host);
 
-    // 5. Fetch Content
+    // 5. Fetch Content (manual redirects: every hop is re-validated for
+    // HTTPS scheme, SSRF destination, and robots.txt before following).
     try {
-      final response = await _client.get(
-        uri,
-        headers: {
-          'User-Agent': userAgent,
-          'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
-          'Accept-Language': 'en-US,en;q=0.9',
-        },
-      ).timeout(const Duration(seconds: 15));
+      var currentUri = uri;
+      http.Response response;
+      const maxRedirects = 5;
+      for (var hop = 0; ; hop++) {
+        final request = http.Request('GET', currentUri)
+          ..followRedirects = false
+          ..maxRedirects = 0
+          ..headers.addAll({
+            'User-Agent': userAgent,
+            'Accept': 'text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8',
+            'Accept-Language': 'en-US,en;q=0.9',
+          });
+        final streamed =
+            await _client.send(request).timeout(const Duration(seconds: 15));
+        final location = streamed.headers['location'];
+        final isRedirect =
+            streamed.statusCode >= 300 &&
+            streamed.statusCode < 400 &&
+            location != null;
+        if (!isRedirect) {
+          response = await http.Response.fromStream(streamed);
+          break;
+        }
+        await for (final _ in streamed.stream) {}
+        if (hop >= maxRedirects) {
+          return WebRetrievalResult.failure(
+            status: WebRetrievalStatus.networkError,
+            errorMessage: 'Web request failed: too many redirects.',
+          );
+        }
+        final nextUri = currentUri.resolve(location);
+        if (nextUri.scheme != 'https') {
+          return WebRetrievalResult.failure(
+            status: WebRetrievalStatus.invalidScheme,
+            errorMessage:
+                'Security Policy: Redirect to non-HTTPS scheme blocked.',
+          );
+        }
+        final nextSafe = _destinationVerifier != null
+            ? await _destinationVerifier(nextUri)
+            : await verifySafeDestination(nextUri);
+        if (!nextSafe) {
+          return WebRetrievalResult.failure(
+            status: WebRetrievalStatus.ssrfBlocked,
+            errorMessage: 'SSRF Protection: Redirect to private network blocked.',
+          );
+        }
+        if (!await checkRobotsTxtAllowed(nextUri)) {
+          return WebRetrievalResult.failure(
+            status: WebRetrievalStatus.robotsDisallowed,
+            errorMessage:
+                'Access Restricted: Redirect target is disallowed by robots.txt.',
+          );
+        }
+        await _enforcePoliteRateLimit(nextUri.host);
+        currentUri = nextUri;
+      }
+      uri = currentUri;
 
       if (response.statusCode == 401 || response.statusCode == 403) {
         return WebRetrievalResult.failure(
@@ -308,6 +359,33 @@ class WebRetrievalService {
       if (o1 >= 224) return true;
     }
     if (host == '::1' || host == '[::1]') return true;
+    // IPv6 literals (web path has no DNS resolution to fall back on): block
+    // unspecified/loopback, unique-local fc00::/7, link-local fe80::/10,
+    // documentation 2001:db8::/32, and IPv4-mapped private addresses.
+    final ipv6 = (host.startsWith('[') && host.endsWith(']'))
+        ? host.substring(1, host.length - 1)
+        : host;
+    if (ipv6.contains(':')) {
+      final lower = ipv6.toLowerCase();
+      if (lower == '::' || lower == '::1') return true;
+      if (lower.startsWith('::ffff:') &&
+          _isPrivateIpString(lower.substring(7))) {
+        return true;
+      }
+      final firstColon = lower.indexOf(':');
+      final head = firstColon >= 0 ? lower.substring(0, firstColon) : lower;
+      final firstGroup =
+          head.isEmpty ? null : int.tryParse(head, radix: 16);
+      if (firstGroup != null) {
+        if ((firstGroup & 0xfe00) == 0xfc00) return true;
+        if ((firstGroup & 0xffc0) == 0xfe80) return true;
+        if (firstGroup == 0x2001 &&
+            (lower.substring(firstColon + 1).startsWith('db8:') ||
+                lower.substring(firstColon + 1) == 'db8')) {
+          return true;
+        }
+      }
+    }
     return false;
   }
 

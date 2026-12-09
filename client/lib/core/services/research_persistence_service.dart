@@ -199,16 +199,24 @@ class ResearchPersistenceService {
       // 1. Insert user query and AI answer messages atomically in a single statement
       final sourcesJson = answer.citations.map((c) => c.toJson()).toList();
 
+      // Explicit distinct timestamps: rows in one INSERT share a single
+      // NOW() (transaction timestamp), so created_at ordering of the
+      // user/assistant pair would otherwise be nondeterministic.
+      final baseTime = DateTime.now().toUtc();
+
       await client.from('ai_messages').insert([
         {
           'conversation_id': conversationId,
           'user_id': user.id,
           'is_user': true,
           'content': query,
+          'created_at': baseTime.toIso8601String(),
         },
         {
           'conversation_id': conversationId,
           'user_id': user.id,
+          'created_at':
+              baseTime.add(const Duration(milliseconds: 1)).toIso8601String(),
           'is_user': false,
           'content': answer.answerSummary,
           'sources': sourcesJson,
@@ -275,6 +283,9 @@ class ResearchPersistenceService {
           .eq('conversation_id', conversationId)
           .eq('user_id', user.id)
           .order('created_at', ascending: true)
+          // Tie-breaks legacy pairs stored with one shared NOW() timestamp:
+          // within the same instant the user message precedes the answer.
+          .order('is_user', ascending: false)
           .limit(limit.clamp(1, 500));
 
       return List<Map<String, dynamic>>.from(data);
