@@ -144,8 +144,8 @@ Open: HIGH-1 latent (mitigated R8; remove client-side provider-key paths entirel
 ## 15. Deployment & production acceptance
 
 - **QA repository:** shim fix committed `4398303` and pushed under programme authorization; Tests workflow `48302208974` **success** on both jobs (all steps). Acceptance: PASS.
-- **Main app:** see addendum appended after the web-build gate + push (if executed). No production data was mutated; no accounts deleted; no migrations applied remotely.
-- Live re-verification after any push: site/config/bundle scans + Edge 401 probes (HTTP 200 alone is not accepted as success).
+- **Main app:** gates passed locally (analyze clean; 758/758 canonical tests; web release build OK; bundle scan clean). Deployed 2026-12-09 as commits `d719195` (fixes R2–R7 + lockfile alignment), `d3f3eb4` (Flutter 3.47.1 pin + bundle key-scan guard), `14b4865` (this report + benchmark). Production CI/CD run `48303008334` **success** (all 15 steps incl. Vercel deploy). Live verification: `main.dart.js` = 4,580,356 bytes (identical size to the verified local release build), zero provider-key patterns, `config.json` public keys only, site 200, Edge Function endpoints still 401 unauthenticated. Untracked concurrent-session files (`.opencode/opencode.jsonc`, `.tmp_*.py`) were deliberately excluded.
+- No production data was mutated; no accounts deleted; no migrations applied remotely (local Supabase only).
 
 ## 16. Remaining risks & blocked capabilities
 
