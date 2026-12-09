@@ -313,33 +313,41 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     ),
                     const SizedBox(height: 18),
 
-                    // 6. Learn for Today Media Grid (Goal-matched & Peer-Reviewed)
+                    // 6. Daily Articles (exactly five, 24h-cached, goal-personalized)
                     Builder(
                       builder: (context) {
                         final profile = state.userProfile;
-                        final learnItems = LearnRepository.getGoalMatchedItems(
-                          goals: profile?.primaryGoals ?? const [],
-                          conditions: profile?.knownConditions ?? const [],
-                          difficulties: profile?.difficulties ?? const [],
-                          limit: 3,
+                        final goals = profile?.primaryGoals ?? const <String>[];
+                        final conditions =
+                            profile?.knownConditions ?? const <String>[];
+                        final difficulties =
+                            profile?.difficulties ?? const <String>[];
+                        final syncFallback = LearnRepository.getDailyArticlesSync(
+                          goals: goals,
+                          conditions: conditions,
+                          difficulties: difficulties,
                         );
-                        return LearnTodaySection(
-                          items: learnItems,
-                          onItemTap: (item) {
-                            LearnDetailModal.show(
-                              context,
-                              item,
-                              onAskAiTap: () => _handleResearchSubmit(
-                                'Analyze evidence and takeaways for my goals: ${item.title}',
-                              ),
-                            );
-                          },
-                          onSeeAllTap: () {
-                            _showAllLearnModal(
-                              context,
-                              goals: profile?.primaryGoals ?? const [],
-                              conditions: profile?.knownConditions ?? const [],
-                              difficulties: profile?.difficulties ?? const [],
+                        return FutureBuilder<List<LearnItem>>(
+                          future: LearnRepository.fetchDailyArticles(
+                            userId: profile?.userId ?? 'guest_user',
+                            goals: goals,
+                            conditions: conditions,
+                            difficulties: difficulties,
+                          ),
+                          initialData: syncFallback,
+                          builder: (context, snapshot) {
+                            final items = snapshot.data ?? syncFallback;
+                            return LearnTodaySection(
+                              items: items,
+                              onItemTap: (item) {
+                                LearnDetailModal.show(
+                                  context,
+                                  item,
+                                  onAskAiTap: () => _handleResearchSubmit(
+                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  ),
+                                );
+                              },
                             );
                           },
                         );
@@ -389,123 +397,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
           ),
         ),
       ),
-    );
-  }
-
-  void _showAllLearnModal(
-    BuildContext context, {
-    List<String> goals = const [],
-    List<String> conditions = const [],
-    List<String> difficulties = const [],
-  }) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (modalCtx) {
-        final articles = LearnRepository.getArticles(
-          goals: goals,
-          conditions: conditions,
-          difficulties: difficulties,
-        );
-        final videos = LearnRepository.getVideos(
-          goals: goals,
-          conditions: conditions,
-          difficulties: difficulties,
-        );
-
-        return Container(
-          decoration: const BoxDecoration(
-            color: NETokens.background,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 16.0),
-          child: SafeArea(
-            child: DefaultTabController(
-              length: 2,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: NETokens.borderDefault,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                    TabBar(
-                      labelColor: NETokens.primary,
-                      unselectedLabelColor: NETokens.textMuted,
-                      indicatorColor: NETokens.emerald,
-                      tabs: [
-                        Tab(text: 'Articles (${articles.length})'),
-                        Tab(text: 'Videos (${videos.length})'),
-                      ],
-                    ),
-                  SizedBox(
-                    height: 400,
-                    child: TabBarView(
-                      children: [
-                        ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: articles.length,
-                          itemBuilder: (context, index) {
-                            final item = articles[index];
-                            return ListTile(
-                              dense: true,
-                              title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              subtitle: Text(item.description, style: const TextStyle(fontSize: 11)),
-                              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
-                              onTap: () {
-                                Navigator.pop(modalCtx);
-                                LearnDetailModal.show(
-                                  this.context,
-                                  item,
-                                  onAskAiTap: () => _handleResearchSubmit(
-                                    'Analyze evidence and takeaways for my goals: ${item.title}',
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: videos.length,
-                          itemBuilder: (context, index) {
-                            final item = videos[index];
-                            return ListTile(
-                              dense: true,
-                              leading: const Icon(Icons.play_circle_fill_rounded, color: NETokens.emerald),
-                              title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              subtitle: Text('${item.duration ?? ""} • ${item.description}', style: const TextStyle(fontSize: 11)),
-                              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
-                              onTap: () {
-                                Navigator.pop(modalCtx);
-                                LearnDetailModal.show(
-                                  this.context,
-                                  item,
-                                  onAskAiTap: () => _handleResearchSubmit(
-                                    'Analyze evidence and takeaways for my goals: ${item.title}',
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
     );
   }
 

@@ -224,11 +224,11 @@ void main() {
       expect(aiTapped, isTrue);
     });
 
-    testWidgets('LearnTodaySection renders 3 goal-matched items cleanly with accurate copy', (tester) async {
-      final picks = LearnRepository.getGoalMatchedItems(
+    testWidgets('LearnTodaySection renders exactly five daily articles with accurate copy', (tester) async {
+      final picks = LearnRepository.getDailyArticlesSync(
         goals: const ['Diabetes & Blood Sugar Control'],
-        limit: 3,
       );
+      expect(picks.length, 5);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -237,7 +237,6 @@ void main() {
               child: LearnTodaySection(
                 items: picks,
                 onItemTap: (_) {},
-                onSeeAllTap: () {},
               ),
             ),
           ),
@@ -245,7 +244,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Three goal-matched picks backed by peer-reviewed evidence.'), findsOneWidget);
+      expect(find.text('Daily articles'), findsOneWidget);
+      expect(find.text('Five evidence-backed articles matched to your goals · about a minute each.'), findsOneWidget);
+      expect(find.text('ARTICLE'), findsNWidgets(5));
+      expect(find.text('See all'), findsNothing);
       for (final p in picks) {
         expect(find.text(p.title), findsOneWidget);
       }

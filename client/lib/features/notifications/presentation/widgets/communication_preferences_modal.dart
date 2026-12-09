@@ -366,7 +366,9 @@ class _CommunicationPreferencesModalState
     required bool value,
     required ValueChanged<bool> onChanged,
   }) {
-    return SwitchListTile.adaptive(
+    return Material(
+      color: Colors.transparent,
+      child: SwitchListTile.adaptive(
       contentPadding: EdgeInsets.zero,
       title: Text(
         title,
@@ -386,6 +388,7 @@ class _CommunicationPreferencesModalState
       value: value,
       activeColor: NETokens.botanicalTeal,
       onChanged: onChanged,
+      ),
     );
   }
 
@@ -393,8 +396,10 @@ class _CommunicationPreferencesModalState
     required String title,
     required String subtitle,
   }) {
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
+    return Material(
+      color: Colors.transparent,
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
       title: Text(
         title,
         style: const TextStyle(
@@ -414,6 +419,7 @@ class _CommunicationPreferencesModalState
         Icons.lock_outline_rounded,
         size: 20,
         color: NETokens.outline,
+      ),
       ),
     );
   }

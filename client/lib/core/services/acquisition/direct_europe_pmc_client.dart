@@ -13,6 +13,7 @@ class EuropePmcArticleRecord {
   final String? pmcid;
   final String? doi;
   final String title;
+  final String abstractText;
   final String authorString;
   final String journalTitle;
   final String pubYear;
@@ -28,6 +29,7 @@ class EuropePmcArticleRecord {
     this.pmcid,
     this.doi,
     required this.title,
+    this.abstractText = '',
     required this.authorString,
     required this.journalTitle,
     required this.pubYear,
@@ -44,6 +46,7 @@ class EuropePmcArticleRecord {
         'pmcid': pmcid,
         'doi': doi,
         'title': title,
+        'abstractText': abstractText,
         'authorString': authorString,
         'journalTitle': journalTitle,
         'pubYear': pubYear,
@@ -91,6 +94,11 @@ class DirectEuropePmcClient extends DirectSourceClient {
     return results.map((item) {
       final doc = Map<String, dynamic>.from(item as Map);
       final title = (doc['title'] as String?)?.replaceAll(RegExp(r'<[^>]*>'), '').trim() ?? 'Untitled';
+      final abstractText = (doc['abstractText'] as String?)
+              ?.replaceAll(RegExp(r'<[^>]*>'), ' ')
+              .replaceAll(RegExp(r'\s+'), ' ')
+              .trim() ??
+          '';
       final authors = doc['authorString'] as String? ?? 'Unknown authors';
       final journal = (doc['journalInfo'] as Map<String, dynamic>?)?['journal']?['title']?.toString() ??
           (doc['journalTitle'] as String?) ??
@@ -107,6 +115,7 @@ class DirectEuropePmcClient extends DirectSourceClient {
         pmcid: doc['pmcid']?.toString(),
         doi: doc['doi']?.toString(),
         title: title,
+        abstractText: abstractText,
         authorString: authors,
         journalTitle: journal,
         pubYear: pubYear,

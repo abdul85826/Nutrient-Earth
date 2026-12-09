@@ -12,6 +12,7 @@ import 'dart:math';
 
 import '../../domain/ai_gateway/model_provider.dart';
 import '../../domain/ai_gateway/model_router.dart';
+import '../../domain/orchestration/conversation_topic_classifier.dart';
 import '../../domain/workspace/workspace_models.dart';
 import '../../../features/chat/domain/chat_message.dart';
 
@@ -220,6 +221,11 @@ class ConversationIntelligenceService {
   /// 2. Up to 2 relevant older turns selected by lexical overlap with [currentQuery]
   /// 3. Most recent valid turns within [maxCharsBudget] (~6000 chars)
   /// Preserves original [messages] completely untouched.
+  ///
+  /// Topic isolation: a self-contained new question with no lexical overlap
+  /// with prior turns receives NO history and NO summary, so an earlier
+  /// topic (e.g. a cookware recommendation) can never contaminate it.
+  /// Genuine follow-ups and same-topic questions keep full windowing.
   static List<Map<String, String>> buildBoundedContextWindow({
     required List<ChatMessage> messages,
     required String currentQuery,
@@ -239,10 +245,26 @@ class ConversationIntelligenceService {
       return const [];
     }
 
+    final isFollowUp = ConversationTopicClassifier.isGenuineFollowUp(currentQuery);
+    final queryKeywords = _extractKeywords(currentQuery);
+    bool overlaps(String text) {
+      final lower = text.toLowerCase();
+      return queryKeywords.any(lower.contains);
+    }
+
+    final hasTopicOverlap =
+        queryKeywords.isNotEmpty && validTurns.any((m) => overlaps(m.text));
+    if (!isFollowUp && !hasTopicOverlap) {
+      return const [];
+    }
+    final summaryOverlaps = existingSummary != null &&
+        existingSummary.trim().isNotEmpty &&
+        (isFollowUp || overlaps(existingSummary));
+
     final result = <Map<String, String>>[];
     int remainingChars = maxCharsBudget;
 
-    if (existingSummary != null && existingSummary.trim().isNotEmpty) {
+    if (summaryOverlaps) {
       final summaryText = 'Earlier conversation recap: ${existingSummary.trim()}';
       final clipped = summaryText.length > 900 ? summaryText.substring(0, 900) : summaryText;
       result.add({'role': 'assistant', 'content': clipped});
@@ -254,7 +276,7 @@ class ConversationIntelligenceService {
     final recentTurns = validTurns.sublist(recentStart);
 
     // Select up to 2 relevant older turns matching keywords from currentQuery
-    final queryKeywords = _extractKeywords(currentQuery);
+    // (queryKeywords computed above for topic-isolation gating)
     if (olderTurns.isNotEmpty && queryKeywords.isNotEmpty) {
       final scoredOlder = <({ChatMessage msg, int score})>[];
       for (final msg in olderTurns) {

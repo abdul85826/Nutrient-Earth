@@ -9,6 +9,7 @@ import '../../../core/domain/ai_gateway/model_provider.dart';
 import '../../../core/domain/answer_contract/universal_intelligence_answer.dart';
 import '../../../core/domain/input_gateway/input_classification_gateway.dart';
 import '../../../core/domain/input_gateway/universal_input_descriptor.dart';
+import '../../../core/domain/orchestration/conversation_topic_classifier.dart';
 import '../../../core/domain/personalization/user_profile_context.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/diurnal_service.dart';
@@ -153,6 +154,7 @@ class TodayState {
     bool clearFeedbackError = false,
     UserProfileContext? userProfile,
     String? activeContextTopic,
+    bool clearActiveContextTopic = false,
     bool? showFullDaySchedule,
     DateTime? lastScheduleEvaluatedAt,
     bool clearAnswers = false,
@@ -171,7 +173,9 @@ class TodayState {
       feedbackError:
           clearFeedbackError ? null : (feedbackError ?? this.feedbackError),
       userProfile: userProfile ?? this.userProfile,
-      activeContextTopic: activeContextTopic ?? this.activeContextTopic,
+      activeContextTopic: clearActiveContextTopic
+          ? null
+          : (activeContextTopic ?? this.activeContextTopic),
       showFullDaySchedule: showFullDaySchedule ?? this.showFullDaySchedule,
       lastScheduleEvaluatedAt:
           lastScheduleEvaluatedAt ?? this.lastScheduleEvaluatedAt,
@@ -685,7 +689,13 @@ class TodayNotifier extends StateNotifier<TodayState> {
       final legacyAnswer = ResearchAnswer.fromUniversalAnswer(universal);
 
       final lower = descriptor.rawPayload.toLowerCase();
-      String? newTopic = state.activeContextTopic;
+      // Topic isolation: retain the transient topic only for genuine
+      // follow-ups; a self-contained new question clears it so no stale
+      // topic can leak into later independent inquiries.
+      String? newTopic =
+          ConversationTopicClassifier.isGenuineFollowUp(descriptor.rawPayload)
+              ? state.activeContextTopic
+              : null;
       if (lower.contains('isabgol') || lower.contains('psyllium')) {
         newTopic = 'isabgol';
       } else if (lower.contains('egg')) {
@@ -699,6 +709,7 @@ class TodayNotifier extends StateNotifier<TodayState> {
         activeAnswer: legacyAnswer,
         universalAnswer: universal,
         activeContextTopic: newTopic,
+        clearActiveContextTopic: newTopic == null,
         researchError: universal.responseType == UniversalResponseType.error
             ? universal.heroAnswer
             : null,

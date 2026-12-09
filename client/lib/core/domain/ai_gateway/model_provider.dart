@@ -146,9 +146,20 @@ List<Map<String, String>> _sanitizeHistory(List<Map<String, String>> history) {
   return out;
 }
 
+/// Topic-authority instruction appended to every provider prompt:
+/// the latest user message is authoritative; earlier conversation is
+/// background only for genuine follow-ups and must never shift the
+/// topic of a self-contained new question.
+const String kTopicAuthorityInstruction =
+    'Topic authority: The user\'s latest message is authoritative — answer '
+    'the topic it actually asks about. Earlier conversation or context is '
+    'background only for genuine follow-ups (pronouns/elliptical references '
+    'such as "it", "that", "what about its …"). Never shift a self-contained '
+    'new question to an earlier topic.';
+
 String _buildContextAugmentedSystemPrompt(AIModelRequest request) {
   final base = request.systemPromptOverride ?? kNutrientEarthSystemPrompt;
-  final sections = <String>[base.trimRight()];
+  final sections = <String>[base.trimRight(), kTopicAuthorityInstruction];
   if (request.userProfileContext != null) {
     final profileMap = request.userProfileContext!.toAnonymizedEvaluationMap();
     if (profileMap.isNotEmpty) {

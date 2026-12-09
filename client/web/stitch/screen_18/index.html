@@ -313,13 +313,9 @@
 <section class="space-y-2.5 pt-1" data-purpose="learn-today-feed">
 <div class="flex items-center justify-between">
 <div>
-<h3 class="font-serif text-[20px] font-bold text-[#051F20] tracking-tight">Learn for today</h3>
-<p id="learn-today-subtitle" class="text-[12.5px] text-[#4F6359] font-medium">Goal-matched picks backed by peer-reviewed evidence.</p>
+<h3 class="font-serif text-[20px] font-bold text-[#051F20] tracking-tight">Daily articles</h3>
+<p id="learn-today-subtitle" class="text-[12.5px] text-[#4F6359] font-medium">Five evidence-backed articles matched to your goals · about a minute each.</p>
 </div>
-<button type="button" onclick="handleSeeAllLearn()" class="text-[12px] font-bold text-[#051F20] hover:text-[#166534] flex items-center gap-0.5 cursor-pointer transition-colors shrink-0">
-<span>See all</span>
-<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"></polyline></svg>
-</button>
 </div>
 
 <!-- Goal-matched Learn Picks Grid (populated dynamically from Flutter host) -->
@@ -457,25 +453,7 @@
   // Real user daily tasks & goal-matched evidence hydrated strictly from Flutter host / database
   var dailyTasks = [];
   var tasksSynced = false;
-  var learnItems = [
-    {
-      id: 'vid-01',
-      title: 'How to build a balanced plate for sustained energy',
-      description: 'Meal timing & glycemic stability (Nutrients 2019)',
-      categoryTag: 'HPLC POTENCY',
-      type: 'video',
-      duration: '8:24',
-      thumbnailAsset: '/assets/images/learn_video_thumb.png'
-    },
-    {
-      id: 'art-01',
-      title: 'Everyday habits that may support better gut health',
-      description: 'Dietary shifts rapidly remodel human gut flora (Nature)',
-      categoryTag: 'RCT REVIEW',
-      type: 'article',
-      thumbnailAsset: '/assets/images/learn_article_thumb.png'
-    }
-  ];
+  var learnItems = [];
 
   function escapeHtml(raw) {
     if (raw === null || raw === undefined) return '';
@@ -493,44 +471,26 @@
 
     var subEl = document.getElementById('learn-today-subtitle');
     if (subEl) {
-      if (Array.isArray(primaryGoals) && primaryGoals.length > 0) {
-        subEl.textContent = learnItems.length + ' peer-reviewed picks matched to ' + primaryGoals[0] + '.';
-      } else {
-        subEl.textContent = learnItems.length + ' goal-matched picks backed by peer-reviewed evidence.';
-      }
+      subEl.textContent = 'Five evidence-backed articles matched to your goals \u00b7 about a minute each.';
     }
 
-    var visible = learnItems.slice(0, 3);
+    var visible = (learnItems || []).filter(function(item) { return item.type !== 'video'; }).slice(0, 5);
+    if (visible.length === 0) {
+      grid.innerHTML = '<p class="col-span-2 text-[12px] text-[#7D8F85]" style="font-family:Manrope,sans-serif">No articles available right now.</p>';
+      return;
+    }
     var html = '';
-    visible.forEach(function(item, idx) {
-      var isVideo = item.type === 'video';
-      var isFullWidthThird = visible.length === 3 && idx === 2;
-      var cardSpanClass = isFullWidthThird ? 'col-span-2 ' : '';
-      var imgSrc = item.thumbnailAsset ? ('/' + String(item.thumbnailAsset).replace(/^\/+/, '')) : (isVideo ? '/assets/images/learn_video_thumb.png' : '/assets/images/learn_article_thumb.png');
-      var fallbackImg = isVideo
-        ? 'https://images.unsplash.com/photo-1540420773420-3366772f4999?w=400&q=80'
-        : 'https://images.unsplash.com/photo-1544717305-2782549b5136?w=400&q=80';
-      var badgeBg = isVideo ? '#137333' : '#C85A32';
-      var badgeText = isVideo ? 'VIDEO' : 'ARTICLE';
-      var tagColor = isVideo ? '#166534' : '#C85A32';
-
-      html += '<article class="' + cardSpanClass + 'rounded-[18px] bg-white border border-[#E4E9E2] overflow-hidden shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col group select-none" data-item-id="' + escapeHtml(item.id) + '" onclick="handleOpenLearnItem(this.dataset.itemId)">';
-      html += '  <div class="relative w-full ' + (isFullWidthThird ? 'h-[96px]' : 'h-[110px]') + ' bg-[#EAF0EC] overflow-hidden">';
-      html += '    <img src="' + escapeHtml(imgSrc) + '" alt="' + escapeHtml(item.title) + '" class="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" onerror="this.onerror=null; this.src=\'' + fallbackImg + '\';">';
-      html += '    <span class="absolute top-2 left-2 text-white text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded shadow-xs" style="background-color:' + badgeBg + '">' + badgeText + '</span>';
-      if (isVideo) {
-        html += '    <div class="absolute inset-0 flex items-center justify-center"><div class="w-9 h-9 rounded-full bg-black/45 backdrop-blur-xs text-white flex items-center justify-center shadow-md group-hover:scale-110 transition-transform"><svg class="w-4 h-4 fill-white ml-0.5" viewBox="0 0 24 24"><polygon points="5 3 19 12 5 21 5 3"></polygon></svg></div></div>';
-        if (item.duration) {
-          html += '    <span class="absolute bottom-2 right-2 bg-black/65 text-white text-[10px] font-mono px-1.5 py-0.5 rounded font-semibold">' + escapeHtml(item.duration) + '</span>';
-        }
-      }
-      html += '  </div>';
-      html += '  <div class="p-3 flex flex-col flex-1 justify-between">';
-      html += '    <div>';
-      html += '      <span class="text-[9.5px] font-bold uppercase tracking-wider block mb-1" style="color:' + tagColor + '">' + escapeHtml(item.categoryTag || 'EVIDENCE') + '</span>';
-      html += '      <h4 class="font-serif text-[13.5px] font-bold text-[#051F20] leading-snug line-clamp-2">' + escapeHtml(item.title) + '</h4>';
+    visible.forEach(function(item) {
+      html += '<article class="rounded-[18px] bg-white border border-[#E4E9E2] shadow-xs hover:shadow-md transition-all cursor-pointer flex flex-col select-none" data-item-id="' + escapeHtml(item.id) + '" onclick="handleOpenLearnItem(this.dataset.itemId)">';
+      html += '  <div class="p-3.5 flex flex-col flex-1">';
+      html += '    <div class="flex items-center gap-2">';
+      html += '      <span class="text-white text-[8px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded" style="background-color:#C85A32">Article</span>';
+      html += '      <span class="text-[9.5px] font-bold uppercase tracking-wider truncate" style="color:#C85A32">' + escapeHtml(item.categoryTag || 'EVIDENCE') + '</span>';
+      html += '      <span class="ml-auto text-[10px] font-semibold text-[#7D8F85] shrink-0">~1 min read</span>';
       html += '    </div>';
-      html += '    <span class="text-[11px] text-[#7D8F85] font-medium mt-2 line-clamp-1">' + escapeHtml(item.description || item.sourceName || '') + '</span>';
+      html += '    <h4 class="font-serif text-[14px] font-bold text-[#051F20] leading-snug line-clamp-2 mt-2">' + escapeHtml(item.title) + '</h4>';
+      html += '    <p class="text-[11.5px] text-[#5B6B62] leading-snug line-clamp-2 mt-1.5">' + escapeHtml(item.description || '') + '</p>';
+      html += '    <span class="block text-[10.5px] text-[#7D8F85] font-semibold mt-2.5 pt-2 border-t border-[#F1EBE0] line-clamp-1">' + escapeHtml(item.sourceName || '') + '</span>';
       html += '  </div>';
       html += '</article>';
     });
@@ -845,12 +805,6 @@
   };
 
   // Learn Section Interactions
-  window.handleSeeAllLearn = function() {
-    if (window.NEBridge) {
-      window.NEBridge.send('SEE_ALL_LEARN');
-    }
-  };
-
   window.handleOpenLearnItem = function(itemId) {
     if (window.NEBridge) {
       window.NEBridge.send('OPEN_LEARN_ITEM', { itemId: itemId });

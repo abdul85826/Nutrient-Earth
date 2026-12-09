@@ -232,13 +232,15 @@
       var diet = params.get('pattern') ||
                  sessionStorage.getItem('nutrient_earth_user_selected_diet') ||
                  localStorage.getItem('nutrient_earth_diet_pattern') || '';
+      var customDietParam = (params.get('custom') || '').trim() ||
+                            (localStorage.getItem('nutrient_earth_custom_diet') || '').trim();
       var dietLabels = {
         'none': 'No specific preference',
         'vegetarian': 'Vegetarian',
         'vegan': 'Vegan',
         'eggetarian': 'Eggetarian',
         'pescatarian': 'Pescatarian',
-        'other': localStorage.getItem('nutrient_earth_custom_diet') || 'Other dietary framework'
+        'other': customDietParam || 'Other dietary framework'
       };
       var dietTextElem = document.getElementById('review-diet-text');
       if (dietTextElem && diet) {

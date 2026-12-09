@@ -24,6 +24,13 @@ abstract class ProfileRepository {
 class SupabaseProfileRepository implements ProfileRepository {
   static const String _localCacheKeyPrefix = 'ne_cached_profile_';
   static const String _legacyLatestKey = 'ne_cached_profile_latest';
+  static const String _profileSelectColumns =
+      'user_id, display_name, age, biological_sex, primary_goals, '
+      'activity_level, dietary_preference, budget_constraint, '
+      'willingness_to_change, known_conditions, active_supplements, '
+      'allergies, height_cm, weight_kg, eating_routine, sleep_quality, '
+      'knowledge_level, difficulties, difficulties_note, daily_impacts, '
+      'onboarding_completed, has_avatar, skin_tone, avatar_config';
   static final Map<String, UserProfileContext> _memoryCache = {};
 
   /// Hydrates the synchronous in-memory profile cache at app startup for the
@@ -43,15 +50,19 @@ class SupabaseProfileRepository implements ProfileRepository {
   final SharedPreferences? _prefsOverride;
   final SupabaseClient? _clientOverride;
   final Future<void> Function(Map<String, dynamic> payload)? _remoteUpsertOverride;
+  final Future<Map<String, dynamic>?> Function(String userId)? _remoteFetchOverride;
 
   const SupabaseProfileRepository({
     SharedPreferences? prefs,
     SupabaseClient? client,
     @visibleForTesting
     Future<void> Function(Map<String, dynamic> payload)? remoteUpsertOverride,
+    @visibleForTesting
+    Future<Map<String, dynamic>?> Function(String userId)? remoteFetchOverride,
   })  : _prefsOverride = prefs,
         _clientOverride = client,
-        _remoteUpsertOverride = remoteUpsertOverride;
+        _remoteUpsertOverride = remoteUpsertOverride,
+        _remoteFetchOverride = remoteFetchOverride;
 
   @override
   UserProfileContext? getCachedProfileSync(String? userId) {
@@ -70,46 +81,56 @@ class SupabaseProfileRepository implements ProfileRepository {
 
   @override
   Future<UserProfileContext?> getCurrentUserProfile({String? explicitUserId}) async {
+    final result = await fetchAuthoritativeProfileStatus(explicitUserId);
+    return result.profile;
+  }
+
+  /// Checks Supabase `public.profiles` first when authenticated as [userId],
+  /// reporting whether the remote lookup failed (`remoteError`) while preserving
+  /// local fallback reads so callers can avoid overwriting an existing profile
+  /// on transient network errors.
+  Future<({UserProfileContext? profile, bool remoteError})>
+      fetchAuthoritativeProfileStatus([String? explicitUserId]) async {
     final client = _getClient();
     final user = client?.auth.currentUser;
     final activeUserId = explicitUserId ?? user?.id;
 
     // Fail closed: Never return cached data if there is no authenticated or identifiable user context
     if (activeUserId == null || activeUserId.trim().isEmpty) {
-      return null;
+      return (profile: null, remoteError: false);
     }
 
     final trimmedUserId = activeUserId.trim();
 
     // 1. Try remote Supabase read if client is active and matches authenticated user
-    if (client != null && user != null && user.id == trimmedUserId) {
+    if (_remoteFetchOverride != null ||
+        (client != null && user != null && user.id == trimmedUserId)) {
       try {
-        final data = await client
-            .from('profiles')
-            .select(
-              'user_id, display_name, age, biological_sex, primary_goals, '
-              'activity_level, dietary_preference, budget_constraint, '
-              'willingness_to_change, known_conditions, active_supplements, '
-              'allergies, height_cm, weight_kg, eating_routine, sleep_quality, '
-              'knowledge_level, difficulties, difficulties_note, daily_impacts, '
-              'onboarding_completed, has_avatar, skin_tone, avatar_config',
-            )
-            .eq('user_id', trimmedUserId)
-            .maybeSingle();
+        final data = _remoteFetchOverride != null
+            ? await _remoteFetchOverride(trimmedUserId)
+            : await client!
+                .from('profiles')
+                .select(_profileSelectColumns)
+                .eq('user_id', trimmedUserId)
+                .maybeSingle();
 
         if (data != null) {
           final profile = UserProfileContext.fromJson(Map<String, dynamic>.from(data));
-          // Cache locally for this specific account only
           await _cacheLocally(trimmedUserId, profile);
-          return profile;
+          return (profile: profile, remoteError: false);
         }
+        final cached = await _readFromLocalCache(trimmedUserId);
+        return (profile: cached, remoteError: false);
       } catch (_) {
-        // Fall back to account-isolated local cache if network/PostgREST error occurs
+        // Fall back to account-isolated local cache, flagging remoteError when cache is absent
+        final cached = await _readFromLocalCache(trimmedUserId);
+        return (profile: cached, remoteError: cached == null);
       }
     }
 
     // 2. Fall back to local cached profile strictly for the requested account
-    return _readFromLocalCache(trimmedUserId);
+    final cached = await _readFromLocalCache(trimmedUserId);
+    return (profile: cached, remoteError: false);
   }
 
   /// Persists the user's profile context under the following contract:

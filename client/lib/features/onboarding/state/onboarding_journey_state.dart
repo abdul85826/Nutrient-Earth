@@ -97,6 +97,15 @@ class OnboardingJourneyState {
     this.saveError,
   });
 
+  String get resolvedDietaryPreference {
+    final base = dietaryPattern.trim();
+    final custom = customDietaryPattern.trim();
+    if (base.toLowerCase() == 'other' && custom.isNotEmpty) {
+      return custom;
+    }
+    return base;
+  }
+
   OnboardingJourneyState copyWith({
     Set<String>? healthGoals,
     Set<String>? difficulties,
@@ -423,9 +432,14 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
   }
 
   void setDietaryPattern(String pattern, {String? custom, String? customPattern}) {
+    final nextPattern = pattern.trim();
+    final providedCustom = customPattern ?? custom;
+    final nextCustom = nextPattern.toLowerCase() == 'other'
+        ? (providedCustom ?? state.customDietaryPattern)
+        : '';
     state = state.copyWith(
       dietaryPattern: pattern,
-      customDietaryPattern: customPattern ?? custom ?? state.customDietaryPattern,
+      customDietaryPattern: nextCustom,
     );
   }
 
@@ -446,6 +460,22 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
   }
 
   void hydrateFromProfile(UserProfileContext profile) {
+    const presetPatterns = {
+      '',
+      'none',
+      'omnivorous',
+      'vegetarian',
+      'vegan',
+      'eggetarian',
+      'pescatarian',
+      'other',
+    };
+    final rawDiet = profile.dietaryPreference.trim();
+    final lowerDiet = rawDiet.toLowerCase();
+    final normalizedDiet =
+        lowerDiet == 'no specific preference' ? 'none' : rawDiet;
+    final isPresetDiet =
+        presetPatterns.contains(normalizedDiet.toLowerCase());
     state = OnboardingJourneyState(
       healthGoals: profile.primaryGoals.toSet(),
       prioritizedConcerns: profile.knownConditions.toSet(),
@@ -454,7 +484,8 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
       difficultiesNote: profile.difficultiesNote,
       dailyImpacts: profile.dailyImpacts.map((k, v) => MapEntry(k.toString(), (v as num).toInt())),
       dailyImpactsSkipped: profile.dailyImpacts.isEmpty && profile.difficulties.isNotEmpty,
-      dietaryPattern: profile.dietaryPreference,
+      dietaryPattern: isPresetDiet ? normalizedDiet : 'other',
+      customDietaryPattern: isPresetDiet ? '' : rawDiet,
       firstName: profile.displayName == 'User' ? '' : profile.displayName,
       age: profile.age,
       heightCm: profile.heightCm,
@@ -712,7 +743,7 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
         biologicalSex: state.biologicalSex.isNotEmpty ? state.biologicalSex : 'unspecified',
         primaryGoals: primaryGoalsList,
         activityLevel: state.activityLevel,
-        dietaryPreference: state.dietaryPattern,
+        dietaryPreference: state.resolvedDietaryPreference,
         budgetConstraint: '',
         willingnessToChange: '',
         knownConditions: knownConditionsList,

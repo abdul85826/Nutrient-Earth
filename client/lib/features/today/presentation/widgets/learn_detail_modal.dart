@@ -68,27 +68,28 @@ class LearnDetailModal extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Media Header Banner
-                    Stack(
-                      children: [
-                        Container(
-                          height: 160,
-                          width: double.infinity,
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(16),
-                            color: const Color(0xFFEAE5D8),
-                          ),
-                          clipBehavior: Clip.antiAlias,
-                          child: Image.asset(
-                            item.thumbnailAsset,
-                            fit: BoxFit.cover,
-                            errorBuilder: (context, error, stackTrace) => Container(
+                    // Media Header Banner (video only). Articles are
+                    // text-first: no demo/placeholder imagery is shown.
+                    if (isVideo)
+                      Stack(
+                        children: [
+                          Container(
+                            height: 160,
+                            width: double.infinity,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
                               color: const Color(0xFFEAE5D8),
-                              child: const Icon(Icons.menu_book_rounded, size: 40, color: NETokens.primary),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: Image.asset(
+                              item.thumbnailAsset,
+                              fit: BoxFit.cover,
+                              errorBuilder: (context, error, stackTrace) => Container(
+                                color: const Color(0xFFEAE5D8),
+                                child: const Icon(Icons.play_circle_outline_rounded, size: 40, color: NETokens.primary),
+                              ),
                             ),
                           ),
-                        ),
-                        if (isVideo)
                           Positioned.fill(
                             child: Center(
                               child: Container(
@@ -106,8 +107,46 @@ class LearnDetailModal extends StatelessWidget {
                               ),
                             ),
                           ),
-                      ],
-                    ),
+                        ],
+                      )
+                    else
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          color: const Color(0xFFEEF3EE),
+                          border: Border.all(color: NETokens.borderDefault),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.menu_book_rounded,
+                                size: 28, color: NETokens.primary),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                item.sourceName,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: GoogleFonts.manrope(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: NETokens.primary,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              '~1 min read',
+                              style: GoogleFonts.manrope(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: NETokens.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     const SizedBox(height: 14),
 
                     // Badges

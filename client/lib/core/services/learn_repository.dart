@@ -1,4 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'acquisition/direct_europe_pmc_client.dart';
 
@@ -81,6 +86,33 @@ class LearnItem {
       return '$sourceName • PMID: ${pmid!.trim()}';
     }
     return sourceName;
+  }
+
+  factory LearnItem.fromJson(Map<String, dynamic> json) {
+    return LearnItem(
+      id: json['id']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      thumbnailAsset: json['thumbnailAsset']?.toString() ?? '',
+      sourceName: json['sourceName']?.toString() ?? '',
+      destinationUrl: json['destinationUrl']?.toString() ?? '',
+      categoryTag: json['categoryTag']?.toString() ?? 'EVIDENCE',
+      categoryColorHex: json['categoryColorHex']?.toString() ?? '#166534',
+      type: json['type']?.toString() == 'video'
+          ? LearnContentType.video
+          : LearnContentType.article,
+      duration: json['duration']?.toString(),
+      keyTakeaways: (json['keyTakeaways'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      publishedDate: json['publishedDate']?.toString() ?? '',
+      pmid: json['pmid']?.toString(),
+      doi: json['doi']?.toString(),
+      goalTags: (json['goalTags'] as List<dynamic>? ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      studyLimitations: json['studyLimitations']?.toString(),
+    );
   }
 
   Map<String, dynamic> toJson() => {
@@ -807,6 +839,15 @@ class LearnRepository {
       'inflammation',
       'vitamin d',
       'fiber',
+      'satiety',
+      'wellbeing',
+      'mental',
+      'recovery',
+      'protein',
+      'nutrition',
+      'walking',
+      'mood',
+      'habits',
     ];
     for (final v in vocab) {
       if (normalized.contains(v)) {
@@ -837,8 +878,19 @@ class LearnRepository {
     if (combined.contains('muscle') || combined.contains('strength')) {
       return '(TITLE:"protein supplementation" OR TITLE:"resistance training") AND (muscle OR strength OR recovery) AND OPEN_ACCESS:Y';
     }
-    if (combined.contains('stress') || combined.contains('anxiety')) {
-      return '(TITLE:"respiration" OR TITLE:"heart rate variability" OR TITLE:"cortisol") AND (stress OR autonomic) AND OPEN_ACCESS:Y';
+    if (combined.contains('stress') ||
+        combined.contains('anxiety') ||
+        combined.contains('mental') ||
+        combined.contains('wellbeing') ||
+        combined.contains('well-being') ||
+        combined.contains('mood')) {
+      return '(TITLE:"respiration" OR TITLE:"heart rate variability" OR TITLE:"cortisol" OR TITLE:"mindfulness") AND (stress OR autonomic OR wellbeing) AND OPEN_ACCESS:Y';
+    }
+    if (combined.contains('weight') ||
+        combined.contains('obesity') ||
+        combined.contains('satiety') ||
+        combined.contains('appetite')) {
+      return '(TITLE:"weight management" OR TITLE:"satiety" OR TITLE:"energy balance") AND (diet OR nutrition OR appetite) AND OPEN_ACCESS:Y';
     }
     return '(TITLE:"dietary fiber" OR TITLE:"Mediterranean diet" OR TITLE:"micronutrient") AND (clinical OR randomized) AND OPEN_ACCESS:Y';
   }
@@ -872,4 +924,300 @@ class LearnRepository {
 
     return indexed.map((e) => e.item).toList();
   }
+
+  // ===========================================================================
+  // Daily Articles — exactly five, real-source, 24h refreshed, user-isolated
+  // ===========================================================================
+
+  /// Validity window for a generated daily article set.
+  static const Duration dailyArticlesTtl = Duration(hours: 24);
+
+  static const int dailyArticlesCount = 5;
+
+  static final Map<String, Future<List<LearnItem>>> _dailyInFlight = {};
+
+  @visibleForTesting
+  static void resetDailyArticlesCacheForTesting() {
+    _dailyInFlight.clear();
+    _liveGoalCache.clear();
+  }
+
+  /// Synchronous offline fallback: five goal-ranked curated articles with
+  /// real PubMed/DOI provenance. Never persisted as a "refreshed" set.
+  static List<LearnItem> getDailyArticlesSync({
+    List<String> goals = const [],
+    List<String> conditions = const [],
+    List<String> difficulties = const [],
+  }) {
+    final ranked = _rankByGoals(
+      [featuredItems[1], ..._curatedEvidenceArticles],
+      goals: goals,
+      conditions: conditions,
+      difficulties: difficulties,
+    );
+    final seen = <String>{};
+    final result = <LearnItem>[];
+    for (final item in ranked) {
+      if (item.type != LearnContentType.article) continue;
+      if (seen.add(item.id)) result.add(item);
+      if (result.length >= dailyArticlesCount) break;
+    }
+    return result;
+  }
+
+  /// Returns exactly [dailyArticlesCount] daily articles for [userId],
+  /// personalized by goals/conditions/difficulties.
+  ///
+  /// Refresh policy: a persisted set (SharedPreferences, keyed by a SHA-256
+  /// of user + goal profile — never by raw user id) is reused while younger
+  /// than [dailyArticlesTtl] or until the goal profile materially changes
+  /// (different key). Refresh is single-flight per key. On failure the
+  /// previous valid set is preserved; with no cache the curated fallback
+  /// is returned without pretending a refresh happened.
+  static Future<List<LearnItem>> fetchDailyArticles({
+    required String userId,
+    List<String> goals = const [],
+    List<String> conditions = const [],
+    List<String> difficulties = const [],
+    DirectEuropePmcClient? client,
+    DateTime Function()? clock,
+    bool forceRefresh = false,
+  }) {
+    final cacheKey = _dailyCacheKey(userId, goals, conditions, difficulties);
+    if (!forceRefresh) {
+      final existing = _dailyInFlight[cacheKey];
+      if (existing != null) return existing;
+    }
+    final future = () async {
+      try {
+        return await _fetchDailyArticlesInternal(
+          cacheKey: cacheKey,
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+          client: client,
+          clock: clock,
+          forceRefresh: forceRefresh,
+        );
+      } finally {
+        _dailyInFlight.remove(cacheKey);
+      }
+    }();
+    _dailyInFlight[cacheKey] = future;
+    return future;
+  }
+
+  static Future<List<LearnItem>> _fetchDailyArticlesInternal({
+    required String cacheKey,
+    required List<String> goals,
+    required List<String> conditions,
+    required List<String> difficulties,
+    DirectEuropePmcClient? client,
+    DateTime Function()? clock,
+    required bool forceRefresh,
+  }) async {
+    final nowUtc = (clock?.call() ?? DateTime.now()).toUtc();
+    final cached = await _readDailyCache(cacheKey);
+
+    bool cacheIsFresh(_DailyArticlesEntry e) =>
+        e.items.length == dailyArticlesCount &&
+        !nowUtc.isBefore(e.generatedAt) &&
+        nowUtc.difference(e.generatedAt) < dailyArticlesTtl;
+
+    if (!forceRefresh && cached != null && cacheIsFresh(cached)) {
+      return cached.items;
+    }
+
+    try {
+      final epClient = client ?? DirectEuropePmcClient();
+      final query = _buildEuropePmcQuery(goals: goals, conditions: conditions);
+      final records = await epClient
+          .search(query, pageSize: 12, resultType: 'core')
+          .timeout(const Duration(seconds: 8));
+
+      final items = <LearnItem>[];
+      final seenIds = <String>{};
+      for (final record in records) {
+        if (items.length >= dailyArticlesCount) break;
+        final item = _liveRecordToArticle(record, goals: goals, conditions: conditions);
+        if (item == null) continue;
+        if (seenIds.add(item.id)) items.add(item);
+      }
+
+      // Supplement any shortfall with goal-ranked curated articles that
+      // carry real PubMed/DOI provenance (offline-safe floor of five).
+      if (items.length < dailyArticlesCount) {
+        for (final item in getDailyArticlesSync(
+          goals: goals,
+          conditions: conditions,
+          difficulties: difficulties,
+        )) {
+          if (items.length >= dailyArticlesCount) break;
+          if (seenIds.add(item.id)) items.add(item);
+        }
+      }
+
+      if (items.length == dailyArticlesCount) {
+        await _writeDailyCache(cacheKey, nowUtc, items);
+        return items;
+      }
+    } catch (_) {
+      // Fall through: preserve previous valid set below.
+    }
+
+    if (cached != null && cached.items.isNotEmpty) {
+      return cached.items.take(dailyArticlesCount).toList();
+    }
+    return getDailyArticlesSync(
+      goals: goals,
+      conditions: conditions,
+      difficulties: difficulties,
+    );
+  }
+
+  /// Converts a live Europe PMC record into a plain-language article.
+  /// Returns null unless the record carries a verifiable PMID or DOI,
+  /// is not retracted, and has an abstract to summarize extractively.
+  /// Summaries are extractive (sentences copied from the abstract) so no
+  /// LLM or author invents claims, citations, or URLs.
+  static LearnItem? _liveRecordToArticle(
+    EuropePmcArticleRecord record, {
+    required List<String> goals,
+    required List<String> conditions,
+  }) {
+    if (record.hasRetraction) return null;
+    final pmid = record.pmid?.trim() ?? '';
+    final doi = record.doi?.trim() ?? '';
+    final hasPmid = RegExp(r'^\d+$').hasMatch(pmid);
+    final hasDoi = RegExp(r'^10\.\d{4,9}/\S+$').hasMatch(doi);
+    if (!hasPmid && !hasDoi) return null;
+    if (record.title.trim().length < 10) return null;
+    final abstractText = record.abstractText.trim();
+    if (abstractText.length < 80) return null;
+
+    final sentences = _splitSentences(abstractText);
+    if (sentences.isEmpty) return null;
+
+    final description = _clipText(sentences.take(2).join(' '), 280);
+    final takeaways = _extractTakeaways(sentences);
+    final url = hasPmid
+        ? 'https://pubmed.ncbi.nlm.nih.gov/$pmid/'
+        : 'https://doi.org/$doi';
+    final journalYear = record.pubYear.isNotEmpty
+        ? '${record.journalTitle} ${record.pubYear}'
+        : record.journalTitle;
+
+    return LearnItem(
+      id: hasPmid ? 'epmc-$pmid' : 'epmc-doi-$doi',
+      title: record.title.trim(),
+      description: description,
+      thumbnailAsset: '',
+      sourceName: record.journalTitle,
+      destinationUrl: url,
+      pmid: hasPmid ? pmid : null,
+      doi: hasDoi ? doi : null,
+      categoryTag: 'PEER REVIEWED',
+      categoryColorHex: '#C85A32',
+      type: LearnContentType.article,
+      keyTakeaways: takeaways,
+      publishedDate: journalYear,
+      goalTags: _extractGoalTokens([...goals, ...conditions]).toList(),
+      studyLimitations:
+          'Live open-access index record ($journalYear); '
+          'read the linked abstract for study design, sample size, and exclusions before acting on it.',
+    );
+  }
+
+  static List<String> _splitSentences(String text) {
+    final matches = RegExp(r'[^.!?]+(?:[.!?]+|$)')
+        .allMatches(text)
+        .map((m) => m.group(0)!.trim())
+        .where((s) => s.length >= 30)
+        .toList();
+    return matches;
+  }
+
+  static List<String> _extractTakeaways(List<String> sentences) {
+    const conclusionCues = [
+      'conclu', 'suggest', 'improv', 'reduc', 'lower', 'increas',
+      'associated', 'benefit', 'effective', 'significant',
+    ];
+    final picked = <String>[];
+    // Conclusion-bearing sentences first (extractive, verbatim).
+    for (final s in sentences) {
+      if (picked.length >= 2) break;
+      final lower = s.toLowerCase();
+      if (conclusionCues.any(lower.contains) && !picked.contains(s)) {
+        picked.add(_clipText(s, 220));
+      }
+    }
+    // Then the opening framing sentence for context.
+    if (sentences.isNotEmpty && picked.length < 3) {
+      final first = _clipText(sentences.first, 220);
+      if (!picked.contains(first)) picked.insert(0, first);
+    }
+    return picked.take(3).toList();
+  }
+
+  static String _clipText(String text, int maxChars) {
+    final clean = text.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (clean.length <= maxChars) return clean;
+    return '${clean.substring(0, maxChars - 3).trim()}...';
+  }
+
+  static String _dailyCacheKey(
+    String userId,
+    List<String> goals,
+    List<String> conditions,
+    List<String> difficulties,
+  ) {
+    final tokens = _extractGoalTokens([...goals, ...conditions, ...difficulties]).toList()..sort();
+    final conditionKey = (conditions.map((c) => c.trim().toLowerCase()).toList()..sort()).join(',');
+    final raw = '${userId.trim()}|${tokens.join('|')}|$conditionKey';
+    return sha256.convert(utf8.encode(raw)).toString();
+  }
+
+  static Future<_DailyArticlesEntry?> _readDailyCache(String cacheKey) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('ne_daily_articles_v1_$cacheKey');
+      if (raw == null || raw.isEmpty) return null;
+      final decoded = jsonDecode(raw) as Map<String, dynamic>;
+      final generatedAt = DateTime.tryParse(decoded['generatedAt']?.toString() ?? '');
+      final rawItems = (decoded['items'] as List<dynamic>? ?? const []);
+      final items = rawItems
+          .map((e) => LearnItem.fromJson(Map<String, dynamic>.from(e as Map)))
+          .where((i) => i.id.isNotEmpty && i.title.isNotEmpty)
+          .toList();
+      if (generatedAt == null || items.isEmpty) return null;
+      return _DailyArticlesEntry(generatedAt: generatedAt.toUtc(), items: items);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> _writeDailyCache(
+    String cacheKey,
+    DateTime generatedAtUtc,
+    List<LearnItem> items,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'ne_daily_articles_v1_$cacheKey',
+        jsonEncode({
+          'generatedAt': generatedAtUtc.toUtc().toIso8601String(),
+          'items': items.map((i) => i.toJson()).toList(),
+        }),
+      );
+    } catch (_) {
+      // Cache persistence is best-effort; in-memory caller still gets items.
+    }
+  }
+}
+
+class _DailyArticlesEntry {
+  final DateTime generatedAt;
+  final List<LearnItem> items;
+  const _DailyArticlesEntry({required this.generatedAt, required this.items});
 }

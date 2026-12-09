@@ -826,8 +826,10 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
               ),
             );
           }),
-          SwitchListTile(
-            value: _fluctuates,
+          Material(
+            color: Colors.transparent,
+            child: SwitchListTile(
+              value: _fluctuates,
             activeColor: NETokens.darkEvergreen,
             contentPadding: EdgeInsets.zero,
             title: Text(
@@ -838,6 +840,7 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
               ),
             ),
             onChanged: (v) => setState(() => _fluctuates = v),
+            ),
           ),
         ],
       ),
@@ -1645,8 +1648,10 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
               ),
             ),
           ),
-          CheckboxListTile(
-            value: _weightSkipped,
+          Material(
+            color: Colors.transparent,
+            child: CheckboxListTile(
+              value: _weightSkipped,
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: Text(
@@ -1659,6 +1664,7 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
                 if (_weightSkipped) _weightCtrl.clear();
               });
             },
+            ),
           ),
           if (_error != null) ...[
             Text(

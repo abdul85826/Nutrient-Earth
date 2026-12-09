@@ -988,11 +988,24 @@
 
         let hydratedDiet = false;
         if (patternParam && patternParam.trim().length > 0) {
-          setDietOptionVisuals(patternParam.trim().toLowerCase());
+          const normalizedPattern = patternParam.trim().toLowerCase();
+          const knownPresets = new Set(['none', 'vegetarian', 'vegan', 'eggetarian', 'pescatarian', 'other']);
+          if (knownPresets.has(normalizedPattern)) {
+            setDietOptionVisuals(normalizedPattern);
+            if (normalizedPattern === 'other' && customParam && customDietInput) {
+              customDietInput.value = customParam;
+            }
+          } else {
+            setDietOptionVisuals('other');
+            if (customDietInput) {
+              customDietInput.value = customParam || patternParam.trim();
+            }
+          }
           hydratedDiet = true;
-        }
-        if (customParam && customDietInput) {
+        } else if (customParam && customDietInput) {
+          setDietOptionVisuals('other');
           customDietInput.value = customParam;
+          hydratedDiet = true;
         }
 
         if (allergensParam && allergensParam.trim().length > 0) {
@@ -1116,7 +1129,14 @@
         continueBtn.addEventListener('click', (e) => {
           e.preventDefault();
           const diet = getActiveDiet();
-          const customDiet = customDietInput ? customDietInput.value.trim() : '';
+          const customDiet = (diet === 'other' && customDietInput) ? customDietInput.value.trim() : '';
+          try {
+            if (diet === 'other' && customDiet) {
+              localStorage.setItem(STORAGE_KEY_CUSTOM_DIET, customDiet);
+            } else if (diet !== 'other') {
+              localStorage.removeItem(STORAGE_KEY_CUSTOM_DIET);
+            }
+          } catch (err) {}
           const allergens = getActiveAllergens();
           const customAllergens = customAllergensInput ? customAllergensInput.value.trim() : '';
           const intolerances = getActiveIntolerances();

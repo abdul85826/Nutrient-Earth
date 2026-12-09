@@ -7,6 +7,7 @@
 // ==============================================================================
 
 import '../../domain/orchestration/adaptive_execution_planner.dart';
+import '../../domain/orchestration/conversation_topic_classifier.dart';
 import '../../domain/orchestration/universal_intelligence_router.dart';
 
 /// Relationship between sub-questions in a compound inquiry
@@ -280,10 +281,18 @@ class QueryDecompositionService {
       if (lower.contains(ent)) return ent;
     }
 
-    return priorEntity;
+    // Never inherit the prior topic for a self-contained new question:
+    // the prior entity is only eligible for genuine anaphoric follow-ups.
+    if (priorEntity != null &&
+        ConversationTopicClassifier.isGenuineFollowUp(lower)) {
+      return priorEntity;
+    }
+    return null;
   }
 
-  /// Resolves pronouns and anaphoric expressions
+  /// Resolves pronouns and anaphoric expressions.
+  /// Only genuine follow-ups (per ConversationTopicClassifier, word-boundary
+  /// aware) receive the prior entity; standalone questions are untouched.
   static String _enrichWithContext(String segment, String? entity) {
     if (entity == null || entity.isEmpty) return segment;
     final lower = segment.toLowerCase().trim();
@@ -291,11 +300,7 @@ class QueryDecompositionService {
     // If segment already names the entity, leave as-is
     if (lower.contains(entity)) return segment;
 
-    // Check for pronoun or missing subject
-    if (lower.contains('it') || lower.contains('this') || lower.contains('its') ||
-        lower.startsWith('how much') || lower.startsWith('dosage') ||
-        lower.startsWith('side effects') || lower.startsWith('benefits') ||
-        lower.startsWith('is it safe') || lower.startsWith('why?')) {
+    if (ConversationTopicClassifier.isGenuineFollowUp(segment)) {
       return '$segment ($entity)';
     }
 

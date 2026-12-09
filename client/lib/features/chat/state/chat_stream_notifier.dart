@@ -22,6 +22,7 @@ import '../../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../../core/domain/nutrition/nutrition_computation_engine.dart';
 import '../../../../core/domain/nutrition/nutrition_models.dart';
 import '../../../../core/domain/orchestration/chatbot_intent_router.dart';
+import '../../../../core/domain/orchestration/conversation_topic_classifier.dart';
 import '../../../../core/domain/personalization/user_profile_context.dart';
 import '../../../../core/domain/memory/personal_health_memory_models.dart';
 import '../../../../core/domain/workspace/workspace_models.dart';
@@ -597,7 +598,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             orElse: () => attachments.first,
           );
           final docBytes = docAttachment.fileBytes;
-          final boundedMem = _buildBoundedMemoryContextString();
+          final boundedMem = _buildBoundedMemoryContextString(trimmed);
 
           if (docBytes != null && docBytes.isNotEmpty) {
             final docDescriptor = UniversalInputDescriptor(
@@ -685,7 +686,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         // Audio / Video Attachments -> validate binary headers & delegate through SearchEngine
         if (attachments.any((a) => a.isAudio || a.isVideo)) {
           final mediaAtt = attachments.firstWhere((a) => a.isAudio || a.isVideo);
-          final boundedMem = _buildBoundedMemoryContextString();
+          final boundedMem = _buildBoundedMemoryContextString(trimmed);
           final descriptor = UniversalInputDescriptor(
             id: 'media_${DateTime.now().millisecondsSinceEpoch}',
             type: mediaAtt.isAudio ? UserInputType.audio : UserInputType.videoUpload,
@@ -738,7 +739,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         if (attachments.any((a) => a.isImage)) {
           final imageAttachment = attachments.firstWhere((a) => a.isImage);
           final imageBytes = imageAttachment.fileBytes;
-          final boundedMem = _buildBoundedMemoryContextString();
+          final boundedMem = _buildBoundedMemoryContextString(trimmed);
           if (imageBytes != null && imageBytes.isNotEmpty) {
             final quality = await ImageQualityService.assessDecodedImageQuality(imageBytes);
             final isBlurry = quality.blurScore >= 0.70 || !quality.isSuitableForTask;
@@ -858,7 +859,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         caseSensitive: false,
       ).hasMatch(lower);
       if (_safetyGuard.isHighStakesQuery(lower) || isDiagnosticOrBlindDosing) {
-        final boundedMem = _buildBoundedMemoryContextString();
+        final boundedMem = _buildBoundedMemoryContextString(trimmed);
         final safetyDescriptor = UniversalInputDescriptor(
           id: 'safety_${DateTime.now().millisecondsSinceEpoch}',
           type: UserInputType.text,
@@ -949,7 +950,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         caseSensitive: false,
       ).hasMatch(trimmed);
       if (isMediaGenQuery) {
-        final boundedMem = _buildBoundedMemoryContextString();
+        final boundedMem = _buildBoundedMemoryContextString(trimmed);
         final mediaDescriptor = UniversalInputDescriptor(
           id: 'media_cap_${DateTime.now().millisecondsSinceEpoch}',
           type: UserInputType.text,
@@ -1062,7 +1063,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           userId: effectiveProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id,
           userProfile: effectiveProfile,
           conversationId: convId,
-          memoryContext: _buildBoundedMemoryContextString(),
+          memoryContext: _buildBoundedMemoryContextString(trimmed),
           conversationHistory: boundedHistory,
         );
 
@@ -1393,7 +1394,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     }
   }
 
-  String? _buildBoundedMemoryContextString() {
+  String? _buildBoundedMemoryContextString([String? currentQuery]) {
     final parts = <String>[];
     if (state.userProfile != null) {
       final p = state.userProfile!;
@@ -1411,8 +1412,17 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     for (final rec in state.confirmedHealthRecords.take(8)) {
       parts.add('${rec.recordType.name}: ${rec.entityName} = ${rec.recordValue}');
     }
+    // Topic isolation: the rolling summary lists earlier explored topics.
+    // Inject it only for genuine follow-ups or same-topic questions; a
+    // self-contained new question must not be anchored to a prior topic.
     if (state.contextSummary != null && state.contextSummary!.trim().isNotEmpty) {
-      parts.add('Conversation Summary: ${state.contextSummary!.trim()}');
+      final summary = state.contextSummary!.trim();
+      final mayIncludeSummary = currentQuery == null ||
+          ConversationTopicClassifier.mayUsePriorContext(
+              currentQuery, [summary]);
+      if (mayIncludeSummary) {
+        parts.add('Conversation Summary: $summary');
+      }
     }
     if (parts.isEmpty) return null;
     final joined = parts.join('\n');

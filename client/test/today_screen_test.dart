@@ -191,30 +191,31 @@ void main() {
   });
 
   group('Learn Today Media Grid Tests', () {
-    testWidgets('LearnTodaySection displays Video and Article cards with tags and metadata', (tester) async {
+    testWidgets('LearnTodaySection displays exactly five text-first Article cards with metadata', (tester) async {
+      final items = LearnRepository.getDailyArticlesSync();
+      expect(items.length, 5);
       await tester.pumpWidget(
         createTestHost(
           child: Scaffold(
-            body: LearnTodaySection(
-              items: LearnRepository.featuredItems,
-              onItemTap: (item) {},
-              onSeeAllTap: () {},
+            body: SingleChildScrollView(
+              child: LearnTodaySection(
+                items: items,
+                onItemTap: (item) {},
+              ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Learn for today'), findsOneWidget);
-      expect(find.text('See all'), findsOneWidget);
-      expect(find.text('VIDEO'), findsOneWidget);
-      expect(find.text('8:24'), findsOneWidget);
-      expect(find.text('HPLC POTENCY'), findsOneWidget);
-      expect(find.text('How to build a balanced plate for sustained energy'), findsOneWidget);
-
-      expect(find.text('ARTICLE'), findsOneWidget);
-      expect(find.text('RCT REVIEW'), findsOneWidget);
-      expect(find.text('Everyday habits that may support better gut health'), findsOneWidget);
+      expect(find.text('Daily articles'), findsOneWidget);
+      expect(find.text('See all'), findsNothing);
+      expect(find.text('VIDEO'), findsNothing);
+      expect(find.text('ARTICLE'), findsNWidgets(5));
+      expect(find.byType(Image), findsNothing);
+      for (final item in items) {
+        expect(find.text(item.title), findsOneWidget);
+      }
     });
   });
 
@@ -353,7 +354,7 @@ void main() {
       expect(find.text('Evening herbal tea check'), findsNothing);
 
       // Section 5: Learn Section
-      expect(find.text('Learn for today'), findsOneWidget);
+      expect(find.text('Daily articles'), findsOneWidget);
 
       // Section 6: Feedback Footer
       expect(find.text('Share your feedback'), findsOneWidget);

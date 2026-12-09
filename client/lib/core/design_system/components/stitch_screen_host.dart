@@ -312,6 +312,7 @@ class _StitchScreenHostWidgetState
         !_isFetchingLiveLearn) {
       _refreshLiveLearnItems(
         goalKey: goalKey,
+        userId: userId ?? 'guest_user',
         goals: effectiveGoals,
         conditions: effectiveConditions,
         difficulties: effectiveDifficulties,
@@ -320,11 +321,10 @@ class _StitchScreenHostWidgetState
 
     final currentLearnItems = (_liveLearnGoalKey == goalKey && _liveLearnItems != null)
         ? _liveLearnItems!
-        : LearnRepository.getGoalMatchedItems(
+        : LearnRepository.getDailyArticlesSync(
             goals: effectiveGoals,
             conditions: effectiveConditions,
             difficulties: effectiveDifficulties,
-            limit: 3,
           );
 
     _platformView.sendMessage({
@@ -350,17 +350,18 @@ class _StitchScreenHostWidgetState
 
   Future<void> _refreshLiveLearnItems({
     required String goalKey,
+    required String userId,
     required List<String> goals,
     required List<String> conditions,
     required List<String> difficulties,
   }) async {
     _isFetchingLiveLearn = true;
     try {
-      final fetched = await LearnRepository.fetchLiveGoalMatchedItems(
+      final fetched = await LearnRepository.fetchDailyArticles(
+        userId: userId,
         goals: goals,
         conditions: conditions,
         difficulties: difficulties,
-        limit: 3,
       );
       if (!mounted) return;
       _liveLearnGoalKey = goalKey;
@@ -444,6 +445,9 @@ class _StitchScreenHostWidgetState
       }
       if (journey.dietaryPattern.isNotEmpty) {
         params['pattern'] = journey.dietaryPattern;
+      }
+      if (journey.customDietaryPattern.isNotEmpty) {
+        params['custom'] = journey.customDietaryPattern;
       }
       if (journey.allergens.isNotEmpty) {
         params['allergens'] = journey.allergens.join(',');
@@ -634,8 +638,8 @@ class _StitchScreenHostWidgetState
           activityLevel: journey.activityLevel.isNotEmpty
               ? journey.activityLevel
               : (existing?.activityLevel ?? ''),
-          dietaryPreference: journey.dietaryPattern.isNotEmpty
-              ? journey.dietaryPattern
+          dietaryPreference: journey.resolvedDietaryPreference.isNotEmpty
+              ? journey.resolvedDietaryPreference
               : (existing?.dietaryPreference ?? ''),
           budgetConstraint: existing?.budgetConstraint ?? '',
           willingnessToChange: existing?.willingnessToChange ?? '',
@@ -1531,10 +1535,17 @@ class _StitchScreenHostWidgetState
         final pattern =
             msg['dietaryPattern'] ?? msg['pattern'] ?? msg['dietPattern'];
         if (pattern is String && pattern.isNotEmpty) {
-          notifier.setDietaryPattern(pattern,
-              custom: (msg['customDietaryPattern'] ??
+          final customVal = (msg['customDietaryPattern'] ??
                   msg['customDiet'] ??
-                  msg['custom']) as String?);
+                  msg['custom'])
+              ?.toString()
+              .trim();
+          notifier.setDietaryPattern(
+            pattern,
+            custom: pattern.trim().toLowerCase() == 'other'
+                ? (customVal ?? '')
+                : '',
+          );
         }
         final strictlyNoAllergies = msg['strictlyNoRestrictions'] == true;
         final rawAllergens = msg['allergens'] ?? msg['allergyList'];
@@ -1814,10 +1825,6 @@ class _StitchScreenHostWidgetState
         _handleOpenLearnItem(context, itemId);
         break;
 
-      case 'SEE_ALL_LEARN':
-        _showAllLearnModal(context);
-        break;
-
       case 'SUBMIT_FEEDBACK':
         final feedback = msg['feedback']?.toString() ?? msg['text']?.toString() ?? '';
         final category = msg['category']?.toString() ?? 'today_banner';
@@ -1998,129 +2005,6 @@ class _StitchScreenHostWidgetState
     );
   }
 
-  void _showAllLearnModal(BuildContext context) {
-    final profile = ref.read(todayStateProvider).userProfile;
-    final journey = ref.read(onboardingJourneyProvider);
-    final goals = (profile != null && profile.primaryGoals.isNotEmpty)
-        ? profile.primaryGoals
-        : journey.healthGoals.toList();
-    final conditions = profile?.knownConditions ?? const <String>[];
-    final difficulties = (profile != null && profile.difficulties.isNotEmpty)
-        ? profile.difficulties
-        : journey.difficulties.toList();
-
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) {
-        final articles = LearnRepository.getArticles(
-          goals: goals,
-          conditions: conditions,
-          difficulties: difficulties,
-        );
-        final videos = LearnRepository.getVideos(
-          goals: goals,
-          conditions: conditions,
-          difficulties: difficulties,
-        );
-
-        return Container(
-          decoration: const BoxDecoration(
-            color: NETokens.background,
-            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-          ),
-          padding: const EdgeInsets.symmetric(vertical: 16.0),
-          child: SafeArea(
-            child: DefaultTabController(
-              length: 2,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 40,
-                      height: 4,
-                      decoration: BoxDecoration(
-                        color: NETokens.borderDefault,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TabBar(
-                    labelColor: NETokens.primary,
-                    unselectedLabelColor: NETokens.textMuted,
-                    indicatorColor: NETokens.emerald,
-                    tabs: [
-                      Tab(text: 'Articles (${articles.length})'),
-                      Tab(text: 'Videos (${videos.length})'),
-                    ],
-                  ),
-                  SizedBox(
-                    height: 400,
-                    child: TabBarView(
-                      children: [
-                        ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: articles.length,
-                          itemBuilder: (context, index) {
-                            final item = articles[index];
-                            return ListTile(
-                              dense: true,
-                              title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              subtitle: Text(item.description, style: const TextStyle(fontSize: 11)),
-                              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                LearnDetailModal.show(
-                                  this.context,
-                                  item,
-                                  onAskAiTap: () => _handleChatPromptAction(
-                                    this.context,
-                                    'Analyze evidence and takeaways for my goals: ${item.title}',
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                        ListView.builder(
-                          padding: const EdgeInsets.all(16),
-                          itemCount: videos.length,
-                          itemBuilder: (context, index) {
-                            final item = videos[index];
-                            return ListTile(
-                              dense: true,
-                              leading: const Icon(Icons.play_circle_fill_rounded, color: NETokens.emerald),
-                              title: Text(item.title, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              subtitle: Text('${item.duration ?? ""} • ${item.description}', style: const TextStyle(fontSize: 11)),
-                              trailing: const Icon(Icons.arrow_forward_ios_rounded, size: 12),
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                LearnDetailModal.show(
-                                  this.context,
-                                  item,
-                                  onAskAiTap: () => _handleChatPromptAction(
-                                    this.context,
-                                    'Analyze evidence and takeaways for my goals: ${item.title}',
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   void _handleChatPromptAction(BuildContext context, String text) {
     if (text.trim().isEmpty) return;

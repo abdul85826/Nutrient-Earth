@@ -510,7 +510,7 @@ class DefaultCentralIntelligenceOrchestrator implements CentralIntelligenceOrche
           conversationId: conversationId,
           correlationId: trace.traceId,
           conversationHistory: conversationHistory,
-          systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely.',
+          systemPromptOverride: 'You are Nutrient Earth, a friendly and intelligent health and nutrition science assistant. Reply conversationally, directly, and concisely. The user\'s latest message is authoritative: answer its actual topic; earlier conversation is background only for genuine follow-ups and must never shift a self-contained new question to an earlier topic.',
         ),
         userId: userId,
       );

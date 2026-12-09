@@ -168,18 +168,28 @@
         <div class="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
           <button
             class="quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all"
+            data-goal-id="diabetes"
+            aria-pressed="false"
             type="button">Diabetes</button>
           <button
             class="quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all"
+            data-goal-id="pcos"
+            aria-pressed="false"
             type="button">PCOS</button>
           <button
             class="quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all"
+            data-goal-id="low_energy"
+            aria-pressed="false"
             type="button">Fatigue</button>
           <button
             class="quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all"
+            data-goal-id="improve_sleep"
+            aria-pressed="false"
             type="button">Better sleep</button>
           <button
             class="quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all"
+            data-goal-id="lose_weight"
+            aria-pressed="false"
             type="button">Weight management</button>
         </div>
       </div>
@@ -725,6 +735,15 @@
             cb.checked = selectedItems.has(id);
           });
 
+          quickBtns.forEach(btn => {
+            const goalId = btn.getAttribute('data-goal-id');
+            const isActive = Boolean(goalId && selectedItems.has(goalId));
+            btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            btn.className = isActive
+              ? 'quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-forest-900 text-white border border-forest-900 text-[14px] font-medium transition-all shadow-sm'
+              : 'quick-tag-btn flex-shrink-0 px-3.5 py-2 rounded-full bg-warm-subtle hover:bg-stone-200/70 border border-warm-border/60 text-stone-800 text-[14px] font-medium transition-all';
+          });
+
           if (followupContainer) {
             const hasBloodSugarConcern = selectedItems.has('diabetes') || selectedItems.has('prediabetes') || selectedItems.has('blood_sugar_nutrition');
             followupContainer.classList.toggle('hidden', !hasBloodSugarConcern);
@@ -945,7 +964,25 @@
         quickBtns.forEach(btn => {
           btn.addEventListener('click', () => {
             const text = btn.textContent.trim();
-            if (searchInput) {
+            const goalId = btn.getAttribute('data-goal-id');
+            const matched = (goalId && searchCatalog.find(item => item.id === goalId)) ||
+              searchCatalog.find(item =>
+                item.label.toLowerCase() === text.toLowerCase() ||
+                item.tags.some(t => t.toLowerCase() === text.toLowerCase())
+              );
+
+            if (matched) {
+              if (selectedItems.has(matched.id)) {
+                selectedItems.delete(matched.id);
+              } else {
+                selectedItems.set(matched.id, matched.label);
+              }
+              saveState();
+              updateUI();
+              if (searchInput && searchInput.value.trim()) {
+                runSearch(searchInput.value);
+              }
+            } else if (searchInput) {
               searchInput.value = text;
               runSearch(text);
               searchInput.focus();

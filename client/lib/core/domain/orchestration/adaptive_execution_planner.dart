@@ -13,6 +13,7 @@
 import '../answer_contract/response_content_block.dart';
 import '../input_gateway/universal_input_descriptor.dart';
 import '../personalization/user_profile_context.dart';
+import 'conversation_topic_classifier.dart';
 import 'universal_intelligence_router.dart';
 
 /// Nature of user request interaction
@@ -197,16 +198,12 @@ class AdaptiveExecutionPlanner {
 
     // 1. Multi-turn Anaphora & Context Continuity Resolution
     // Handles follow-ups: "why?", "explain more", "compare them", "what about this?", "how do I use it?"
+    // Genuine-follow-up detection is centralized in ConversationTopicClassifier:
+    // self-contained questions ("How does sleep affect recovery?") never
+    // inherit the prior topic/microphone entity.
     if (priorTurnQuery != null && priorTurnQuery.isNotEmpty) {
-      final isShortFollowUp = lower == 'why?' ||
-          lower == 'why' ||
-          lower == 'explain more' ||
-          lower == 'tell me more' ||
-          lower == 'compare them' ||
-          lower == 'what about this?' ||
-          lower == 'how do i use it?' ||
-          lower == 'is it safe?' ||
-          (lower.length < 25 && (lower.startsWith('why ') || lower.startsWith('how ') || lower.startsWith('what about ')));
+      final isShortFollowUp =
+          ConversationTopicClassifier.isGenuineFollowUp(lower);
 
       if (isShortFollowUp) {
         isFollowUp = true;

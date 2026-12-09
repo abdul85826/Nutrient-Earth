@@ -602,7 +602,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       ),
                       const SizedBox(height: 8),
                       for (final scope in ConsentScope.values)
-                        SwitchListTile.adaptive(
+                        Material(color: Colors.transparent, child: SwitchListTile.adaptive(
                           key: Key('consent_switch_${scope.value}'),
                           dense: true,
                           contentPadding: EdgeInsets.zero,
@@ -613,6 +613,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                           ),
                           value: _consents[scope] ?? false,
                           onChanged: (val) => _toggleConsent(effectiveUserId, scope, val),
+                        ),
                         ),
                       const Divider(color: Color(0xFFECEFEA), height: 18),
                       Wrap(

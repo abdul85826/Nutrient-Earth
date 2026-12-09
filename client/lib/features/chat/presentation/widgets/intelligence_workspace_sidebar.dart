@@ -754,9 +754,11 @@ class _IntelligenceWorkspaceSidebarState
             ? Border.all(color: const Color(0xFF00251D).withOpacity(0.14))
             : null,
       ),
-      child: ListTile(
-        dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      child: Material(
+        color: Colors.transparent,
+        child: ListTile(
+          dense: true,
+          contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         leading: Icon(
           conv.isArchived
               ? Icons.inventory_2_outlined
@@ -866,6 +868,7 @@ class _IntelligenceWorkspaceSidebarState
           ],
         ),
         onTap: () => _openConversation(conv.id),
+        ),
       ),
     );
   }
@@ -903,7 +906,7 @@ class _IntelligenceWorkspaceSidebarState
             ),
           ),
         ...projects.map(
-          (p) => ListTile(
+          (p) => Material(color: Colors.transparent, child: ListTile(
             dense: true,
             leading: Icon(
               Icons.folder,
@@ -993,6 +996,7 @@ class _IntelligenceWorkspaceSidebarState
               });
             },
           ),
+          ),
         ),
       ],
     );
@@ -1020,7 +1024,7 @@ class _IntelligenceWorkspaceSidebarState
       children: [
         _buildSectionHeader('SAVED INTELLIGENCE'),
         ...saved.map(
-          (s) => ListTile(
+          (s) => Material(color: Colors.transparent, child: ListTile(
             dense: true,
             leading: const Icon(Icons.bookmark, size: 16, color: Color(0xFF38675A)),
             title: Text(
@@ -1041,6 +1045,7 @@ class _IntelligenceWorkspaceSidebarState
               },
             ),
             onTap: () => _openSavedItemDialog(s, userId),
+          ),
           ),
         ),
       ],
@@ -1138,9 +1143,11 @@ class _IntelligenceWorkspaceSidebarState
                     ? 'Title'
                     : null;
 
-        return ListTile(
-          dense: true,
-          contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        return Material(
+          color: Colors.transparent,
+          child: ListTile(
+            dense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
           leading: Icon(
             res.sourceType == SearchResultSourceType.conversation
                 ? (res.isPinned ? Icons.push_pin : Icons.chat_bubble)
@@ -1221,6 +1228,7 @@ class _IntelligenceWorkspaceSidebarState
               });
             }
           },
+          ),
         );
       },
     );

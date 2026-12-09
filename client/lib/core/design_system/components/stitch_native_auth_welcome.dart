@@ -782,7 +782,9 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(color: NETokens.borderSubtle),
                     ),
-                    child: CheckboxListTile(
+                    child: Material(
+                      color: Colors.transparent,
+                      child: CheckboxListTile(
                       key: const Key('auth_age_checkbox'),
                       value: _ageConfirmed,
                       contentPadding: EdgeInsets.zero,
@@ -801,6 +803,7 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                           fontWeight: FontWeight.w600,
                           color: NETokens.darkEvergreen,
                         ),
+                      ),
                       ),
                     ),
                   ),

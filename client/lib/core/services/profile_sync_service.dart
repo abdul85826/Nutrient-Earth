@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../domain/personalization/user_profile_context.dart';
 import '../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../features/onboarding/state/onboarding_journey_state.dart';
 import 'auth_service.dart';
@@ -31,17 +32,45 @@ class ProfileSyncService {
 
   /// Idempotently synchronizes staged onboarding state to the authenticated profile.
   /// Persistence & recovery contract:
+  /// - Never overwrites an already completed account profile (`existing.onboardingCompleted == true`):
+  ///   preserves server data, hydrates `notifier` from the existing profile, and clears stale staging.
+  /// - If the authoritative profile check fails over the network, staged onboarding is left intact
+  ///   and `false` is returned without writing.
   /// - Local staged onboarding (`ne_staged_onboarding_v1`) is cleared ONLY when
-  ///   `notifier.saveAndComplete` confirms `profileRepo.saveUserProfile` succeeded.
+  ///   an existing profile is preserved OR `notifier.saveAndComplete` confirms `saveUserProfile` succeeded.
   /// - If the authoritative remote write fails, staged onboarding storage and
   ///   `OnboardingJourneyNotifier` state remain intact for safe retry, and `false` is returned.
-  /// - Returns `true` only when synchronization completes, or `false` if no staged
-  ///   onboarding was present or synchronization failed.
   Future<bool> synchronizeStagedOnboarding({
     required User user,
     required OnboardingJourneyNotifier notifier,
   }) async {
     try {
+      // 0. Never overwrite an existing user's completed profile during sign-in/OAuth callback.
+      UserProfileContext? existingProfile;
+      if (_profileRepo is SupabaseProfileRepository) {
+        final status = await _profileRepo.fetchAuthoritativeProfileStatus(user.id);
+        if (status.remoteError) {
+          debugPrint(
+            '[ProfileSyncService] Authoritative profile lookup failed for ${user.id}. Preserving staged onboarding safely.',
+          );
+          return false;
+        }
+        existingProfile = status.profile;
+      } else {
+        existingProfile = await _profileRepo.getCurrentUserProfile(
+          explicitUserId: user.id,
+        );
+      }
+
+      if (existingProfile != null && existingProfile.onboardingCompleted) {
+        await _storageService.clearStagedOnboarding();
+        notifier.hydrateFromProfile(existingProfile);
+        debugPrint(
+          '[ProfileSyncService] Existing completed profile found for ${user.id}. Preserved server profile and cleared staged buffer.',
+        );
+        return false;
+      }
+
       // 1. Check in-memory state or load staged state from secure local storage
       var currentState = notifier.currentState;
       if (currentState.healthGoals.isEmpty) {

@@ -21,6 +21,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../domain/answer_contract/universal_intelligence_answer.dart';
 import '../../domain/orchestration/adaptive_execution_planner.dart';
+import '../../domain/orchestration/conversation_topic_classifier.dart';
 import '../../domain/blockchain/evidence_integrity_service.dart';
 import '../../domain/evidence/scientific_evidence_contract.dart';
 import '../../domain/input_gateway/universal_input_descriptor.dart';
@@ -104,6 +105,15 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         _modelRouter = modelRouter ?? AIModelRouter(),
         _acquisitionRegistry = acquisitionRegistry ?? DirectAcquisitionRegistry(),
         _webRetrievalService = webRetrievalService ?? WebRetrievalService();
+
+  /// Appends a turn, keeping per-session memory bounded (most recent 20).
+  void _appendTurn(String sessionId, ConversationTurn turn) {
+    final turns = _sessionHistory.putIfAbsent(sessionId, () => []);
+    turns.add(turn);
+    if (turns.length > 20) {
+      turns.removeRange(0, turns.length - 20);
+    }
+  }
 
   List<Map<String, String>> _buildHistoryPayload(List<ConversationTurn> history) {
     final turns = <Map<String, String>>[];
@@ -376,7 +386,15 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         : (_sessionHistory[sessionId] ?? const []);
 
     // 0. Query Decomposition & Ambiguity Triage
-    final priorTurn = history.isNotEmpty ? history.last : null;
+    // Topic isolation: prior-turn context is only eligible for genuine
+    // follow-ups. A self-contained new question must never inherit the
+    // previous recommendation/topic entity (context contamination fix).
+    final isTextInput = inputDescriptor.inputType == UserInputType.text;
+    final isGenuineFollowUp = isTextInput &&
+        ConversationTopicClassifier.isGenuineFollowUp(
+            inputDescriptor.rawPayload);
+    final priorTurn =
+        (isGenuineFollowUp && history.isNotEmpty) ? history.last : null;
     final decomp = QueryDecompositionService.decompose(
       query: inputDescriptor.rawPayload,
       priorTurnQuery: priorTurn?.userQuery,
@@ -421,7 +439,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         timestamp: DateTime.now(),
         referencedEntity: decomp.primaryEntity,
       );
-      _sessionHistory.putIfAbsent(sessionId, () => []).add(turn);
+      _appendTurn(sessionId, turn);
       return clarifyAnswer;
     }
 
@@ -481,7 +499,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         timestamp: DateTime.now(),
         referencedEntity: 'metabolic calculation',
       );
-      _sessionHistory.putIfAbsent(sessionId, () => []).add(turn);
+      _appendTurn(sessionId, turn);
       return calcAnswer;
     }
 
@@ -492,21 +510,14 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     if (priorTurn != null) {
       referencedEntity = priorTurn.referencedEntity;
 
-      // Handle follow-up pronouns: "how do I take it?", "is it safe?", "which one is safer?", "why?"
-      final lower = query.toLowerCase();
-      final isFollowUpPronoun = (lower.startsWith('how') ||
-              lower.startsWith('what') ||
-              lower.startsWith('is it') ||
-              lower.startsWith('when') ||
-              lower.startsWith('which') ||
-              lower.startsWith('why') ||
-              lower == 'why?') &&
-          (lower.contains(' it') ||
-              lower.contains(' that') ||
-              lower.contains('which one') ||
-              lower.endsWith('?') ||
-              lower == 'why?');
-      if (isFollowUpPronoun && referencedEntity != null && referencedEntity.isNotEmpty) {
+      // Genuine follow-ups only ("how do I take it?", "is it safe?",
+      // "what about its long-term safety?"): attach the prior entity so
+      // routing/post-processing resolve the correct subject. Standalone
+      // questions never reach this branch (priorTurn is gated above), so
+      // e.g. "What is vitamin D?" can never become "…(teflon cookware)".
+      if (referencedEntity != null &&
+          referencedEntity.isNotEmpty &&
+          !query.toLowerCase().contains(referencedEntity.toLowerCase())) {
         query = '$query ($referencedEntity)';
       }
     }
@@ -544,7 +555,10 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     }
 
     UniversalIntelligenceAnswer answer;
-    final historyPayload = _buildHistoryPayload(history);
+    // History is sent to providers only for genuine follow-ups. Standalone
+    // questions are interpreted purely from their actual content.
+    final historyPayload =
+        isGenuineFollowUp ? _buildHistoryPayload(history) : const <Map<String, String>>[];
 
     // 5. Handle Multimodal & URL Types First
     switch (inputDescriptor.inputType) {
@@ -642,7 +656,7 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       timestamp: DateTime.now(),
       referencedEntity: referencedEntity,
     );
-    _sessionHistory.putIfAbsent(sessionId, () => []).add(turn);
+    _appendTurn(sessionId, turn);
 
     return answer;
   }

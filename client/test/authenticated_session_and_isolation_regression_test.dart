@@ -37,6 +37,7 @@ import 'package:nutrient_earth_client/features/explore/state/explore_state.dart'
 import 'package:nutrient_earth_client/features/onboarding/data/onboarding_storage_service.dart';
 import 'package:nutrient_earth_client/features/onboarding/state/onboarding_journey_state.dart';
 import 'package:nutrient_earth_client/features/profile/presentation/profile_screen.dart';
+import 'package:nutrient_earth_client/features/today/state/today_state.dart';
 import 'package:nutrient_earth_client/routing/app_router.dart';
 
 class _TestAuthService implements AuthService {
@@ -579,5 +580,174 @@ void main() {
 
     expect(find.byType(IntelligenceWorkspaceScreen), findsOneWidget);
     expect(find.text('Page Not Found'), findsNothing);
+  });
+
+  test('OnboardingJourneyState resolves custom dietary pattern instead of literal other and clears custom when switching to preset', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final storage = OnboardingStorageService(prefs: prefs);
+    final notifier = OnboardingJourneyNotifier();
+
+    notifier.setHealthGoals({'Improve sleep quality and rhythm'});
+    notifier.setDietaryPattern('other', custom: 'Mediterranean');
+    expect(notifier.currentState.dietaryPattern, equals('other'));
+    expect(notifier.currentState.customDietaryPattern, equals('Mediterranean'));
+    expect(notifier.currentState.resolvedDietaryPreference, equals('Mediterranean'));
+    await storage.saveStagedOnboarding(notifier.currentState);
+
+    final verifiedUser = User(
+      id: 'usr_new_custom_diet',
+      appMetadata: const {},
+      userMetadata: const {},
+      aud: 'authenticated',
+      createdAt: DateTime.now().toIso8601String(),
+      email: 'newcustom@example.com',
+    );
+    Map<String, dynamic>? savedPayload;
+    final repo = SupabaseProfileRepository(
+      prefs: prefs,
+      remoteFetchOverride: (_) async => null,
+      remoteUpsertOverride: (payload) async {
+        savedPayload = payload;
+      },
+    );
+    final taskRepo = InMemoryTaskRepository();
+    final syncService = ProfileSyncService(
+      storageService: storage,
+      profileRepo: repo,
+      taskRepo: taskRepo,
+    );
+
+    final synced = await syncService.synchronizeStagedOnboarding(
+      user: verifiedUser,
+      notifier: notifier,
+    );
+    expect(synced, isTrue);
+    expect(savedPayload?['dietary_preference'], equals('Mediterranean'));
+    expect(savedPayload?['primary_goals'], equals(['Improve sleep quality and rhythm']));
+    expect(prefs.containsKey('ne_staged_onboarding_v1'), isFalse);
+
+    // Switching back to a preset clears custom text; hydrating a saved custom profile restores 'other' + custom
+    notifier.hydrateFromProfile(_sampleProfile('usr_new_custom_diet', name: 'QA', age: 29, diet: 'Mediterranean'));
+    expect(notifier.currentState.dietaryPattern, equals('other'));
+    expect(notifier.currentState.customDietaryPattern, equals('Mediterranean'));
+    notifier.setDietaryPattern('vegetarian');
+    expect(notifier.currentState.resolvedDietaryPreference, equals('vegetarian'));
+    expect(notifier.currentState.customDietaryPattern, isEmpty);
+  });
+
+  test('ProfileSyncService preserves existing completed profile and tasks during sign-in with staged onboarding', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final storage = OnboardingStorageService(prefs: prefs);
+    final auth = _TestAuthService();
+    addTearDown(auth.dispose);
+    auth.signInMock('usr_existing_alpha');
+
+    final existingAlpha = _sampleProfile(
+      'usr_existing_alpha',
+      name: 'QA Alpha Preserved',
+      age: 31,
+      diet: 'pescatarian',
+    );
+    final profileRepo = _ScopedProfileRepository(auth);
+    profileRepo.store['usr_existing_alpha'] = existingAlpha;
+    final taskRepo = InMemoryTaskRepository({
+      'usr_existing_alpha': [
+        const DailyPlanTask(
+          id: 'existing-task-1',
+          title: 'Existing Alpha Habit',
+          note: 'Keep intact',
+          timeString: '9:00 AM',
+        ),
+      ],
+    });
+
+    // Simulate pre-auth staged onboarding collected on a second browser before signing into existing account
+    const conflictingStaged = OnboardingJourneyState(
+      healthGoals: {'Poor sleep or waking unrested'},
+      dietaryPattern: 'vegetarian',
+      firstName: 'Conflicting Beta',
+      age: 42,
+      biologicalSex: 'male',
+      onboardingFinished: true,
+    );
+    await storage.saveStagedOnboarding(conflictingStaged);
+    final notifier = OnboardingJourneyNotifier(conflictingStaged);
+
+    final syncService = ProfileSyncService(
+      storageService: storage,
+      profileRepo: profileRepo,
+      taskRepo: taskRepo,
+    );
+    final verifiedUser = User(
+      id: 'usr_existing_alpha',
+      appMetadata: const {},
+      userMetadata: const {},
+      aud: 'authenticated',
+      createdAt: DateTime.now().toIso8601String(),
+      email: 'alpha@example.com',
+    );
+
+    final synced = await syncService.synchronizeStagedOnboarding(
+      user: verifiedUser,
+      notifier: notifier,
+    );
+    expect(synced, isFalse);
+
+    final afterSync = profileRepo.store['usr_existing_alpha']!;
+    expect(afterSync.displayName, equals('QA Alpha Preserved'));
+    expect(afterSync.age, equals(31));
+    expect(afterSync.dietaryPreference, equals('pescatarian'));
+    expect(afterSync.primaryGoals, equals(['Metabolic Health']));
+
+    final tasksAfterSync = await taskRepo.getDailyTasks(userId: 'usr_existing_alpha');
+    expect(tasksAfterSync.map((t) => t.title), equals(['Existing Alpha Habit']));
+
+    // Notifier hydrated from authoritative server profile & stale staging wiped
+    expect(notifier.currentState.firstName, equals('QA Alpha Preserved'));
+    expect(notifier.currentState.dietaryPattern, equals('pescatarian'));
+    expect(prefs.containsKey('ne_staged_onboarding_v1'), isFalse);
+  });
+
+  test('ProfileSyncService fails safe on transient remote profile lookup error without overwriting', () async {
+    final prefs = await SharedPreferences.getInstance();
+    final storage = OnboardingStorageService(prefs: prefs);
+    const stagedState = OnboardingJourneyState(
+      healthGoals: {'Metabolic Health'},
+      firstName: 'Retry Safe',
+      age: 35,
+    );
+    await storage.saveStagedOnboarding(stagedState);
+    final notifier = OnboardingJourneyNotifier(stagedState);
+
+    bool upsertCalled = false;
+    final repo = SupabaseProfileRepository(
+      prefs: prefs,
+      remoteFetchOverride: (_) async => throw Exception('504 Gateway Timeout'),
+      remoteUpsertOverride: (_) async {
+        upsertCalled = true;
+      },
+    );
+    final syncService = ProfileSyncService(
+      storageService: storage,
+      profileRepo: repo,
+      taskRepo: InMemoryTaskRepository(),
+    );
+    final verifiedUser = User(
+      id: 'usr_transient_err',
+      appMetadata: const {},
+      userMetadata: const {},
+      aud: 'authenticated',
+      createdAt: DateTime.now().toIso8601String(),
+      email: 'retry@example.com',
+    );
+
+    final synced = await syncService.synchronizeStagedOnboarding(
+      user: verifiedUser,
+      notifier: notifier,
+    );
+    expect(synced, isFalse);
+    expect(upsertCalled, isFalse);
+    expect(prefs.containsKey('ne_staged_onboarding_v1'), isTrue);
+    expect((await storage.loadStagedOnboarding())?.firstName, equals('Retry Safe'));
   });
 }
