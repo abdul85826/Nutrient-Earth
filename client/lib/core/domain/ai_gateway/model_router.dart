@@ -496,6 +496,7 @@ class AIModelRouter {
       'task_type': request.taskType.name,
       'query': request.query.trim().toLowerCase(),
       'system_prompt_override': request.systemPromptOverride ?? '',
+      'grounding_context': request.groundingContext ?? '',
     };
     final serialized = jsonEncode(payload);
     return sha256.convert(utf8.encode(serialized)).toString();

@@ -129,6 +129,18 @@ serve(async (req: Request) => {
       );
     }
 
+    let groundingContext: string | undefined = undefined;
+    if (body?.groundingContext != null) {
+      if (typeof body.groundingContext !== 'string' || body.groundingContext.length > 12000) {
+        return new Response(
+          JSON.stringify({ error: 'Bad Request: Grounding context must be a string of at most 12000 characters.', correlationId }),
+          { status: 400, headers: { ...corsHeaders, 'Content-Type': 'application/json' } }
+        );
+      }
+      const trimmedGrounding = body.groundingContext.trim();
+      groundingContext = trimmedGrounding.length > 0 ? trimmedGrounding : undefined;
+    }
+
     const effectiveCorrelationId = body.correlationId?.trim() || correlationId;
 
     let query = rawQuery || (body.audio
@@ -267,6 +279,7 @@ serve(async (req: Request) => {
     const enrichedRequest: SynthesizerRequest = {
       ...body,
       query,
+      groundingContext,
       correlationId: effectiveCorrelationId,
       isAuthenticatedSession: authenticatedUserId != null,
       userContext: verifiedUserContext,

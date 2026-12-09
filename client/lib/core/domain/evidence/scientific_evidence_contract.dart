@@ -81,7 +81,8 @@ class ScientificSource {
     this.url,
     this.verificationStatus = EvidenceVerificationStatus.peerReviewedArchive,
     this.sampleSize,
-    this.isHumanTrial = true,
+    // Unknown design must never default to human evidence.
+    this.isHumanTrial = false,
   });
 
   factory ScientificSource.fromJson(Map<String, dynamic> json) {
@@ -96,7 +97,7 @@ class ScientificSource {
       url: json['url'] as String?,
       verificationStatus: _parseVerificationStatus(json['verificationStatus'] as String?),
       sampleSize: json['sampleSize'] as int?,
-      isHumanTrial: json['isHumanTrial'] as bool? ?? true,
+      isHumanTrial: json['isHumanTrial'] as bool? ?? false,
     );
   }
 

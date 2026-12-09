@@ -73,6 +73,7 @@ export interface SynthesizerRequest {
   conversationId?: string;
   userContext?: AnonymizedUserProfileContext;
   memoryContext?: string;
+  groundingContext?: string;
   conversationHistory?: ConversationTurnPayload[];
   image?: MultimodalImagePayload;
   audio?: MultimodalMediaPayload;
