@@ -545,6 +545,22 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
               'Verification code and link sent to ${_emailCtrl.text.trim().toLowerCase()}.';
         });
         break;
+      case 'GOOGLE_AUTH_LAUNCHED':
+        setState(() {
+          _isBusy = false;
+          _errorMessage = null;
+          _infoMessage =
+              'Complete sign-in in your browser — you will return here automatically once it finishes.';
+        });
+        break;
+      case 'GOOGLE_AUTH_FAILED':
+        setState(() {
+          _isBusy = false;
+          _infoMessage = null;
+          _errorMessage =
+              (msg['error'] as String?) ?? 'Google sign-in failed. Please try again.';
+        });
+        break;
       case 'EMAIL_SEND_FAILED':
       case 'OTP_VERIFICATION_FAILED':
       case 'PASSWORD_AUTH_FAILED':
@@ -832,6 +848,16 @@ class _StitchNativeAuthScreenState extends State<StitchNativeAuthScreen> {
                                 });
                                 return;
                               }
+                              // Parity with email flows: engage busy state
+                              // immediately (prevents duplicate taps). The
+                              // host clears it via GOOGLE_AUTH_FAILED /
+                              // GOOGLE_AUTH_LAUNCHED, or navigation away
+                              // on success.
+                              setState(() {
+                                _isBusy = true;
+                                _errorMessage = null;
+                                _infoMessage = null;
+                              });
                               widget.onMessage({'type': 'GOOGLE_SIGN_IN'});
                             },
                       icon: const Icon(Icons.account_circle_outlined, size: 20),

@@ -49,6 +49,12 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
     this.onAction,
   });
 
+  /// Test surface mirroring the state watchdog bound (see
+  /// [_StitchScreenHostWidgetState.authWatchdogDuration]).
+  @visibleForTesting
+  static Duration get authWatchdogDurationForTest =>
+      _StitchScreenHostWidgetState.authWatchdogDuration;
+
   @visibleForTesting
   static String previousRouteForScreen(int screenIndex, {String? returnTo}) {
     final safeReturnTo = AuthDestinationResolver.sanitizeReturnTo(returnTo);
@@ -122,6 +128,7 @@ class _StitchScreenHostWidgetState
   @override
   void dispose() {
     _webAuthResetTimer?.cancel();
+    _cancelAuthWatchdog();
     super.dispose();
   }
 
@@ -146,6 +153,62 @@ class _StitchScreenHostWidgetState
       return raw.trim();
     }
     return 'Authentication failed. Please check your connection and try again.';
+  }
+
+  Timer? _authWatchdogTimer;
+
+  /// Hard upper bound for any single authentication operation. If the
+  /// underlying platform/network future never completes, the watchdog
+  /// resets loading and surfaces a recoverable failure instead of trapping
+  /// the user on a permanent spinner. Must exceed the service-layer
+  /// interactive budget (45s chooser + 30s token exchange) so it never
+  /// fires mid-flow; on firing it first reconciles the live Supabase
+  /// session — a timeout is never treated as proof auth failed when a
+  /// valid session may already exist. Overridable in tests.
+  @visibleForTesting
+  static Duration authWatchdogDuration = const Duration(seconds: 90);
+
+  /// Session-reconciliation polling after an OAuth return: the native
+  /// sign-in future resolving does not guarantee `currentUser` is already
+  /// settled (deep-link exchange / auth-state stream may lag), so poll
+  /// briefly before declaring failure. Overridable in tests.
+  @visibleForTesting
+  static Duration sessionPollInterval = const Duration(milliseconds: 250);
+
+  @visibleForTesting
+  static int sessionPollAttempts = 40;
+
+  void _armAuthWatchdog(String? failureEventType) {
+    _authWatchdogTimer?.cancel();
+    _authWatchdogTimer = Timer(authWatchdogDuration, () async {
+      if (!mounted || !_isAuthenticating) return;
+      // Reconcile before failing: a valid session may already exist even
+      // though some awaited future stalled. If so, keep loading cleared
+      // only to hand off to routing via the normal transition path.
+      final reconciled = _readCurrentAuthUser();
+      if (reconciled != null) {
+        setState(() => _isAuthenticating = false);
+        return;
+      }
+      setState(() => _isAuthenticating = false);
+      const message =
+          'Authentication timed out. Please check your connection and try again.';
+      if (failureEventType != null) {
+        _platformView.sendMessage({'type': failureEventType, 'error': message});
+      }
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(message),
+          backgroundColor: Color(0xFFBA1A1A),
+          duration: Duration(seconds: 4),
+        ),
+      );
+    });
+  }
+
+  void _cancelAuthWatchdog() {
+    _authWatchdogTimer?.cancel();
+    _authWatchdogTimer = null;
   }
 
   Future<(bool, String?)> _resolveTurnstileTokenIfNeeded({
@@ -180,6 +243,31 @@ class _StitchScreenHostWidgetState
     return (true, token.trim());
   }
 
+  /// Reads the currently settled authenticated user, if any.
+  User? _readCurrentAuthUser() {
+    try {
+      final authService = ref.read(authServiceProvider);
+      final user = authService.currentUser;
+      return (user != null && authService.isAuthenticated) ? user : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Polls briefly for the Supabase session to settle after OAuth returns.
+  /// Returns null only after the bounded poll budget is exhausted.
+  Future<User?> _waitForAuthenticatedUser() async {
+    var user = _readCurrentAuthUser();
+    if (user != null) return user;
+    for (var i = 0; i < sessionPollAttempts; i++) {
+      await Future<void>.delayed(sessionPollInterval);
+      if (!mounted) return null;
+      user = _readCurrentAuthUser();
+      if (user != null) return user;
+    }
+    return null;
+  }
+
   Future<void> _completeAuthenticatedTransition({
     required GoRouter? router,
     required User user,
@@ -193,15 +281,30 @@ class _StitchScreenHostWidgetState
         _authLoadingMessage = loadingLabel;
       });
     }
-    await profileSync.synchronizeStagedOnboarding(
-      user: user,
-      notifier: notifier,
-    );
-    final destination = await AuthDestinationResolver.resolveDestination(
-      profileRepository: profileRepo,
-      userId: user.id,
-      returnTo: widget.returnTo,
-    );
+    // Bounded transition: a stalled sync/lookup must never trap the user
+    // on the loading overlay after a session already exists. Sync timeout
+    // preserves staged data (sync contract returns false without writes);
+    // destination timeout falls back to cached profile state.
+    try {
+      await profileSync
+          .synchronizeStagedOnboarding(user: user, notifier: notifier)
+          .timeout(const Duration(seconds: 20), onTimeout: () => false);
+    } catch (_) {
+      // Staged onboarding remains intact for retry; proceed to routing.
+    }
+    String destination;
+    try {
+      destination = await AuthDestinationResolver.resolveDestination(
+        profileRepository: profileRepo,
+        userId: user.id,
+        returnTo: widget.returnTo,
+      ).timeout(const Duration(seconds: 15));
+    } catch (_) {
+      final cached = profileRepo.getCachedProfileSync(user.id);
+      destination = (cached?.onboardingCompleted ?? false)
+          ? '/today'
+          : AuthDestinationResolver.resolveFirstIncompleteStep(cached);
+    }
     router?.go(destination);
   }
 
@@ -837,6 +940,7 @@ class _StitchScreenHostWidgetState
               ? 'Connecting to Google...'
               : 'Opening Google account chooser...';
         });
+        _armAuthWatchdog('GOOGLE_AUTH_FAILED');
 
         final router = GoRouter.maybeOf(context);
         final profileSync = ref.read(profileSyncServiceProvider);
@@ -893,6 +997,10 @@ class _StitchScreenHostWidgetState
                 setState(() {
                   _isAuthenticating = false;
                 });
+                _platformView.sendMessage({
+                  'type': 'GOOGLE_AUTH_FAILED',
+                  'error': 'Google sign-in was cancelled.',
+                });
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Google sign-in was cancelled.'),
@@ -904,8 +1012,19 @@ class _StitchScreenHostWidgetState
               return;
             }
 
-            // Successfully authenticated on mobile
-            final user = authService.currentUser;
+            // Successfully authenticated on mobile. The synchronous
+            // currentUser read can lag the auth-state stream / deep-link
+            // exchange, so reconcile with bounded polling before deciding.
+            // A null here NEVER means "authentication failed" — it means
+            // the browser fallback launched and the session arrives via
+            // deep link; keep waiting on the same bounded poll so the
+            // return is handled in-app instead of stranding the user.
+            if (mounted) {
+              setState(() {
+                _authLoadingMessage = 'Confirming your sign-in...';
+              });
+            }
+            final user = await _waitForAuthenticatedUser();
             if (user != null) {
               await _completeAuthenticatedTransition(
                 router: router,
@@ -915,12 +1034,36 @@ class _StitchScreenHostWidgetState
                 profileSync: profileSync,
                 loadingLabel: 'Opening your personal plan...',
               );
+            } else if (mounted) {
+              // Session still not settled after the bounded poll: surface a
+              // recoverable failure (never an indefinite spinner). The
+              // watchdog remains armed as a second bound.
+              setState(() {
+                _isAuthenticating = false;
+              });
+              _platformView.sendMessage({
+                'type': 'GOOGLE_AUTH_FAILED',
+                'error':
+                    'We could not confirm your sign-in yet. Please tap Continue with Google again — if you already signed in, reopen the app and your session will be restored.',
+              });
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text(
+                      'We could not confirm your sign-in yet. Please try again.'),
+                  duration: Duration(seconds: 4),
+                  backgroundColor: Color(0xFFBA1A1A),
+                ),
+              );
             }
           }
         } on AuthException catch (ae) {
           if (mounted) {
             setState(() {
               _isAuthenticating = false;
+            });
+            _platformView.sendMessage({
+              'type': 'GOOGLE_AUTH_FAILED',
+              'error': ae.message,
             });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -941,6 +1084,10 @@ class _StitchScreenHostWidgetState
           if (mounted) {
             setState(() {
               _isAuthenticating = false;
+            });
+            _platformView.sendMessage({
+              'type': 'GOOGLE_AUTH_FAILED',
+              'error': 'Google sign-in failed. Please try again.',
             });
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
@@ -1037,6 +1184,7 @@ class _StitchScreenHostWidgetState
           _isAuthenticating = true;
           _authLoadingMessage = 'Sending secure verification code...';
         });
+        _armAuthWatchdog('EMAIL_SEND_FAILED');
 
         try {
           final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
@@ -1147,6 +1295,7 @@ class _StitchScreenHostWidgetState
           _isAuthenticating = true;
           _authLoadingMessage = 'Verifying code...';
         });
+        _armAuthWatchdog('OTP_VERIFICATION_FAILED');
 
         final router = GoRouter.maybeOf(context);
         final profileSync = ref.read(profileSyncServiceProvider);
@@ -1191,6 +1340,11 @@ class _StitchScreenHostWidgetState
               profileSync: profileSync,
               loadingLabel: 'Personalizing your plan...',
             );
+          } else {
+            _platformView.sendMessage({
+              'type': 'OTP_VERIFICATION_FAILED',
+              'error': 'Verification did not complete. Please try again.',
+            });
           }
         } on AuthException catch (ae) {
           final displayError = _friendlyAuthErrorMessage(ae);
@@ -1249,6 +1403,7 @@ class _StitchScreenHostWidgetState
           _isAuthenticating = true;
           _authLoadingMessage = 'Resending verification code...';
         });
+        _armAuthWatchdog('RESEND_FAILED');
         try {
           final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
             providedToken: msg['captchaToken'] as String?,
@@ -1315,6 +1470,7 @@ class _StitchScreenHostWidgetState
               ? 'Signing in to your account...'
               : 'Creating your account...';
         });
+        _armAuthWatchdog('PASSWORD_AUTH_FAILED');
         final router = GoRouter.maybeOf(context);
         final profileSync = ref.read(profileSyncServiceProvider);
         final profileRepo = ref.read(profileRepositoryProvider);
@@ -1352,7 +1508,7 @@ class _StitchScreenHostWidgetState
               'message':
                   'Check $email for the 6-digit verification code or confirmation link before signing in.',
             });
-          } else if (user != null) {
+          } else if (user != null && res.session != null) {
             await _completeAuthenticatedTransition(
               router: router,
               user: user,
@@ -1361,6 +1517,15 @@ class _StitchScreenHostWidgetState
               profileSync: profileSync,
               loadingLabel: 'Personalizing your plan...',
             );
+          } else {
+            // No confirmed session (e.g. pending email confirmation on a
+            // sign-in attempt): surface a recoverable failure instead of
+            // leaving the widget's busy state stranded.
+            _platformView.sendMessage({
+              'type': 'PASSWORD_AUTH_FAILED',
+              'error':
+                  'Sign-in did not complete. Please check your details and try again.',
+            });
           }
         } on AuthException catch (ae) {
           final displayError = _friendlyAuthErrorMessage(ae);
@@ -1411,6 +1576,7 @@ class _StitchScreenHostWidgetState
           _isAuthenticating = true;
           _authLoadingMessage = 'Sending password reset link...';
         });
+        _armAuthWatchdog('PASSWORD_RESET_FAILED');
         try {
           final resolvedCaptcha = await _resolveTurnstileTokenIfNeeded(
             providedToken: msg['captchaToken'] as String?,

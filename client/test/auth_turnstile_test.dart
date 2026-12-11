@@ -318,7 +318,11 @@ void main() {
       await tester.tap(find.byKey(const Key('auth_age_checkbox')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('auth_google_btn')));
-      await tester.pumpAndSettle();
+      // Busy state engages an indeterminate progress indicator; pump a
+      // bounded number of frames instead of pumpAndSettle (never settles
+      // while busy by design — host reply clears it in production).
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(emitted.length, equals(1));
       expect(emitted.single['type'], equals('GOOGLE_SIGN_IN'));
     });

@@ -4,6 +4,8 @@
 // Strictly enforces zero mock bypasses for production authentication.
 // ==============================================================================
 
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -59,7 +61,27 @@ abstract class AuthService {
 class SupabaseAuthService implements AuthService {
   final GoogleSignIn? _googleSignIn;
 
-  const SupabaseAuthService({GoogleSignIn? googleSignIn}) : _googleSignIn = googleSignIn;
+  /// Bounded timeout for backend auth operations. A stalled network or
+  /// platform call must surface as a recoverable [AuthException], never as
+  /// a future that never completes (which traps callers on a loading UI).
+  final Duration authOperationTimeout;
+
+  /// Bounded timeout for the interactive native Google account chooser.
+  final Duration googleSignInTimeout;
+
+  const SupabaseAuthService({
+    GoogleSignIn? googleSignIn,
+    this.authOperationTimeout = const Duration(seconds: 30),
+    this.googleSignInTimeout = const Duration(seconds: 45),
+  }) : _googleSignIn = googleSignIn;
+
+  Future<T> _timed<T>(Future<T> operation, Duration timeout, String label) async {
+    try {
+      return await operation.timeout(timeout);
+    } on TimeoutException {
+      throw AuthException('$label timed out. Please check your connection and try again.');
+    }
+  }
 
   @override
   User? get currentUser => SupabaseConfig.client?.auth.currentUser;
@@ -104,11 +126,15 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
-    return client.auth.signUp(
-      email: email.trim().toLowerCase(),
-      password: password,
-      data: data,
-      captchaToken: _normalizeCaptchaToken(captchaToken),
+    return _timed(
+      client.auth.signUp(
+        email: email.trim().toLowerCase(),
+        password: password,
+        data: data,
+        captchaToken: _normalizeCaptchaToken(captchaToken),
+      ),
+      authOperationTimeout,
+      'Account creation',
     );
   }
 
@@ -122,10 +148,14 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
-    return client.auth.signInWithPassword(
-      email: email.trim().toLowerCase(),
-      password: password,
-      captchaToken: _normalizeCaptchaToken(captchaToken),
+    return _timed(
+      client.auth.signInWithPassword(
+        email: email.trim().toLowerCase(),
+        password: password,
+        captchaToken: _normalizeCaptchaToken(captchaToken),
+      ),
+      authOperationTimeout,
+      'Sign-in',
     );
   }
 
@@ -140,10 +170,14 @@ class SupabaseAuthService implements AuthService {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
     final target = redirectTo ?? AppConfig.authCallbackUrl;
-    await client.auth.signInWithOtp(
-      email: email.trim().toLowerCase(),
-      emailRedirectTo: target,
-      captchaToken: _normalizeCaptchaToken(captchaToken),
+    await _timed(
+      client.auth.signInWithOtp(
+        email: email.trim().toLowerCase(),
+        emailRedirectTo: target,
+        captchaToken: _normalizeCaptchaToken(captchaToken),
+      ),
+      authOperationTimeout,
+      'Sending sign-in code',
     );
   }
 
@@ -158,11 +192,15 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
-    return client.auth.verifyOTP(
-      email: email.trim().toLowerCase(),
-      token: token.trim(),
-      type: type,
-      captchaToken: _normalizeCaptchaToken(captchaToken),
+    return _timed(
+      client.auth.verifyOTP(
+        email: email.trim().toLowerCase(),
+        token: token.trim(),
+        type: type,
+        captchaToken: _normalizeCaptchaToken(captchaToken),
+      ),
+      authOperationTimeout,
+      'Code verification',
     );
   }
 
@@ -178,15 +216,23 @@ class SupabaseAuthService implements AuthService {
     }
     final cleanCaptcha = _normalizeCaptchaToken(captchaToken);
     if (type == OtpType.signup || type == OtpType.emailChange) {
-      await client.auth.resend(
-        email: email.trim().toLowerCase(),
-        type: type,
-        captchaToken: cleanCaptcha,
+      await _timed(
+        client.auth.resend(
+          email: email.trim().toLowerCase(),
+          type: type,
+          captchaToken: cleanCaptcha,
+        ),
+        authOperationTimeout,
+        'Resending code',
       );
     } else {
-      await client.auth.signInWithOtp(
-        email: email.trim().toLowerCase(),
-        captchaToken: cleanCaptcha,
+      await _timed(
+        client.auth.signInWithOtp(
+          email: email.trim().toLowerCase(),
+          captchaToken: cleanCaptcha,
+        ),
+        authOperationTimeout,
+        'Resending code',
       );
     }
   }
@@ -229,27 +275,41 @@ class SupabaseAuthService implements AuthService {
 
       // Force native account chooser to display every time by signing out cached session
       try {
-        await signInInstance.signOut();
+        await signInInstance
+            .signOut()
+            .timeout(const Duration(seconds: 10), onTimeout: () => null);
       } catch (_) {
         // Safe to ignore if not signed in previously
       }
 
-      final googleUser = await signInInstance.signIn();
+      final googleUser = await _timed(
+        signInInstance.signIn(),
+        googleSignInTimeout,
+        'Google sign-in',
+      );
       if (googleUser == null) {
         // User explicitly cancelled or closed native bottom-sheet chooser
         return false;
       }
 
-      final googleAuth = await googleUser.authentication;
+      final googleAuth = await _timed(
+        googleUser.authentication,
+        authOperationTimeout,
+        'Google sign-in',
+      );
       final idToken = googleAuth.idToken;
       if (idToken == null || idToken.isEmpty) {
         throw const AuthException('Could not retrieve a valid ID token from Google Sign-In.');
       }
 
-      final authResponse = await client.auth.signInWithIdToken(
-        provider: OAuthProvider.google,
-        idToken: idToken,
-        accessToken: googleAuth.accessToken,
+      final authResponse = await _timed(
+        client.auth.signInWithIdToken(
+          provider: OAuthProvider.google,
+          idToken: idToken,
+          accessToken: googleAuth.accessToken,
+        ),
+        authOperationTimeout,
+        'Google sign-in',
       );
 
       return authResponse.session != null;
@@ -310,7 +370,11 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
-    return client.auth.exchangeCodeForSession(code);
+    return _timed(
+      client.auth.exchangeCodeForSession(code),
+      authOperationTimeout,
+      'Session exchange',
+    );
   }
 
   @override
@@ -341,10 +405,14 @@ class SupabaseAuthService implements AuthService {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
     final target = redirectTo ?? AppConfig.authCallbackUrl;
-    await client.auth.resetPasswordForEmail(
-      email.trim().toLowerCase(),
-      redirectTo: target,
-      captchaToken: _normalizeCaptchaToken(captchaToken),
+    await _timed(
+      client.auth.resetPasswordForEmail(
+        email.trim().toLowerCase(),
+        redirectTo: target,
+        captchaToken: _normalizeCaptchaToken(captchaToken),
+      ),
+      authOperationTimeout,
+      'Password reset',
     );
   }
 
@@ -354,8 +422,12 @@ class SupabaseAuthService implements AuthService {
     if (client == null) {
       throw const AuthException('Authentication backend is offline or uninitialized.');
     }
-    return client.auth.updateUser(
-      UserAttributes(password: newPassword),
+    return _timed(
+      client.auth.updateUser(
+        UserAttributes(password: newPassword),
+      ),
+      authOperationTimeout,
+      'Password update',
     );
   }
 

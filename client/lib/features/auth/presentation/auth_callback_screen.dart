@@ -90,7 +90,9 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
         });
 
         try {
-          await authService.exchangeCodeForSession(codeToExchange);
+          await authService
+              .exchangeCodeForSession(codeToExchange)
+              .timeout(const Duration(seconds: 20));
         } catch (exchangeError) {
           debugPrint('[AuthCallbackScreen] exchangeCodeForSession warning: $exchangeError');
         }
@@ -122,26 +124,39 @@ class _AuthCallbackScreenState extends ConsumerState<AuthCallbackScreen> {
         _statusMessage = 'Synchronizing health profile...';
       });
 
-      // 4. Synchronize staged in-flight onboarding responses
+      // 4. Synchronize staged in-flight onboarding responses (bounded:
+      // a stalled sync must never trap the callback spinner — the sync
+      // contract preserves staged data on failure for later retry).
       try {
-        await profileSync.synchronizeStagedOnboarding(
-          user: user,
-          notifier: journeyNotifier,
-        );
+        await profileSync
+            .synchronizeStagedOnboarding(
+              user: user,
+              notifier: journeyNotifier,
+            )
+            .timeout(const Duration(seconds: 20), onTimeout: () => false);
       } catch (syncError) {
         debugPrint('[AuthCallbackScreen] Staged answers sync warning: $syncError');
       }
 
-      // 5. Resolve canonical user destination
+      // 5. Resolve canonical user destination (bounded; fall back to
+      // cached profile state on timeout so navigation always completes).
       setState(() {
         _statusMessage = 'Opening your personal journey...';
       });
 
-      final destination = await AuthDestinationResolver.resolveDestination(
-        profileRepository: profileRepo,
-        userId: user.id,
-        returnTo: widget.returnTo,
-      );
+      String destination;
+      try {
+        destination = await AuthDestinationResolver.resolveDestination(
+          profileRepository: profileRepo,
+          userId: user.id,
+          returnTo: widget.returnTo,
+        ).timeout(const Duration(seconds: 15));
+      } catch (_) {
+        final cached = profileRepo.getCachedProfileSync(user.id);
+        destination = (cached?.onboardingCompleted ?? false)
+            ? '/today'
+            : AuthDestinationResolver.resolveFirstIncompleteStep(cached);
+      }
 
       router?.go(destination);
     } catch (e) {

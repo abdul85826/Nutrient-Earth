@@ -150,9 +150,13 @@ class StartupCoordinator extends StateNotifier<StartupStatus> {
         return;
       }
 
-      // Authenticated User: retrieve verified profile context
+      // Authenticated User: retrieve verified profile context (bounded —
+      // a stalled fetch must fall through to cache/recoverable-error,
+      // never trap the splash spinner indefinitely).
       try {
-        final profile = await _profileRepository.getCurrentUserProfile(explicitUserId: user.id);
+        final profile = await _profileRepository
+            .getCurrentUserProfile(explicitUserId: user.id)
+            .timeout(const Duration(seconds: 15));
 
         if (profile != null && profile.onboardingCompleted) {
           debugPrint('[StartupCoordinator] Verified completed profile -> /today');
