@@ -3,20 +3,20 @@
   "android_version_code": 4,
   "android_version": "1.0.2+4",
   "web_version": "1.0.2",
-  "git_commit": "e1c7c1d (chore(release): unified baseline + single-version identity 1.0.2+4); amended by the follow-up manifest commit — builders must verify artifacts were built from a tree identical to this commit except this manifest file",
+  "git_commit": "45d6997b24461f14166db8218bd98c40daaf3212 (fix(acceptance): remove fabricated defaults and correct audit data-integrity defects); amended by this follow-up manifest-only commit — both artifacts were built from 45d6997 and the release tree differs from that commit only by this manifest file",
   "package": "com.nutrientearth.nutrient_earth_client",
   "artifacts": {
     "android_apk": {
       "file": "client/build/app/outputs/flutter-apk/app-release.apk",
-      "size_bytes": 72785117,
-      "sha256": "3e5089bd2acef5a337007e25c8329d9c00122acc0c11003356649ba5a3ad2602",
-      "note": "Built locally from working tree at version 1.0.2+4 before the release commit; CI rebuild from the pushed commit is authoritative."
+      "size_bytes": 72801477,
+      "sha256": "4f1a1300e5013e4158343066915b476ff3b5fb43301c3ee23b80f49c23c56141",
+      "note": "Release APK built from 45d6997 (flutter build apk --release); versionCode 4 / versionName 1.0.2; signer CN=Nutrient Earth SHA-1 29e19c0a97b5842e74f0419f6ff3b3e55a828454."
     },
     "web_main_dart_js": {
       "file": "client/build/web/main.dart.js",
-      "size_bytes": 4576351,
-      "sha256": "c13eb5b2b93249e2e4a9c30b96e25d6abdcc77a52ff841e495160f6faded9863",
-      "note": "Local build reference only; production bundle is produced by GitHub Actions."
+      "size_bytes": 4579890,
+      "sha256": "632ee092b28ea18e7f618f8ee4365b3ee677544b7ebe6a3c93f19a1b43384646",
+      "note": "Web bundle built from 45d6997 (flutter build web --release), version.json 1.0.2+4; production bundle is rebuilt by GitHub Actions from this source tree."
     }
   },
   "source_parity_rule": "Android APK and web bundle for a release MUST be built from this manifest's git_commit. Verify with aapt badging (versionName/versionCode) and version.json before promotion."
