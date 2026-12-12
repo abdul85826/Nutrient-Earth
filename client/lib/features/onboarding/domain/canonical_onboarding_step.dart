@@ -48,7 +48,7 @@ enum CanonicalOnboardingStep {
   personalDetails(
     stepNumber: 6,
     stageNumber: 9,
-    stepHeader: 'STEP 6 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 6 OF 14',
     stepTitle: 'Personal Details',
     stageTag: 'STAGE 09 • IDENTITY & DEMOGRAPHICS',
     route: '/onboarding/personal-details',
@@ -56,7 +56,7 @@ enum CanonicalOnboardingStep {
   bodyMeasurements(
     stepNumber: 7,
     stageNumber: 10,
-    stepHeader: 'STEP 7 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 7 OF 14',
     stepTitle: 'Body Measurements',
     stageTag: 'STAGE 10 • METABOLIC BIOMETRICS',
     route: '/onboarding/measurements',
@@ -64,7 +64,7 @@ enum CanonicalOnboardingStep {
   healthConcerns(
     stepNumber: 8,
     stageNumber: 11,
-    stepHeader: 'STEP 8 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 8 OF 14',
     stepTitle: 'Health Concerns',
     stageTag: 'STAGE 11 • CONCERNS & PRIORITIES',
     route: '/onboarding/concerns',
@@ -72,7 +72,7 @@ enum CanonicalOnboardingStep {
   foodRestrictions(
     stepNumber: 9,
     stageNumber: 12,
-    stepHeader: 'STEP 9 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 9 OF 14',
     stepTitle: 'Dietary Restrictions',
     stageTag: 'STAGE 12 • CLINICAL RESTRICTIONS & ALLERGENS',
     route: '/onboarding/restrictions',
@@ -80,7 +80,7 @@ enum CanonicalOnboardingStep {
   eatingRoutine(
     stepNumber: 10,
     stageNumber: 13,
-    stepHeader: 'STEP 10 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 10 OF 14',
     stepTitle: 'Eating Routine',
     stageTag: 'STAGE 13 • MEAL CADENCE & TIMING',
     route: '/onboarding/eating-routine',
@@ -88,7 +88,7 @@ enum CanonicalOnboardingStep {
   dailyActivity(
     stepNumber: 11,
     stageNumber: 14,
-    stepHeader: 'STEP 11 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 11 OF 14',
     stepTitle: 'Daily Activity',
     stageTag: 'STAGE 14 • PHYSICAL ACTIVITY LEVEL',
     route: '/onboarding/activity',
@@ -96,7 +96,7 @@ enum CanonicalOnboardingStep {
   sleepPatterns(
     stepNumber: 12,
     stageNumber: 15,
-    stepHeader: 'STEP 12 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 12 OF 14',
     stepTitle: 'Sleep Patterns',
     stageTag: 'STAGE 15 • SLEEP & CIRCADIAN RECOVERY',
     route: '/onboarding/sleep',
@@ -104,7 +104,7 @@ enum CanonicalOnboardingStep {
   knowledgeLevel(
     stepNumber: 13,
     stageNumber: 16,
-    stepHeader: 'STEP 13 OF 14 • SOIL PROFILE',
+    stepHeader: 'STEP 13 OF 14',
     stepTitle: 'Scientific Depth',
     stageTag: 'STAGE 16 • EVIDENCE PREFERENCES',
     route: '/onboarding/knowledge',

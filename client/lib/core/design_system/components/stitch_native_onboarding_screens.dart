@@ -422,7 +422,7 @@ class _HealthGoalsStepState extends ConsumerState<_HealthGoalsStep> {
       screenIndex: 4,
       headline: 'What brings you here today?',
       subtitle:
-          'Select all goals or conditions you want Nutrient Earth to tailor around.',
+          'Select all goals or conditions you want Nutrient Earth to tailor around. Start with just one — sharing a relevant condition helps us keep guidance safe, for example around blood sugar.',
       primaryLabel: 'Continue',
       onPrimaryPressed: _submit,
       onMessage: widget.onMessage,
@@ -476,6 +476,15 @@ class _HealthGoalsStepState extends ConsumerState<_HealthGoalsStep> {
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
                       color: NETokens.darkEvergreen,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Only if relevant — helps us avoid suggestions that may not suit your blood-sugar management.',
+                    style: GoogleFonts.manrope(
+                      fontSize: 12,
+                      color: NETokens.textSecondary,
+                      height: 1.35,
                     ),
                   ),
                   const SizedBox(height: 8),
@@ -723,6 +732,7 @@ class _DailyImpactStep extends ConsumerStatefulWidget {
 class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
   final Map<String, int> _impacts = {};
   bool _fluctuates = false;
+  String? _error;
   late List<DailyImpactSpecimen> _specimens;
 
   @override
@@ -735,9 +745,9 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
       selectedConcernIds: journey.selectedConcernIds,
       explicitlySelectedDifficulties: journey.difficulties,
     );
-    for (final s in _specimens) {
-      _impacts.putIfAbsent(s.code, () => 2);
-    }
+    // No pre-filled ratings: unrated specimens stay unset and are caught
+    // by validation on Continue (or the explicit Skip action), so stored
+    // impact data always reflects what the user actually chose.
   }
 
   @override
@@ -749,6 +759,10 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
           'Rate typical impact from 1 (Mild) to 4 (Severe) so recommendations fit your capacity.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_specimens.any((s) => (_impacts[s.code] ?? 0) == 0)) {
+          setState(() => _error = 'Please rate each item, or tap Skip this step.');
+          return;
+        }
         widget.onMessage({
           'type': 'SAVE_DAILY_IMPACTS',
           'impacts': _impacts,
@@ -768,8 +782,21 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
       onMessage: widget.onMessage,
       child: Column(
         children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
+              ),
+            ),
+          ],
           ..._specimens.map((s) {
-            final current = _impacts[s.code] ?? 2;
+            final current = _impacts[s.code] ?? 0;
             return Container(
               margin: const EdgeInsets.only(bottom: 12),
               padding: const EdgeInsets.all(14),
@@ -817,7 +844,10 @@ class _DailyImpactStepState extends ConsumerState<_DailyImpactStep> {
                           fontWeight: FontWeight.w600,
                         ),
                         onSelected: (_) {
-                          setState(() => _impacts[s.code] = level.$1);
+                          setState(() {
+                            _impacts[s.code] = level.$1;
+                            _error = null;
+                          });
                         },
                       );
                     }).toList(),
@@ -1070,6 +1100,16 @@ class _ReviewPhase1Step extends ConsumerWidget {
               'route': '/onboarding/food-choices?returnTo=/onboarding/review-phase1',
             }),
           ),
+          _ReviewItemCard(
+            title: 'Daily Impact',
+            value: journey.dailyImpacts.isEmpty
+                ? (journey.dailyImpactsSkipped ? 'Skipped for now' : 'Not rated yet')
+                : '${journey.dailyImpacts.length} area${journey.dailyImpacts.length == 1 ? '' : 's'} rated${journey.impactFluctuates ? ' • varies day to day' : ''}',
+            onEdit: () => onMessage({
+              'type': 'NAVIGATE',
+              'route': '/onboarding/daily-impact?returnTo=/onboarding/review-phase1',
+            }),
+          ),
         ],
       ),
     );
@@ -1269,7 +1309,7 @@ class _PersonalDetailsStep extends ConsumerStatefulWidget {
 class _PersonalDetailsStepState extends ConsumerState<_PersonalDetailsStep> {
   final TextEditingController _nameCtrl = TextEditingController();
   final TextEditingController _ageCtrl = TextEditingController();
-  String _gender = 'female';
+  String _gender = '';
   String? _error;
 
   @override
@@ -1300,6 +1340,11 @@ class _PersonalDetailsStepState extends ConsumerState<_PersonalDetailsStep> {
     }
     if (age == null || age < 18 || age > 120) {
       setState(() => _error = 'Please enter an adult age between 18 and 120.');
+      return;
+    }
+    if (_gender.isEmpty) {
+      setState(() => _error =
+          'Please choose an option so we can calibrate reference ranges correctly.');
       return;
     }
 
@@ -1450,11 +1495,9 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
       final totalInches = (journey.heightCm! / 2.54).round();
       _ftCtrl.text = '${totalInches ~/ 12}';
       _inCtrl.text = '${totalInches % 12}';
-    } else {
-      _ftCtrl.text = '5';
-      _inCtrl.text = '8';
-      _cmCtrl.text = '173';
     }
+    // No pre-filled measurements: defaults would silently submit another
+    // person's height as the user's own. Fields start empty (hints only).
 
     if (!_weightSkipped && journey.weightKg != null && journey.weightKg! > 0) {
       _weightCtrl.text = _weightUnit == 'kg'
@@ -1559,6 +1602,7 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
               keyboardType: TextInputType.number,
               decoration: InputDecoration(
                 labelText: 'Centimeters',
+              hintText: '178',
                 suffixText: 'cm',
                 filled: true,
                 fillColor: Colors.white,
@@ -1577,6 +1621,7 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: 'Feet',
+                      hintText: '5',
                       suffixText: 'ft',
                       filled: true,
                       fillColor: Colors.white,
@@ -1594,6 +1639,7 @@ class _BodyMeasurementsStepState extends ConsumerState<_BodyMeasurementsStep> {
                     keyboardType: TextInputType.number,
                     decoration: InputDecoration(
                       labelText: 'Inches',
+                      hintText: '10',
                       suffixText: 'in',
                       filled: true,
                       fillColor: Colors.white,
@@ -1700,7 +1746,7 @@ class _HealthConcernsStepState extends ConsumerState<_HealthConcernsStep> {
   final Set<String> _selected = {};
 
   static const List<String> _concernOptions = [
-    'Weight & Obesity',
+    'Weight management',
     'Blood Sugar & Diabetes',
     'Fatty Liver & Liver Health',
     'Heart Health & Cholesterol',
@@ -1724,7 +1770,7 @@ class _HealthConcernsStepState extends ConsumerState<_HealthConcernsStep> {
       screenIndex: 11,
       headline: 'Prioritize key focus areas',
       subtitle:
-          'Non-diagnostic prioritization helps rank daily tasks and evidence feeds.',
+          'We use this only to rank your daily tasks and evidence — it is not a diagnosis.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
         widget.onMessage({
@@ -1894,7 +1940,8 @@ class _EatingRoutineStep extends ConsumerStatefulWidget {
 }
 
 class _EatingRoutineStepState extends ConsumerState<_EatingRoutineStep> {
-  String _selected = 'regular';
+  String _selected = '';
+  String? _error;
 
   static const List<(String, String, String)> _options = [
     ('regular', 'Regular balanced meals', 'Consistent 2-3 anchored meals daily'),
@@ -1920,6 +1967,10 @@ class _EatingRoutineStepState extends ConsumerState<_EatingRoutineStep> {
       subtitle: 'Helps align hydration and nutrient timing windows realistically.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_selected.isEmpty) {
+          setState(() => _error = 'Please choose the closest option to continue.');
+          return;
+        }
         widget.onMessage({
           'type': 'SAVE_EATING_ROUTINE',
           'routine': _selected,
@@ -1928,16 +1979,35 @@ class _EatingRoutineStepState extends ConsumerState<_EatingRoutineStep> {
       },
       onMessage: widget.onMessage,
       child: Column(
-        children: _options
+        children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
+              ),
+            ),
+          ],
+          ..._options
             .map(
               (o) => _ChoiceTileCard(
                 title: o.$2,
                 subtitle: o.$3,
                 selected: _selected == o.$1,
-                onTap: () => setState(() => _selected = o.$1),
+                onTap: () {
+                  setState(() {
+                    _selected = o.$1;
+                    _error = null;
+                  });
+                },
               ),
-            )
-            .toList(),
+            ),
+        ],
       ),
     );
   }
@@ -1954,7 +2024,8 @@ class _DailyActivityStep extends ConsumerStatefulWidget {
 }
 
 class _DailyActivityStepState extends ConsumerState<_DailyActivityStep> {
-  String _selected = 'Lightly active';
+  String _selected = '';
+  String? _error;
 
   static const List<(String, String)> _options = [
     ('Mostly sitting', 'Desk work, studying, or sitting for most of the day.'),
@@ -1978,6 +2049,10 @@ class _DailyActivityStepState extends ConsumerState<_DailyActivityStep> {
       subtitle: 'Select the pattern closest to most days of your week.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_selected.isEmpty) {
+          setState(() => _error = 'Please choose the closest option to continue.');
+          return;
+        }
         widget.onMessage({
           'type': 'SAVE_ACTIVITY_LEVEL',
           'level': _selected,
@@ -1986,16 +2061,35 @@ class _DailyActivityStepState extends ConsumerState<_DailyActivityStep> {
       },
       onMessage: widget.onMessage,
       child: Column(
-        children: _options
+        children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
+              ),
+            ),
+          ],
+          ..._options
             .map(
               (o) => _ChoiceTileCard(
                 title: o.$1,
                 subtitle: o.$2,
                 selected: _selected == o.$1,
-                onTap: () => setState(() => _selected = o.$1),
+                onTap: () {
+                  setState(() {
+                    _selected = o.$1;
+                    _error = null;
+                  });
+                },
               ),
-            )
-            .toList(),
+            ),
+        ],
       ),
     );
   }
@@ -2012,7 +2106,8 @@ class _SleepPatternsStep extends ConsumerStatefulWidget {
 }
 
 class _SleepPatternsStepState extends ConsumerState<_SleepPatternsStep> {
-  String _selected = 'good_consistent';
+  String _selected = '';
+  String? _error;
 
   static const List<(String, String, String)> _options = [
     ('good_consistent', 'Restorative & consistent', 'Steady 7-9 hours, waking refreshed'),
@@ -2037,6 +2132,10 @@ class _SleepPatternsStepState extends ConsumerState<_SleepPatternsStep> {
           'Sleep recovery directly shifts glucose tolerance, hunger cues, and hydration needs.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_selected.isEmpty) {
+          setState(() => _error = 'Please choose the closest option to continue.');
+          return;
+        }
         widget.onMessage({
           'type': 'SAVE_SLEEP_QUALITY',
           'quality': _selected,
@@ -2045,16 +2144,35 @@ class _SleepPatternsStepState extends ConsumerState<_SleepPatternsStep> {
       },
       onMessage: widget.onMessage,
       child: Column(
-        children: _options
+        children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
+              ),
+            ),
+          ],
+          ..._options
             .map(
               (o) => _ChoiceTileCard(
                 title: o.$2,
                 subtitle: o.$3,
                 selected: _selected == o.$1,
-                onTap: () => setState(() => _selected = o.$1),
+                onTap: () {
+                  setState(() {
+                    _selected = o.$1;
+                    _error = null;
+                  });
+                },
               ),
-            )
-            .toList(),
+            ),
+        ],
       ),
     );
   }
@@ -2148,7 +2266,7 @@ class _CompletionStep extends ConsumerWidget {
           ? 'Your profile is ready, ${journey.firstName.trim()}.'
           : 'Your personalized profile is ready.',
       subtitle:
-          'Continue to save your calibration cleanly and open your daily evidence workspace.',
+          'Review everything once, then save. Tap Edit on anything you would like to change.',
       primaryLabel: 'Save Profile & Continue',
       onPrimaryPressed: () {
         onMessage({'type': 'COMPLETE_ONBOARDING'});
@@ -2189,6 +2307,33 @@ class _CompletionStep extends ConsumerWidget {
             onEdit: () => onMessage({
               'type': 'NAVIGATE',
               'route': '/onboarding/knowledge-level?returnTo=/onboarding/completion',
+            }),
+          ),
+          _ReviewItemCard(
+            title: 'Body Measurements',
+            value:
+                '${journey.heightCm != null ? '${journey.heightCm!.round()} cm' : 'Height unset'} • ${journey.weightSkipped ? 'Weight skipped' : (journey.weightKg != null ? '${journey.weightKg} kg' : 'Weight unset')}',
+            onEdit: () => onMessage({
+              'type': 'NAVIGATE',
+              'route': '/onboarding/body-measurements?returnTo=/onboarding/completion',
+            }),
+          ),
+          _ReviewItemCard(
+            title: 'Everyday Obstacles & Life Impact',
+            value:
+                '${journey.difficulties.isEmpty ? 'None selected' : journey.difficulties.join(', ')}${journey.dailyImpacts.isEmpty ? '' : ' • ${journey.dailyImpacts.length} impact area${journey.dailyImpacts.length == 1 ? '' : 's'} rated'}',
+            onEdit: () => onMessage({
+              'type': 'NAVIGATE',
+              'route': '/onboarding/difficulties?returnTo=/onboarding/completion',
+            }),
+          ),
+          _ReviewItemCard(
+            title: 'Health Concerns & Eating Routine',
+            value:
+                '${journey.prioritizedConcerns.isEmpty ? 'None prioritized' : journey.prioritizedConcerns.join(', ')} • ${journey.eatingRoutine.isEmpty ? 'Routine unset' : _humanizeEnumLabel(journey.eatingRoutine)}',
+            onEdit: () => onMessage({
+              'type': 'NAVIGATE',
+              'route': '/onboarding/health-concerns?returnTo=/onboarding/completion',
             }),
           ),
         ],
