@@ -49,6 +49,18 @@ class LearnItem {
     this.studyLimitations,
   });
 
+  /// Honest reading-time estimate from the item's own text (~200 wpm),
+  /// replacing a hardcoded "~1 min read" claim.
+  String get readingTimeLabel {
+    final words = <String>[
+      title,
+      description,
+      ...keyTakeaways,
+    ].join(' ').split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+    final minutes = words <= 0 ? 1 : (words / 200).ceil();
+    return '~$minutes min read';
+  }
+
   String get effectiveStudyLimitations {
     final explicit = studyLimitations?.trim();
     if (explicit != null && explicit.isNotEmpty) return explicit;

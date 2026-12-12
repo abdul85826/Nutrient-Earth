@@ -74,6 +74,10 @@
 	<string>Nutrient Earth accesses your device motion and pedometer data to track daily activity and exercise.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Nutrient Earth requires microphone access to record spoken nutritional questions and voice dictation.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Nutrient Earth uses the camera only when you choose to photograph food, labels, or documents for evidence-based analysis.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Nutrient Earth accesses your photo library only when you choose an image for food or document analysis.</string>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

@@ -50,6 +50,12 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
   late String _sleepQuality;
   late String _eatingRoutine;
   late String _knowledgeLevel;
+  late final List<String> _effectiveSexOptions;
+  late final List<String> _effectiveDietOptions;
+  late final List<String> _effectiveActivityOptions;
+  late final List<String> _effectiveSleepOptions;
+  late final List<String> _effectiveRoutineOptions;
+  late final List<String> _effectiveKnowledgeOptions;
 
   bool _isSaving = false;
   String? _saveError;
@@ -60,6 +66,7 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
     'Balanced / Whole Foods',
     'Vegetarian',
     'Vegan',
+    'Eggetarian',
     'Pescatarian',
     'Mediterranean',
     'Low Glycemic',
@@ -83,6 +90,8 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
     'I eat at regular times',
     'Varies / irregular times',
     'Often skip meals',
+    'Frequent dining out or travel',
+    'Light grazing throughout day',
     'Time-restricted eating',
   ];
   static const _knowledgeOptions = [
@@ -93,16 +102,54 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
     'Advanced / clinical',
   ];
 
+  // Onboarding stores codes/labels that differ from editor display labels.
+  // Map known synonyms to editor options; anything else is preserved verbatim
+  // (never silently cleared to "Not specified").
+  static const Map<String, String> _optionSynonyms = {
+    'none': 'Balanced / Whole Foods',
+    'omnivorous': 'Balanced / Whole Foods',
+    'balanced': 'Balanced / Whole Foods',
+    'eggetarian': 'Eggetarian',
+    'mostly_sitting': 'Mostly sedentary',
+    'sedentary': 'Mostly sedentary',
+    'good_consistent': 'Good and consistent',
+    'sometimes_disturbed': 'Sometimes disturbed',
+    'difficulty_falling_or_staying_asleep': 'Poor or fragmented',
+    'difficulty_sleeping': 'Poor or fragmented',
+    'poor_fragmented': 'Poor or fragmented',
+    'irregular_or_shift_schedule': 'Irregular sleep schedule',
+    'irregular': 'Irregular sleep schedule',
+    'regular': 'I eat at regular times',
+    'fluctuates': 'Varies / irregular times',
+    'varies_day_to_day': 'Varies / irregular times',
+    'skips': 'Often skip meals',
+    'often_skip_breakfast_or_meals': 'Often skip meals',
+    'hybrid': 'Time-restricted eating',
+    'time-restricted_/_hybrid': 'Time-restricted eating',
+    'outside': 'Frequent dining out or travel',
+    'grazing': 'Light grazing throughout day',
+    'beginner': 'New to health tracking',
+    'basics': 'Some familiarity',
+    'intermediate': 'Comfortably informed',
+    'advanced': 'Advanced / clinical',
+  };
+
   String _normalizeOption(String raw, List<String> options) {
     final clean = raw.trim();
     if (options.contains(clean)) return clean;
+    final key = clean.toLowerCase().replaceAll(' ', '_');
+    final synonym = _optionSynonyms[key];
+    if (synonym != null && options.contains(synonym)) return synonym;
     final lower = clean.toLowerCase();
     for (final opt in options) {
       if (opt.toLowerCase() == lower) return opt;
       if (opt.toLowerCase().replaceAll(' ', '_') == lower) return opt;
     }
-    return options.first;
+    return clean;
   }
+
+  static List<String> _withPreserved(List<String> base, String value) =>
+      (value.isNotEmpty && !base.contains(value)) ? [...base, value] : base;
 
   @override
   void initState() {
@@ -122,6 +169,12 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
     _sleepQuality = _normalizeOption(p.sleepQuality, _sleepOptions);
     _eatingRoutine = _normalizeOption(p.eatingRoutine, _routineOptions);
     _knowledgeLevel = _normalizeOption(p.knowledgeLevel, _knowledgeOptions);
+    _effectiveSexOptions = _withPreserved(_sexOptions, _biologicalSex);
+    _effectiveDietOptions = _withPreserved(_dietOptions, _dietaryPreference);
+    _effectiveActivityOptions = _withPreserved(_activityOptions, _activityLevel);
+    _effectiveSleepOptions = _withPreserved(_sleepOptions, _sleepQuality);
+    _effectiveRoutineOptions = _withPreserved(_routineOptions, _eatingRoutine);
+    _effectiveKnowledgeOptions = _withPreserved(_knowledgeOptions, _knowledgeLevel);
   }
 
   @override
@@ -152,12 +205,14 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
       biologicalSex: _biologicalSex,
       heightCm: heightVal,
       weightKg: weightVal,
+      clearHeightCm: heightVal == null,
+      clearWeightKg: weightVal == null,
       dietaryPreference: _dietaryPreference,
       activityLevel: _activityLevel,
       sleepQuality: _sleepQuality,
       eatingRoutine: _eatingRoutine,
       knowledgeLevel: _knowledgeLevel,
-      onboardingCompleted: true,
+      onboardingCompleted: widget.initialProfile.onboardingCompleted,
     );
 
     try {
@@ -295,7 +350,7 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
                     child: _buildDropdown(
                       label: 'Biological Sex',
                       value: _biologicalSex,
-                      options: _sexOptions,
+                      options: _effectiveSexOptions,
                       onChanged: (v) => setState(() => _biologicalSex = v),
                     ),
                   ),
@@ -353,35 +408,35 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
               _buildDropdown(
                 label: 'Dietary Pattern',
                 value: _dietaryPreference,
-                options: _dietOptions,
+                options: _effectiveDietOptions,
                 onChanged: (v) => setState(() => _dietaryPreference = v),
               ),
               const SizedBox(height: 10),
               _buildDropdown(
                 label: 'Activity Level',
                 value: _activityLevel,
-                options: _activityOptions,
+                options: _effectiveActivityOptions,
                 onChanged: (v) => setState(() => _activityLevel = v),
               ),
               const SizedBox(height: 10),
               _buildDropdown(
                 label: 'Sleep Quality',
                 value: _sleepQuality,
-                options: _sleepOptions,
+                options: _effectiveSleepOptions,
                 onChanged: (v) => setState(() => _sleepQuality = v),
               ),
               const SizedBox(height: 10),
               _buildDropdown(
                 label: 'Eating Routine',
                 value: _eatingRoutine,
-                options: _routineOptions,
+                options: _effectiveRoutineOptions,
                 onChanged: (v) => setState(() => _eatingRoutine = v),
               ),
               const SizedBox(height: 10),
               _buildDropdown(
                 label: 'Nutrition Knowledge Level',
                 value: _knowledgeLevel,
-                options: _knowledgeOptions,
+                options: _effectiveKnowledgeOptions,
                 onChanged: (v) => setState(() => _knowledgeLevel = v),
               ),
               if (_saveError != null) ...[

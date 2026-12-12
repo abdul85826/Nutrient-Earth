@@ -87,6 +87,13 @@ class ProfileSyncService {
         return false;
       }
 
+      // Partial (paused/interrupted) onboarding must never be marked complete:
+      // preserve staged answers untouched so resume can continue from them.
+      if (!_isOnboardingComplete(currentState)) {
+        debugPrint('[ProfileSyncService] Staged onboarding incomplete for user ${user.id}. Preserving staged answers without marking complete.');
+        return false;
+      }
+
       debugPrint('[ProfileSyncService] Synchronizing staged onboarding for user ${user.id}...');
 
       // 2. Perform atomic profile persistence with verified server user id
@@ -110,6 +117,27 @@ class ProfileSyncService {
       debugPrint('[ProfileSyncService] Synchronization error: $e');
       return false;
     }
+  }
+
+  /// A staged journey may only be persisted as a completed profile when
+  /// every required step carries an explicit answer (or an explicit skip
+  /// where the step offers one). Difficulties/concerns may legitimately be
+  /// empty (answered "none" / skipped via Continue), so they are not gated.
+  static bool _isOnboardingComplete(OnboardingJourneyState s) {
+    final restrictionsAnswered = s.allergens.isNotEmpty ||
+        s.strictlyNoRestrictions ||
+        s.customAllergen.trim().isNotEmpty;
+    return s.healthGoals.isNotEmpty &&
+        (s.dailyImpacts.isNotEmpty || s.dailyImpactsSkipped) &&
+        s.resolvedDietaryPreference.isNotEmpty &&
+        s.firstName.trim().isNotEmpty &&
+        s.age > 0 &&
+        s.heightCm != null &&
+        restrictionsAnswered &&
+        s.eatingRoutine.isNotEmpty &&
+        s.activityLevel.isNotEmpty &&
+        s.sleepQuality.isNotEmpty &&
+        s.knowledgeLevel.isNotEmpty;
   }
 }
 

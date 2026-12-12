@@ -27,7 +27,16 @@ class _FeedbackBannerState extends State<FeedbackBanner> {
   void _handleSubmit() {
     final text = _controller.text.trim();
     if (text.isNotEmpty) {
+      // Keep the text until the save actually succeeds (isSubmitted flips),
+      // so a failed save never discards what the user wrote.
       widget.onSubmit(text);
+    }
+  }
+
+  @override
+  void didUpdateWidget(FeedbackBanner oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!oldWidget.isSubmitted && widget.isSubmitted) {
       _controller.clear();
     }
   }

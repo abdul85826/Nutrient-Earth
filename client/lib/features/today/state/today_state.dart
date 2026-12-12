@@ -222,6 +222,7 @@ class TodayNotifier extends StateNotifier<TodayState> {
               streakLabel: 'Fresh start',
               observationTime: DateTime.now(),
               isDefaultFallback: true,
+              aqiUnavailable: true,
             ),
             tasks: const [],
             isTasksLoading: true,

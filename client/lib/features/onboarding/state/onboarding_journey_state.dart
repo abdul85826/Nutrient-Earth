@@ -724,6 +724,11 @@ class OnboardingJourneyNotifier extends StateNotifier<OnboardingJourneyState> {
         ...state.selectedConcernIds.where((id) => !state.healthGoals.contains(id)).map((id) => 'Focus: $id'),
         ...state.difficulties.map((d) => 'Difficulty: $d'),
         ...state.allergens.map((a) => 'Allergy: $a'),
+        ...state.foodIntolerances.map((i) => 'Intolerance: $i'),
+        ...state.foodsToAvoid.map((f) => 'Avoid: $f'),
+        if (state.strictlyNoRestrictions) 'Allergy: None reported',
+        if (state.impactFluctuates) 'Impact Pattern: varies day to day',
+        if (state.weightSkipped) 'Weight: skipped for now',
       ];
       if (state.customPrimaryConcern.trim().isNotEmpty) {
         knownConditionsList.add('Custom Focus: ${state.customPrimaryConcern.trim()}');

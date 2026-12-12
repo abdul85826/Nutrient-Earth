@@ -374,8 +374,15 @@ void main() {
         const OnboardingJourneyState(
           healthGoals: {'vitality'},
           dietaryPattern: 'mediterranean',
+          dailyImpactsSkipped: true,
           firstName: 'Clara',
           age: 32,
+          heightCm: 168,
+          strictlyNoRestrictions: true,
+          eatingRoutine: 'regular',
+          activityLevel: 'Lightly active',
+          sleepQuality: 'sometimes_disturbed',
+          knowledgeLevel: 'basics',
           onboardingFinished: true,
         ),
       );
@@ -413,8 +420,16 @@ void main() {
       final storage = MockStorageForReorder(
         const OnboardingJourneyState(
           healthGoals: {'sleep'},
+          dietaryPattern: 'vegan',
+          dailyImpactsSkipped: true,
           firstName: 'Elena',
           age: 28,
+          heightCm: 170,
+          strictlyNoRestrictions: true,
+          eatingRoutine: 'regular',
+          activityLevel: 'Moderately active',
+          sleepQuality: 'good_consistent',
+          knowledgeLevel: 'intermediate',
           onboardingFinished: true,
         ),
       );

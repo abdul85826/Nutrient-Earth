@@ -484,8 +484,6 @@ void main() {
           child: MaterialApp(
             home: Scaffold(
               drawer: TodayDrawer(
-                onNewChat: () {},
-                onSelectHistory: (_) {},
                 onProfileTap: () {},
               ),
               body: Builder(

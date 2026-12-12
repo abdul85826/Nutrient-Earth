@@ -435,8 +435,17 @@ void main() {
     final storage = OnboardingStorageService(prefs: prefs);
     const stagedState = OnboardingJourneyState(
       healthGoals: {'Metabolic Health'},
+      dailyImpactsSkipped: true,
+      dietaryPattern: 'vegan',
+      firstName: 'Sam',
       age: 34,
       biologicalSex: 'female',
+      heightCm: 172,
+      strictlyNoRestrictions: true,
+      eatingRoutine: 'regular',
+      activityLevel: 'Moderately active',
+      sleepQuality: 'good_consistent',
+      knowledgeLevel: 'basics',
     );
     await storage.saveStagedOnboarding(stagedState);
 
@@ -589,6 +598,14 @@ void main() {
 
     notifier.setHealthGoals({'Improve sleep quality and rhythm'});
     notifier.setDietaryPattern('other', custom: 'Mediterranean');
+    notifier.setDailyImpactsSkipped(true);
+    notifier.setPersonalDetails(name: 'Custom Dieter', age: 33, biologicalSex: 'female');
+    notifier.setBodyMeasurements(heightCm: 175);
+    notifier.setStrictlyNoRestrictions(true);
+    notifier.setEatingRoutine('regular');
+    notifier.setActivityLevel('Moderately active');
+    notifier.setSleepQuality('good_consistent');
+    notifier.setKnowledgeLevel('basics');
     expect(notifier.currentState.dietaryPattern, equals('other'));
     expect(notifier.currentState.customDietaryPattern, equals('Mediterranean'));
     expect(notifier.currentState.resolvedDietaryPreference, equals('Mediterranean'));

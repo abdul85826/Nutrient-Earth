@@ -57,7 +57,9 @@ class LearnTodaySection extends StatelessWidget {
           ),
           const SizedBox(height: 2),
           Text(
-            'Five evidence-backed articles matched to your goals · about a minute each.',
+            displayItems.isEmpty
+                ? 'Evidence-backed articles matched to your goals.'
+                : '${displayItems.length} evidence-backed article${displayItems.length == 1 ? '' : 's'} matched to your goals.',
             style: GoogleFonts.manrope(
               fontSize: 12,
               fontWeight: FontWeight.w500,
@@ -138,7 +140,7 @@ class LearnTodaySection extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  '~1 min read',
+                  item.readingTimeLabel,
                   style: GoogleFonts.manrope(
                     fontSize: 10,
                     fontWeight: FontWeight.w600,

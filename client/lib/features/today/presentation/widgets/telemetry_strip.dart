@@ -39,36 +39,47 @@ class TelemetryStrip extends StatelessWidget {
             ),
             const VerticalDivider(color: NETokens.borderSubtle, thickness: 1, width: 1),
 
-            // 2. AQI
+            // 2. AQI (tap to refresh; never present fabricated values as live)
             Expanded(
-              child: _buildColumn(
-                icon: Icons.eco_outlined,
-                iconColor: NETokens.aqiGreen,
-                iconBg: NETokens.aqiGreenBg,
-                valueWidget: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '${telemetry.aqi}',
-                      style: GoogleFonts.manrope(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: NETokens.primary,
-                        height: 1.1,
+              child: GestureDetector(
+                onTap: onRefresh,
+                child: _buildColumn(
+                  icon: Icons.eco_outlined,
+                  iconColor: NETokens.aqiGreen,
+                  iconBg: NETokens.aqiGreenBg,
+                  valueWidget: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        (telemetry.aqiUnavailable || telemetry.isDefaultFallback)
+                            ? '—'
+                            : '${telemetry.aqi}',
+                        style: GoogleFonts.manrope(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: NETokens.primary,
+                          height: 1.1,
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 4),
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: NETokens.aqiGreen,
-                        shape: BoxShape.circle,
+                      const SizedBox(width: 4),
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: (telemetry.aqiUnavailable || telemetry.isDefaultFallback)
+                              ? NETokens.textMuted
+                              : NETokens.aqiGreen,
+                          shape: BoxShape.circle,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
+                  label: (telemetry.aqiUnavailable || telemetry.isDefaultFallback)
+                      ? 'Unavailable'
+                      : (telemetry.isStale
+                          ? '${telemetry.aqiLabel} • stale'
+                          : telemetry.aqiLabel),
                 ),
-                label: telemetry.aqiLabel,
               ),
             ),
             const VerticalDivider(color: NETokens.borderSubtle, thickness: 1, width: 1),
@@ -79,10 +90,16 @@ class TelemetryStrip extends StatelessWidget {
                 icon: Icons.cloud_outlined,
                 iconColor: NETokens.weatherTeal,
                 iconBg: NETokens.weatherTealBg,
-                value: telemetry.formattedTemperature,
-                label: telemetry.weatherCondition.isNotEmpty
-                    ? telemetry.weatherCondition
-                    : 'Updating...',
+                value: telemetry.isDefaultFallback
+                    ? '—'
+                    : telemetry.formattedTemperature,
+                label: telemetry.isDefaultFallback
+                    ? 'Unavailable'
+                    : (telemetry.weatherCondition.isNotEmpty
+                        ? (telemetry.isStale
+                            ? '${telemetry.weatherCondition} • stale'
+                            : telemetry.weatherCondition)
+                        : 'Updating...'),
               ),
             ),
             const VerticalDivider(color: NETokens.borderSubtle, thickness: 1, width: 1),

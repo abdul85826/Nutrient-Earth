@@ -245,7 +245,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Daily articles'), findsOneWidget);
-      expect(find.text('Five evidence-backed articles matched to your goals · about a minute each.'), findsOneWidget);
+      expect(find.text('5 evidence-backed articles matched to your goals.'), findsOneWidget);
       expect(find.text('ARTICLE'), findsNWidgets(5));
       expect(find.text('See all'), findsNothing);
       for (final p in picks) {
@@ -319,6 +319,11 @@ void main() {
       journeyNotifier.setPersonalDetails(name: 'Aria', age: 34, biologicalSex: 'female');
       journeyNotifier.setBodyMeasurements(heightCm: 166.0, weightKg: 61.0);
       journeyNotifier.setAllergens({'Peanuts'});
+      journeyNotifier.setDailyImpacts({'NRG-01': 2});
+      journeyNotifier.setEatingRoutine('regular');
+      journeyNotifier.setActivityLevel('Moderately active');
+      journeyNotifier.setSleepQuality('sometimes_disturbed');
+      journeyNotifier.setKnowledgeLevel('basics');
       journeyNotifier.setOnboardingFinished(true);
       await storage.saveStagedOnboarding(journeyNotifier.currentState);
 

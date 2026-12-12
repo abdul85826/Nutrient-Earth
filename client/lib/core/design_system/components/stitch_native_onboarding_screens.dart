@@ -106,7 +106,7 @@ class _OnboardingStepScaffold extends StatelessWidget {
         actions: [
           IconButton(
             key: Key('step_${screenIndex}_close_btn'),
-            tooltip: 'Pause onboarding',
+            tooltip: 'Exit onboarding',
             icon: const Icon(Icons.close_rounded, color: NETokens.textSecondary),
             onPressed: () => onMessage({'type': 'NAVIGATE', 'route': '/today'}),
           ),
@@ -892,7 +892,8 @@ class _FoodChoicesStep extends ConsumerStatefulWidget {
 }
 
 class _FoodChoicesStepState extends ConsumerState<_FoodChoicesStep> {
-  String _pattern = 'none';
+  String _pattern = '';
+  String? _error;
   final Set<String> _intolerances = {};
   final TextEditingController _customDietCtrl = TextEditingController();
   final TextEditingController _avoidCtrl = TextEditingController();
@@ -940,6 +941,10 @@ class _FoodChoicesStepState extends ConsumerState<_FoodChoicesStep> {
       subtitle: 'Used to personalize nutrient & recipe alternatives safely.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_pattern.isEmpty) {
+          setState(() => _error = 'Please choose the pattern closest to your usual diet.');
+          return;
+        }
         final avoidList = _avoidCtrl.text
             .split(',')
             .map((e) => e.trim())
@@ -958,12 +963,28 @@ class _FoodChoicesStepState extends ConsumerState<_FoodChoicesStep> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
+              ),
+            ),
+          ],
           ..._patterns.map(
             (p) => _ChoiceTileCard(
               title: p.$2,
               subtitle: p.$3,
               selected: _pattern == p.$1,
-              onTap: () => setState(() => _pattern = p.$1),
+              onTap: () => setState(() {
+                _pattern = p.$1;
+                _error = null;
+              }),
             ),
           ),
           if (_pattern == 'other') ...[
@@ -1071,7 +1092,7 @@ class _ReviewPhase1Step extends ConsumerWidget {
           _ReviewItemCard(
             title: 'Health Goals',
             value: journey.healthGoals.isEmpty
-                ? 'General wellness'
+                ? 'Not answered yet'
                 : journey.healthGoals.join(', '),
             onEdit: () => onMessage({
               'type': 'NAVIGATE',
@@ -1094,7 +1115,7 @@ class _ReviewPhase1Step extends ConsumerWidget {
               if (journey.dietaryPattern.isNotEmpty)
                 _formatDietaryPatternLabel(journey.dietaryPattern),
               ...journey.foodIntolerances,
-            ].join(', ').ifEmptyFallback('Omnivorous / Balanced'),
+            ].join(', ').ifEmptyFallback('Not answered yet'),
             onEdit: () => onMessage({
               'type': 'NAVIGATE',
               'route': '/onboarding/food-choices?returnTo=/onboarding/review-phase1',
@@ -1119,6 +1140,7 @@ class _ReviewPhase1Step extends ConsumerWidget {
 String _formatDietaryPatternLabel(String rawPattern) {
   switch (rawPattern.trim().toLowerCase()) {
     case '':
+      return 'Not answered yet';
     case 'none':
     case 'omnivorous':
     case 'balanced':
@@ -1414,13 +1436,20 @@ class _PersonalDetailsStepState extends ConsumerState<_PersonalDetailsStep> {
               ('female', 'Female'),
               ('male', 'Male'),
               ('other', 'Other'),
+              ('unspecified', 'Prefer not to say'),
             ].map((item) {
               final active = _gender == item.$1;
               return Expanded(
                 child: Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Center(child: Text(item.$2)),
+                    label: Center(
+                      child: Text(
+                        item.$2,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
                     selected: active,
                     backgroundColor: Colors.white,
                     selectedColor: NETokens.darkEvergreen,
@@ -1433,6 +1462,7 @@ class _PersonalDetailsStepState extends ConsumerState<_PersonalDetailsStep> {
                     labelStyle: TextStyle(
                       color: active ? Colors.white : NETokens.darkEvergreen,
                       fontWeight: FontWeight.w600,
+                      fontSize: 12.5,
                     ),
                     onSelected: (_) => setState(() => _gender = item.$1),
                   ),
@@ -2190,7 +2220,8 @@ class _KnowledgeLevelStep extends ConsumerStatefulWidget {
 }
 
 class _KnowledgeLevelStepState extends ConsumerState<_KnowledgeLevelStep> {
-  String _selected = 'basics';
+  String _selected = '';
+  String? _error;
 
   static const List<(String, String, String)> _options = [
     ('beginner', 'Keep it simple & practical', 'Clear everyday takeaways first'),
@@ -2214,6 +2245,10 @@ class _KnowledgeLevelStepState extends ConsumerState<_KnowledgeLevelStep> {
       subtitle: 'Adjusts how technical our evidence synthesis feels by default.',
       primaryLabel: 'Continue',
       onPrimaryPressed: () {
+        if (_selected.isEmpty) {
+          setState(() => _error = 'Please choose the depth that feels right to continue.');
+          return;
+        }
         widget.onMessage({
           'type': 'SAVE_KNOWLEDGE_LEVEL',
           'level': _selected,
@@ -2222,16 +2257,32 @@ class _KnowledgeLevelStepState extends ConsumerState<_KnowledgeLevelStep> {
       },
       onMessage: widget.onMessage,
       child: Column(
-        children: _options
-            .map(
-              (o) => _ChoiceTileCard(
-                title: o.$2,
-                subtitle: o.$3,
-                selected: _selected == o.$1,
-                onTap: () => setState(() => _selected = o.$1),
+        children: [
+          if (_error != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(
+                _error!,
+                style: GoogleFonts.manrope(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: NETokens.error,
+                ),
               ),
-            )
-            .toList(),
+            ),
+          ],
+          ..._options.map(
+            (o) => _ChoiceTileCard(
+              title: o.$2,
+              subtitle: o.$3,
+              selected: _selected == o.$1,
+              onTap: () => setState(() {
+                _selected = o.$1;
+                _error = null;
+              }),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2250,7 +2301,7 @@ class _CompletionStep extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final journey = ref.watch(onboardingJourneyProvider);
     final goalText = journey.healthGoals.isEmpty
-        ? 'General Health & Wellness'
+        ? 'Not answered yet'
         : journey.healthGoals.join(', ');
     final allergyText = journey.strictlyNoRestrictions
         ? 'None reported'
@@ -2277,7 +2328,7 @@ class _CompletionStep extends ConsumerWidget {
           _ReviewItemCard(
             title: 'Personal Details',
             value:
-                '${journey.firstName.trim().ifEmptyFallback('Guest')} • ${journey.age > 0 ? '${journey.age} yrs' : 'Age unset'}',
+                '${journey.firstName.trim().ifEmptyFallback('Name unset')} • ${journey.age > 0 ? '${journey.age} yrs' : 'Age unset'}',
             onEdit: () => onMessage({
               'type': 'NAVIGATE',
               'route': '/onboarding/personal-details?returnTo=/onboarding/completion',

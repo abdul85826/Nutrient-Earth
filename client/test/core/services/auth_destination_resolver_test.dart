@@ -256,6 +256,39 @@ void main() {
       final profile = _createTestProfile(allergies: []);
       expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/food-restrictions'));
     });
+
+    test('Screen 12 answered-none: explicit no-restrictions marker satisfies allergies', () {
+      final profile = _createTestProfile(
+        allergies: [],
+        knownConditions: const ['Allergy: None reported'],
+      );
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
+    });
+
+    test('Screen 13: returns /onboarding/eating-routine when eatingRoutine is empty', () {
+      final profile = _createTestProfile(eatingRoutine: '');
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/eating-routine'));
+    });
+
+    test('Screen 14: returns /onboarding/activity when activityLevel is empty', () {
+      final profile = _createTestProfile(activityLevel: '');
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/activity'));
+    });
+
+    test('Screen 15: returns /onboarding/sleep when sleepQuality is empty', () {
+      final profile = _createTestProfile(sleepQuality: '');
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/sleep'));
+    });
+
+    test('Screen 16: returns /onboarding/knowledge when knowledgeLevel is empty', () {
+      final profile = _createTestProfile(knowledgeLevel: '');
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/knowledge'));
+    });
+
+    test('Screen 17: all steps answered falls back to completion review (no loop to Step 1)', () {
+      final profile = _createTestProfile();
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
+    });
   });
 }
 

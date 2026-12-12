@@ -137,7 +137,7 @@ class LearnDetailModal extends StatelessWidget {
                             ),
                             const SizedBox(width: 8),
                             Text(
-                              '~1 min read',
+                              item.readingTimeLabel,
                               style: GoogleFonts.manrope(
                                 fontSize: 11,
                                 fontWeight: FontWeight.w600,

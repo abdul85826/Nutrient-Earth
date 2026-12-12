@@ -202,12 +202,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
       key: _scaffoldKey,
       backgroundColor: NETokens.background,
       drawer: TodayDrawer(
-        onNewChat: () {
-          _handleResearchSubmit('Explore personalized nutritional interventions');
-        },
-        onSelectHistory: (query) {
-          _handleResearchSubmit(query);
-        },
         onProfileTap: _openProfile,
       ),
       body: SafeArea(

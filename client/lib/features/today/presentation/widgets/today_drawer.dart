@@ -6,14 +6,10 @@ import '../../../chat/presentation/widgets/intelligence_workspace_sidebar.dart';
 /// Left hamburger drawer for the Today view backed by the live
 /// [IntelligenceWorkspaceSidebar] conversation, search, category, and health store.
 class TodayDrawer extends StatelessWidget {
-  final VoidCallback onNewChat;
-  final ValueChanged<String> onSelectHistory;
   final VoidCallback onProfileTap;
 
   const TodayDrawer({
     super.key,
-    required this.onNewChat,
-    required this.onSelectHistory,
     required this.onProfileTap,
   });
 

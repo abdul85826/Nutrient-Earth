@@ -1668,7 +1668,12 @@ class _StitchScreenHostWidgetState
                 if (v is num) {
                   parsed[k.toString()] = v.toInt();
                 } else if (v is String) {
-                  parsed[k.toString()] = int.tryParse(v) ?? 2;
+                  final parsedRating = int.tryParse(v.trim());
+                  // Non-numeric ratings (e.g. "not_sure") stay unrated:
+                  // never fabricate a mid-scale score the user did not give.
+                  if (parsedRating != null) {
+                    parsed[k.toString()] = parsedRating;
+                  }
                 }
               });
               notifier.setDailyImpacts(parsed);
@@ -1760,7 +1765,11 @@ class _StitchScreenHostWidgetState
       case 'SAVE_PERSONAL_DETAILS':
       case 'SAVE_STEP_09':
         final name = msg['name'] as String? ?? '';
-        final age = (msg['age'] as num?)?.toInt() ?? 25;
+        // Never fabricate an age: unparsable/missing stays unset (0).
+        final rawAge = msg['age'];
+        final age = rawAge is num
+            ? rawAge.toInt()
+            : (rawAge is String ? int.tryParse(rawAge.trim()) ?? 0 : 0);
         final gender = (msg['gender'] ?? msg['biologicalSex']) as String? ?? 'unspecified';
         notifier.setPersonalDetails(name: name, age: age, biologicalSex: gender);
         await ref

@@ -125,10 +125,25 @@ class AuthDestinationResolver {
     if (profile.knownConditions.isEmpty) {
       return '/onboarding/health-concerns'; // Screen 11
     }
-    if (profile.allergies.isEmpty) {
+    if (profile.allergies.isEmpty &&
+        !profile.knownConditions.contains('Allergy: None reported')) {
       return '/onboarding/food-restrictions'; // Screen 12
     }
-    return '/onboarding/health-goals';
+    if (profile.eatingRoutine.isEmpty) {
+      return '/onboarding/eating-routine'; // Screen 13
+    }
+    if (profile.activityLevel.isEmpty) {
+      return '/onboarding/activity'; // Screen 14
+    }
+    if (profile.sleepQuality.isEmpty) {
+      return '/onboarding/sleep'; // Screen 15
+    }
+    if (profile.knowledgeLevel.isEmpty) {
+      return '/onboarding/knowledge'; // Screen 16
+    }
+    // Every step answered but not yet marked complete: resume at the
+    // final review so the user confirms instead of looping to Step 1.
+    return '/onboarding/completion'; // Screen 17
   }
 }
 

@@ -291,9 +291,11 @@ void main() {
       // Section 1: Greeting
       expect(find.text("Let's find evidence-based answers for a healthier you."), findsOneWidget);
 
-      // Section 2: Metrics Strip
-      expect(find.text('42'), findsOneWidget);
-      expect(find.text('Good AQI'), findsOneWidget);
+      // Section 2: Metrics Strip (no live telemetry in test env:
+      // fabricated baseline values must render as unavailable, never as
+      // measured AQI/weather)
+      expect(find.text('—'), findsWidgets);
+      expect(find.text('Unavailable'), findsWidgets);
 
       // Section 3: Research Section
       expect(find.text('Get answers. Know the evidence. Make better choices.'), findsOneWidget);

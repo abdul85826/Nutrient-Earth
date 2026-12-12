@@ -27,6 +27,7 @@ class TelemetryData {
   final DateTime observationTime;
   final bool isDefaultFallback;
   final bool isStale;
+  final bool aqiUnavailable;
   final int? relativeHumidity;
   final double? apparentTemperatureCelsius;
   final double? pm25;
@@ -46,6 +47,7 @@ class TelemetryData {
     required this.observationTime,
     this.isDefaultFallback = false,
     this.isStale = false,
+    this.aqiUnavailable = false,
     this.relativeHumidity,
     this.apparentTemperatureCelsius,
     this.pm25,
@@ -75,6 +77,7 @@ class TelemetryData {
         'observationTime': observationTime.toIso8601String(),
         'isDefaultFallback': isDefaultFallback,
         'isStale': isStale,
+        'aqiUnavailable': aqiUnavailable,
         'relativeHumidity': relativeHumidity,
         'apparentTemperatureCelsius': apparentTemperatureCelsius,
         'pm25': pm25,
@@ -99,6 +102,8 @@ class TelemetryData {
           : now,
       isDefaultFallback: json['isDefaultFallback'] as bool? ?? false,
       isStale: json['isStale'] as bool? ?? false,
+      aqiUnavailable: json['aqiUnavailable'] as bool? ??
+          (json['isDefaultFallback'] as bool? ?? false),
       relativeHumidity: json['relativeHumidity'] as int?,
       apparentTemperatureCelsius: (json['apparentTemperatureCelsius'] as num?)?.toDouble(),
       pm25: (json['pm25'] as num?)?.toDouble(),
@@ -120,6 +125,7 @@ class TelemetryData {
     DateTime? observationTime,
     bool? isDefaultFallback,
     bool? isStale,
+    bool? aqiUnavailable,
     int? relativeHumidity,
     double? apparentTemperatureCelsius,
     double? pm25,
@@ -139,6 +145,7 @@ class TelemetryData {
       observationTime: observationTime ?? this.observationTime,
       isDefaultFallback: isDefaultFallback ?? this.isDefaultFallback,
       isStale: isStale ?? this.isStale,
+      aqiUnavailable: aqiUnavailable ?? this.aqiUnavailable,
       relativeHumidity: relativeHumidity ?? this.relativeHumidity,
       apparentTemperatureCelsius: apparentTemperatureCelsius ?? this.apparentTemperatureCelsius,
       pm25: pm25 ?? this.pm25,
@@ -244,6 +251,7 @@ class TelemetryService {
 
         // 2b. Fetch AQI
         int aqiVal = 42;
+        bool aqiOk = false;
         double? pm25Val;
         try {
           final aqiUri = Uri.parse(
@@ -257,15 +265,20 @@ class TelemetryService {
             final aqiBody = await aqiRes.transform(utf8.decoder).join();
             final aqiJson = jsonDecode(aqiBody) as Map<String, dynamic>;
             final currentAq = aqiJson['current'] as Map<String, dynamic>? ?? {};
-            aqiVal = (currentAq['us_aqi'] as num?)?.toInt() ?? 42;
+            final parsedAqi = (currentAq['us_aqi'] as num?)?.toInt();
+            if (parsedAqi != null) {
+              aqiVal = parsedAqi;
+              aqiOk = true;
+            }
             pm25Val = (currentAq['pm2_5'] as num?)?.toDouble();
           }
         } catch (_) {
-          // If AQI request fails, preserve standard default
+          // If AQI request fails, AQI is unavailable — never present the
+          // sentinel as a live measurement.
         }
 
-        final aqiLabel = TelemetryData._deriveAqiLabel(aqiVal);
-        final aqiColor = TelemetryData._deriveAqiColor(aqiVal);
+        final aqiLabel = aqiOk ? TelemetryData._deriveAqiLabel(aqiVal) : 'Unavailable';
+        final aqiColor = aqiOk ? TelemetryData._deriveAqiColor(aqiVal) : NETokens.textMuted;
         final guidance = _deriveHydrationGuidance(tempC, humidity, aqiVal);
 
         final liveTelemetry = TelemetryData(
@@ -282,6 +295,7 @@ class TelemetryService {
           observationTime: now,
           isDefaultFallback: false,
           isStale: false,
+          aqiUnavailable: !aqiOk,
           relativeHumidity: humidity,
           apparentTemperatureCelsius: appTempC,
           pm25: pm25Val,
@@ -316,6 +330,7 @@ class TelemetryService {
         observationTime: cachedEntry.observationTime,
         isDefaultFallback: false,
         isStale: true, // Transparently marked stale
+        aqiUnavailable: cachedEntry.aqiUnavailable,
         relativeHumidity: cachedEntry.relativeHumidity,
         apparentTemperatureCelsius: cachedEntry.apparentTemperatureCelsius,
         pm25: cachedEntry.pm25,
@@ -338,6 +353,7 @@ class TelemetryService {
       observationTime: now,
       isDefaultFallback: true,
       isStale: false,
+      aqiUnavailable: true,
     );
 
     return baseline;

@@ -444,9 +444,8 @@
             var ageInput = document.getElementById('ageInput');
             var genderInput = document.getElementById('genderInput');
             var name = nameInput ? nameInput.value.trim() : '';
-            var age = ageInput ? parseInt(ageInput.value, 10) || 30 : 30;
+            var age = ageInput ? parseInt(ageInput.value, 10) || null : null;
             var gender = genderInput ? genderInput.value.trim() : '';
-            if (!gender) gender = 'unspecified';
 
             if (name) sessionStorage.setItem('nutrient_earth_user_name', name);
             if (age) sessionStorage.setItem('nutrient_earth_user_age', age.toString());
