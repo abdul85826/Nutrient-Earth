@@ -3,7 +3,7 @@
   "android_version_code": 4,
   "android_version": "1.0.2+4",
   "web_version": "1.0.2",
-  "git_commit": "PENDING — set to the exact SHA of the commit that builds both artifacts (this file is amended in the release commit itself if needed; builders must verify `git rev-parse HEAD` matches)",
+  "git_commit": "e1c7c1d (chore(release): unified baseline + single-version identity 1.0.2+4); amended by the follow-up manifest commit — builders must verify artifacts were built from a tree identical to this commit except this manifest file",
   "package": "com.nutrientearth.nutrient_earth_client",
   "artifacts": {
     "android_apk": {
