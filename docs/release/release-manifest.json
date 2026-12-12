@@ -1,0 +1,23 @@
+{
+  "release_version": "1.0.2",
+  "android_version_code": 4,
+  "android_version": "1.0.2+4",
+  "web_version": "1.0.2",
+  "git_commit": "PENDING — set to the exact SHA of the commit that builds both artifacts (this file is amended in the release commit itself if needed; builders must verify `git rev-parse HEAD` matches)",
+  "package": "com.nutrientearth.nutrient_earth_client",
+  "artifacts": {
+    "android_apk": {
+      "file": "client/build/app/outputs/flutter-apk/app-release.apk",
+      "size_bytes": 72785117,
+      "sha256": "3e5089bd2acef5a337007e25c8329d9c00122acc0c11003356649ba5a3ad2602",
+      "note": "Built locally from working tree at version 1.0.2+4 before the release commit; CI rebuild from the pushed commit is authoritative."
+    },
+    "web_main_dart_js": {
+      "file": "client/build/web/main.dart.js",
+      "size_bytes": 4576351,
+      "sha256": "c13eb5b2b93249e2e4a9c30b96e25d6abdcc77a52ff841e495160f6faded9863",
+      "note": "Local build reference only; production bundle is produced by GitHub Actions."
+    }
+  },
+  "source_parity_rule": "Android APK and web bundle for a release MUST be built from this manifest's git_commit. Verify with aapt badging (versionName/versionCode) and version.json before promotion."
+}
