@@ -970,6 +970,12 @@ class _IntelligenceWorkspaceSidebarState
                     ref.invalidate(userProjectsProvider(userId));
                   }
                 } else if (action == 'delete') {
+                  final confirmed = await _confirmDestructive(
+                    'Delete project?',
+                    '“${p.name}” will be removed. Chats in it stay in your history without the project label.',
+                    confirmLabel: 'Delete project',
+                  );
+                  if (!confirmed || !mounted) return;
                   await ref.read(workspaceRepositoryProvider).deleteProject(p.id);
                   if (_selectedProjectFilterId == p.id) {
                     setState(() {
@@ -1002,7 +1008,38 @@ class _IntelligenceWorkspaceSidebarState
     );
   }
 
-  Widget _buildSavedItemsList(List<WorkspaceSavedItem> saved, String userId) {
+  /// Confirmation for destructive actions. Cancel preserves everything;
+     /// a confirmed action runs exactly once from the call site.
+     Future<bool> _confirmDestructive(
+       String title,
+       String message, {
+       required String confirmLabel,
+     }) async {
+       final confirmed = await showDialog<bool>(
+         context: context,
+         builder: (ctx) => AlertDialog(
+           title: Text(title),
+           content: Text(message),
+           actions: [
+             TextButton(
+               onPressed: () => Navigator.of(ctx).pop(false),
+               child: const Text('Cancel'),
+             ),
+             FilledButton(
+               style: FilledButton.styleFrom(
+                 backgroundColor: const Color(0xFF9E2A2B),
+                 foregroundColor: Colors.white,
+               ),
+               onPressed: () => Navigator.of(ctx).pop(true),
+               child: Text(confirmLabel),
+             ),
+           ],
+         ),
+       );
+       return confirmed ?? false;
+     }
+
+     Widget _buildSavedItemsList(List<WorkspaceSavedItem> saved, String userId) {
     if (saved.isEmpty) {
       return Center(
         child: Padding(
@@ -1040,6 +1077,12 @@ class _IntelligenceWorkspaceSidebarState
             trailing: IconButton(
               icon: const Icon(Icons.delete_outline, size: 16, color: Colors.grey),
               onPressed: () async {
+                final confirmed = await _confirmDestructive(
+                  'Delete saved item?',
+                  '“${s.title}” will be removed from your saved intelligence.',
+                  confirmLabel: 'Delete',
+                );
+                if (!confirmed || !mounted) return;
                 await ref.read(workspaceRepositoryProvider).deleteSavedItem(s.id);
                 ref.invalidate(userSavedItemsProvider(userId));
               },

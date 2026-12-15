@@ -134,6 +134,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
   bool _isDisposed = false;
   int _loadSequence = 0;
   int _generationSequence = 0;
+  final Set<String> _acceptingPlanMessageIds = {};
   final Set<String> _refinedTitleConversationIds = {};
   final Map<String, List<ChatMessage>> _localMessageStore = {};
   List<BitemporalPersonalFact> _activeBitemporalFacts = const [];
@@ -322,6 +323,10 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
 
   Future<void> loadExistingConversation(String conversationId) async {
     final seq = ++_loadSequence;
+    // Switching conversations must invalidate any in-flight generation,
+    // exactly like Stop/New Conversation: otherwise its late completion
+    // passes the generation guard and persists into this conversation.
+    _generationSequence++;
     state = state.copyWith(
       activeConversationId: conversationId,
       isLoadingHistory: true,
@@ -500,14 +505,14 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     );
   }
 
-  Future<void> sendMessage(
+  Future<bool> sendMessage(
     String rawInput, {
     List<ChatAttachment> attachments = const [],
     ChatMessage? existingUserMessage,
   }) async {
-    if (state.isGenerating) return;
+    if (state.isGenerating) return false;
     final trimmed = rawInput.trim();
-    if (trimmed.isEmpty && attachments.isEmpty) return;
+    if (trimmed.isEmpty && attachments.isEmpty) return false;
 
     final convId = state.activeConversationId;
     final genSeq = ++_generationSequence;
@@ -641,11 +646,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
                   ? null
                   : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
             );
-            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
+            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
             if (!isErr) {
-              await _persistTurn(userMessage, resolvedAssistant);
+              await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
             }
-            return;
+            return true;
           }
 
           // Offline governance test fallback when metadata-only ChatAttachment (null bytes) is supplied
@@ -661,6 +666,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             sourceReference: docAttachment.fileName,
             notes: 'Document Extraction from ${docAttachment.fileName}. Pending user review before clinical ingestion.',
           );
+          if (genSeq != _generationSequence || _isDisposed) return true;
           await _memoryService.saveRecord(draftBiomarker);
 
           final resolvedAssistant = ChatMessage(
@@ -678,9 +684,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             disclaimer: 'Nutrient Earth document extractions are educational aids and do not constitute clinical diagnostic verification.',
           );
 
-          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-          await _persistTurn(userMessage, resolvedAssistant);
-          return;
+          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+          await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+          return true;
         }
 
         // Audio / Video Attachments -> validate binary headers & delegate through SearchEngine
@@ -728,11 +734,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
                 ? null
                 : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
           );
-          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
+          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
           if (!isErr) {
-            await _persistTurn(userMessage, resolvedAssistant);
+            await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
           }
-          return;
+          return true;
         }
 
         // Image Attachment (real pixel bytes -> blur detection & Gemini Vision; synthetic empty-bytes filename test -> USDA lookup)
@@ -759,9 +765,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
                 evidenceBadge: 'Blur Detected • No Fabrication',
                 disclaimer: 'Visual nutrition identification requires clear focus and legible packaging.',
               );
-              _replacePlaceholder(assistantPlaceholderId, blurAssistant);
-              await _persistTurn(userMessage, blurAssistant);
-              return;
+              _replacePlaceholder(assistantPlaceholderId, blurAssistant, genSeq: genSeq);
+              await _persistTurn(userMessage, blurAssistant, genSeq: genSeq);
+              return true;
             }
 
             final imgDescriptor = UniversalInputDescriptor(
@@ -800,11 +806,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               evidenceBadge: isErr ? null : ans.goalMatch.matchLabel,
               disclaimer: isErr ? null : (ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null),
             );
-            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
+            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
             if (!isErr) {
-              await _persistTurn(userMessage, resolvedAssistant);
+              await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
             }
-            return;
+            return true;
           }
 
           String foodQuery = 'eggs';
@@ -846,9 +852,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
               energyBreakdown: breakdown,
               disclaimer: 'Visual identification validated against USDA FoodData Central and Atwater general energy factors.',
             );
-            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-            await _persistTurn(userMessage, resolvedAssistant);
-            return;
+            _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+            await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+            return true;
           }
         }
       }
@@ -884,13 +890,17 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           evidenceBadge: ans.goalMatch.matchLabel,
           disclaimer: ans.uncertaintyDisclaimer.isNotEmpty ? ans.uncertaintyDisclaimer : null,
         );
-        _replacePlaceholder(assistantPlaceholderId, safetyAssistant);
-        await _persistTurn(userMessage, safetyAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, safetyAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, safetyAssistant, genSeq: genSeq);
+        return true;
       }
 
       // 0C. Explicit User Preference / Goal Memory Capture (Only explicit assertions, never questions)
-      await _extractAndPersistExplicitMemory(trimmed);
+      // Guarded by generation ownership: a stopped/superseded generation must
+      // not write memory facts (or attribute them to the current conversation).
+      if (genSeq == _generationSequence && !_isDisposed) {
+        await _extractAndPersistExplicitMemory(trimmed);
+      }
 
       // 1. Doctor Consultation Prep Intent (Strict briefing/appointment preparation trigger)
       final isDoctorBriefingRequest =
@@ -913,9 +923,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           disclaimer: summary.clinicalDisclaimer,
         );
 
-        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-        await _persistTurn(userMessage, resolvedAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+        return true;
       }
 
       // 2. Explicit Goal-Based Action Protocol Checklist Intent (does NOT hijack breakfasts/sleep Q&A)
@@ -939,9 +949,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           disclaimer: 'Nutrient Earth action protocols provide educational habit guidance.',
         );
 
-        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-        await _persistTurn(userMessage, resolvedAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+        return true;
       }
 
       // 2b. Honest Capability Handling for Media / Voice Generation Queries
@@ -975,9 +985,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           evidenceBadge: ans.goalMatch.matchLabel,
           disclaimer: ans.recommendation,
         );
-        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-        await _persistTurn(userMessage, resolvedAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+        return true;
       }
 
       // 3. Nutrition & Food Calculation Intent (only for explicit single-food lookup queries,
@@ -1040,9 +1050,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             disclaimer: 'Calculated deterministically using USDA FoodData Central and Atwater 4-9-4 general factors.',
           );
 
-          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-          await _persistTurn(userMessage, resolvedAssistant);
-          return;
+          _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+          await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+          return true;
         }
       }
 
@@ -1067,7 +1077,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           conversationHistory: boundedHistory,
         );
 
-        if (genSeq != _generationSequence || _isDisposed) return;
+        if (genSeq != _generationSequence || _isDisposed) return true;
 
         if (orchestrated.hasError) {
           final errMsg = orchestrated.errorCategory.userFriendlyMessage.isNotEmpty
@@ -1082,8 +1092,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             isError: true,
             errorMessage: errMsg,
           );
-          _replacePlaceholder(assistantPlaceholderId, errorAssistant);
-          return;
+          _replacePlaceholder(assistantPlaceholderId, errorAssistant, genSeq: genSeq);
+          return true;
         }
 
         final buffer = StringBuffer();
@@ -1121,9 +1131,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           disclaimer: isConversational ? null : (orchestrated.uncertaintyDisclosure.isNotEmpty ? orchestrated.uncertaintyDisclosure : null),
         );
 
-        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-        await _persistTurn(userMessage, resolvedAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+        return true;
       }
 
       // 5. Fallback: General Scientific Research or Conversational Inquiry
@@ -1132,7 +1142,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         userProfile: state.userProfile,
       );
 
-      if (genSeq != _generationSequence || _isDisposed) return;
+      if (genSeq != _generationSequence || _isDisposed) return true;
 
       if (answer.universalAnswer?.responseType == UniversalResponseType.error) {
         final errorAssistant = ChatMessage(
@@ -1144,8 +1154,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           isError: true,
           errorMessage: answer.answerSummary,
         );
-        _replacePlaceholder(assistantPlaceholderId, errorAssistant);
-        return;
+        _replacePlaceholder(assistantPlaceholderId, errorAssistant, genSeq: genSeq);
+        return true;
       }
 
       final isResearch = answer.citations.isNotEmpty;
@@ -1162,10 +1172,10 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         disclaimer: answer.uncertaintyDisclaimer,
       );
 
-      _replacePlaceholder(assistantPlaceholderId, resolvedAssistant);
-      await _persistTurn(userMessage, resolvedAssistant);
+      _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+      await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
     } catch (e) {
-      if (genSeq != _generationSequence || _isDisposed) return;
+      if (genSeq != _generationSequence || _isDisposed) return true;
       final classified = AIProviderException.classify(e);
       final errorAssistant = ChatMessage(
         id: assistantPlaceholderId,
@@ -1176,12 +1186,16 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         isError: true,
         errorMessage: classified.sanitizedMessage,
       );
-      _replacePlaceholder(assistantPlaceholderId, errorAssistant);
+      _replacePlaceholder(assistantPlaceholderId, errorAssistant, genSeq: genSeq);
     } finally {
-      if (!_isDisposed) {
+      // Ownership: only the current generation may clear loading state. A
+      // stale finally (Stop/New Conversation followed by a newer send) must
+      // never clear the newer generation's loading flag.
+      if (!_isDisposed && genSeq == _generationSequence) {
         state = state.copyWith(isGenerating: false);
       }
     }
+    return true;
   }
 
   void stopGeneration() {
@@ -1240,23 +1254,52 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     state = state.copyWith(messages: updatedMessages);
   }
 
-  Future<void> acceptAllActionsToDailyPlan(String messageId) async {
-    final msg = state.messages.firstWhere((m) => m.id == messageId);
-    for (final item in msg.actionItems) {
-      await _taskRepo.createTask(DailyPlanTask(
-        id: item.id,
-        title: item.title,
-        note: item.subtitle,
-        timeString: item.scheduledTime ?? 'Daily',
-        isCompleted: item.isCompleted,
-      ));
+  /// Returns true only when every not-yet-present item was created.
+  /// Returns null when this message is already being added (caller should
+  /// ignore the tap silently); false on any persistence failure.
+  Future<bool?> acceptAllActionsToDailyPlan(String messageId) async {
+    if (_acceptingPlanMessageIds.contains(messageId)) return null;
+    _acceptingPlanMessageIds.add(messageId);
+    try {
+      final msg = state.messages.firstWhere((m) => m.id == messageId);
+      final existing = await _taskRepo.getDailyTasks(userId: _resolvedUserId);
+      // Dedup identity is title + scheduled time: the same habit at a
+      // different time is a distinct task and must not be merged away.
+      String dedupKey(String title, String time) =>
+          '${title.trim().toLowerCase()}|${time.trim().toLowerCase()}';
+      final existingKeys =
+          existing.map((t) => dedupKey(t.title, t.timeString)).toSet();
+      for (final item in msg.actionItems) {
+        final itemTime = item.scheduledTime ?? 'Daily';
+        final itemKey = dedupKey(item.title, itemTime);
+        if (existingKeys.contains(itemKey)) continue;
+        final created = await _taskRepo.createTask(
+          DailyPlanTask(
+            id: item.id,
+            title: item.title,
+            note: item.subtitle,
+            timeString: itemTime,
+            isCompleted: item.isCompleted,
+          ),
+          userId: _resolvedUserId,
+        );
+        if (created == null) return false;
+        existingKeys.add(itemKey);
+      }
+      return true;
+    } catch (_) {
+      return false;
+    } finally {
+      _acceptingPlanMessageIds.remove(messageId);
     }
   }
 
-  void _replacePlaceholder(String placeholderId, ChatMessage resolved) {
-    if (_isDisposed) return;
+  bool _replacePlaceholder(String placeholderId, ChatMessage resolved, {int? genSeq}) {
+    if (_isDisposed) return false;
+    if (genSeq != null && genSeq != _generationSequence) return false;
     final updated = state.messages.map((m) => m.id == placeholderId ? resolved : m).toList();
     state = state.copyWith(messages: updated);
+    return true;
   }
 
   Future<void> _persistUserTurnImmediately({
@@ -1310,9 +1353,12 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     } catch (_) {}
   }
 
-  Future<void> _persistTurn(ChatMessage userMsg, ChatMessage assistantMsg) async {
+  Future<void> _persistTurn(ChatMessage userMsg, ChatMessage assistantMsg, {int? genSeq}) async {
+    if (genSeq != null && genSeq != _generationSequence) return;
     final userId = _resolvedUserId;
-    final convId = state.activeConversationId;
+    // Persist into the conversation the turn belongs to (captured at send
+    // time), never whatever conversation happens to be active on completion.
+    final convId = userMsg.conversationId;
 
     _workspaceRepo.indexMessageForSearch(
       userId: userId,
@@ -1355,6 +1401,11 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             'actionItems': assistantMsg.actionItems.map((a) => a.toJson()).toList(),
         },
       );
+
+      // Re-check ownership after the persistence awaits: if the user stopped,
+      // switched, or started a newer conversation meanwhile, do not apply
+      // current-state title/summary/messages to this turn's conversation.
+      if (genSeq != null && (genSeq != _generationSequence || _isDisposed)) return;
 
       final updatedSummary = ConversationIntelligenceService.buildRollingSummaryIfNeeded(
         state.messages,

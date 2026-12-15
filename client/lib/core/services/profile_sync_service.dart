@@ -127,12 +127,13 @@ class ProfileSyncService {
     final restrictionsAnswered = s.allergens.isNotEmpty ||
         s.strictlyNoRestrictions ||
         s.customAllergen.trim().isNotEmpty;
+    // Steps with explicit skip affordances (measurements, food choices)
+    // count as answered when skipped, matching saveAndComplete semantics;
+    // requiring them here permanently strands skippers as "incomplete".
     return s.healthGoals.isNotEmpty &&
         (s.dailyImpacts.isNotEmpty || s.dailyImpactsSkipped) &&
-        s.resolvedDietaryPreference.isNotEmpty &&
         s.firstName.trim().isNotEmpty &&
         s.age > 0 &&
-        s.heightCm != null &&
         restrictionsAnswered &&
         s.eatingRoutine.isNotEmpty &&
         s.activityLevel.isNotEmpty &&

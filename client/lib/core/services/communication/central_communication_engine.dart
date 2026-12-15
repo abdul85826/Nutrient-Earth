@@ -46,7 +46,8 @@ abstract class CentralCommunicationEngine {
   });
 
   Future<CommunicationPreferencesEntity> getPreferences(String userId);
-  Future<void> updatePreferences(CommunicationPreferencesEntity preferences);
+  /// Returns true only when persistence succeeded (or local-only mode).
+  Future<bool> updatePreferences(CommunicationPreferencesEntity preferences);
   Future<void> recordSuppression(CommunicationSuppressionRecord suppression);
   Future<bool> isSuppressed(String recipientIdentifier);
 
@@ -506,14 +507,19 @@ class DefaultCentralCommunicationEngine implements CentralCommunicationEngine {
   }
 
   @override
-  Future<void> updatePreferences(CommunicationPreferencesEntity preferences) async {
+  Future<bool> updatePreferences(CommunicationPreferencesEntity preferences) async {
     _preferencesCache[preferences.userId] = preferences;
-    if (_supabase != null) {
-      try {
-        await _supabase
-            .from('communication_preferences')
-            .upsert(preferences.toMap(), onConflict: 'user_id');
-      } catch (_) {}
+    if (_supabase == null) return true;
+    try {
+      await _supabase
+          .from('communication_preferences')
+          .upsert(preferences.toMap(), onConflict: 'user_id');
+      return true;
+    } catch (_) {
+      // Never report success for a failed remote write; drop the optimistic
+      // cache entry so later reads refetch instead of trusting unsaved data.
+      _preferencesCache.remove(preferences.userId);
+      return false;
     }
   }
 

@@ -12,10 +12,10 @@ import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../summary/presentation/doctor_summary_modal.dart';
 import '../../domain/chat_message.dart';
 
-class ChatMessageTile extends StatelessWidget {
+class ChatMessageTile extends StatefulWidget {
   final ChatMessage message;
   final ValueChanged<String>? onActionItemToggled;
-  final VoidCallback? onAcceptAllActions;
+  final Future<bool?> Function()? onAcceptAllActions;
   final VoidCallback? onRetry;
 
   const ChatMessageTile({
@@ -27,8 +27,15 @@ class ChatMessageTile extends StatelessWidget {
   });
 
   @override
+  State<ChatMessageTile> createState() => _ChatMessageTileState();
+}
+
+class _ChatMessageTileState extends State<ChatMessageTile> {
+  bool _addingToPlan = false;
+
+  @override
   Widget build(BuildContext context) {
-    if (message.isUser) {
+    if (widget.message.isUser) {
       return _buildUserBubble(context);
     } else {
       return _buildAssistantBlock(context);
@@ -65,11 +72,11 @@ class ChatMessageTile extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  if (message.attachments.isNotEmpty) ...[
+                  if (widget.message.attachments.isNotEmpty) ...[
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children: message.attachments.map((att) {
+                      children: widget.message.attachments.map((att) {
                         return Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                           decoration: BoxDecoration(
@@ -101,7 +108,7 @@ class ChatMessageTile extends StatelessWidget {
                     const SizedBox(height: 6),
                   ],
                   Text(
-                    message.text,
+                    widget.message.text,
                     style: GoogleFonts.manrope(
                       fontSize: 14,
                       color: Colors.white,
@@ -221,7 +228,7 @@ class ChatMessageTile extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 // Top Capability Badge (if not ordinary text)
-                if (message.capabilityType != ChatCapabilityType.ordinaryConversation) ...[
+                if (widget.message.capabilityType != ChatCapabilityType.ordinaryConversation) ...[
                   Row(
                     children: [
                       Container(
@@ -232,7 +239,7 @@ class ChatMessageTile extends StatelessWidget {
                           border: Border.all(color: NETokens.outlineVariant),
                         ),
                         child: Text(
-                          message.capabilityType.displayName.toUpperCase(),
+                          widget.message.capabilityType.displayName.toUpperCase(),
                           style: GoogleFonts.jetBrainsMono(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w700,
@@ -240,7 +247,7 @@ class ChatMessageTile extends StatelessWidget {
                           ),
                         ),
                       ),
-                      if (message.evidenceBadge != null) ...[
+                      if (widget.message.evidenceBadge != null) ...[
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -249,7 +256,7 @@ class ChatMessageTile extends StatelessWidget {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            message.evidenceBadge!,
+                            widget.message.evidenceBadge!,
                             style: GoogleFonts.manrope(
                               fontSize: 9.5,
                               fontWeight: FontWeight.w700,
@@ -264,7 +271,7 @@ class ChatMessageTile extends StatelessWidget {
                 ],
 
                 // Error State Callout
-                if (message.isError) ...[
+                if (widget.message.isError) ...[
                   Container(
                     padding: const EdgeInsets.all(12),
                     decoration: BoxDecoration(
@@ -275,11 +282,11 @@ class ChatMessageTile extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(message.text, style: GoogleFonts.manrope(fontSize: 13, color: NETokens.error)),
-                        if (onRetry != null) ...[
+                        Text(widget.message.text, style: GoogleFonts.manrope(fontSize: 13, color: NETokens.error)),
+                        if (widget.onRetry != null) ...[
                           const SizedBox(height: 8),
                           ElevatedButton.icon(
-                            onPressed: onRetry,
+                            onPressed: widget.onRetry,
                             icon: const Icon(Icons.refresh_rounded, size: 14),
                             label: const Text('Retry Inquiry'),
                             style: ElevatedButton.styleFrom(
@@ -294,10 +301,10 @@ class ChatMessageTile extends StatelessWidget {
                   ),
                 ] else ...[
                   // Streaming indicator or clean inline-markdown body
-                  _buildFormattedAssistantText(message.text),
+                  _buildFormattedAssistantText(widget.message.text),
 
                   // 1. Scientific Citations Block
-                  if (message.citations.isNotEmpty) ...[
+                  if (widget.message.citations.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -314,7 +321,7 @@ class ChatMessageTile extends StatelessWidget {
                               const Icon(Icons.menu_book_rounded, size: 14, color: NETokens.darkEvergreen),
                               const SizedBox(width: 6),
                               Text(
-                                'PEER-REVIEWED EVIDENCE & CITATIONS (${message.citations.length})',
+                                'PEER-REVIEWED EVIDENCE & CITATIONS (${widget.message.citations.length})',
                                 style: GoogleFonts.jetBrainsMono(
                                   fontSize: 10,
                                   fontWeight: FontWeight.w700,
@@ -324,7 +331,7 @@ class ChatMessageTile extends StatelessWidget {
                             ],
                           ),
                           const SizedBox(height: 8),
-                          ...message.citations.map((c) {
+                          ...widget.message.citations.map((c) {
                             return Padding(
                               padding: const EdgeInsets.only(bottom: 6.0),
                               child: Row(
@@ -367,7 +374,7 @@ class ChatMessageTile extends StatelessWidget {
                   ],
 
                   // 2. Goal Action Protocol Block (Interactive Checklists)
-                  if (message.actionItems.isNotEmpty) ...[
+                  if (widget.message.actionItems.isNotEmpty) ...[
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(12),
@@ -397,11 +404,33 @@ class ChatMessageTile extends StatelessWidget {
                                   color: NETokens.darkEvergreen,
                                 ),
                               ),
-                              if (onAcceptAllActions != null)
+                              if (widget.onAcceptAllActions != null)
                                 InkWell(
-                                  onTap: onAcceptAllActions,
+                                  onTap: _addingToPlan
+                                      ? null
+                                      : () async {
+                                          final messenger = ScaffoldMessenger.of(context);
+                                          setState(() => _addingToPlan = true);
+                                          bool? ok;
+                                          try {
+                                            ok = await widget.onAcceptAllActions!();
+                                          } catch (_) {
+                                            ok = false;
+                                          }
+                                          if (!mounted) return;
+                                          setState(() => _addingToPlan = false);
+                                          if (ok == null) return;
+                                          messenger.showSnackBar(
+                                            SnackBar(
+                                              content: Text(ok
+                                                  ? 'Added to Daily Plan'
+                                                  : 'Could not add to Daily Plan. Please retry.'),
+                                              duration: const Duration(seconds: 2),
+                                            ),
+                                          );
+                                        },
                                   child: Text(
-                                    '+ Add to Daily Plan',
+                                    _addingToPlan ? 'Adding…' : '+ Add to Daily Plan',
                                     style: GoogleFonts.manrope(
                                       fontSize: 11,
                                       fontWeight: FontWeight.w700,
@@ -412,9 +441,9 @@ class ChatMessageTile extends StatelessWidget {
                             ],
                           ),
                           const Divider(height: 16),
-                          ...message.actionItems.map((item) {
+                          ...widget.message.actionItems.map((item) {
                             return InkWell(
-                              onTap: onActionItemToggled != null ? () => onActionItemToggled!(item.id) : null,
+                              onTap: widget.onActionItemToggled != null ? () => widget.onActionItemToggled!(item.id) : null,
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 4.0),
                                 child: Row(
@@ -461,7 +490,7 @@ class ChatMessageTile extends StatelessWidget {
                   ],
 
                   // 3. Doctor Consultation Summary Card
-                  if (message.doctorSummary != null) ...[
+                  if (widget.message.doctorSummary != null) ...[
                     const SizedBox(height: 10),
                     Container(
                       padding: const EdgeInsets.all(14),
@@ -494,7 +523,7 @@ class ChatMessageTile extends StatelessWidget {
                           ),
                           const SizedBox(height: 10),
                           ElevatedButton.icon(
-                            onPressed: () => DoctorSummaryModal.show(context, message.doctorSummary!),
+                            onPressed: () => DoctorSummaryModal.show(context, widget.message.doctorSummary!),
                             icon: const Icon(Icons.visibility_rounded, size: 14),
                             label: const Text('Review & Export Dossier'),
                             style: ElevatedButton.styleFrom(
@@ -514,12 +543,22 @@ class ChatMessageTile extends StatelessWidget {
                   Row(
                     children: [
                       InkWell(
-                        onTap: () {
-                          Clipboard.setData(ClipboardData(text: message.text));
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Copied response to clipboard'), duration: Duration(seconds: 1)),
-                          );
-                        },
+                        onTap: widget.message.isStreaming
+                            ? null
+                            : () async {
+                                try {
+                                  await Clipboard.setData(ClipboardData(text: widget.message.text));
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Copied response to clipboard'), duration: Duration(seconds: 1)),
+                                  );
+                                } catch (_) {
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(content: Text('Copy failed. Please try again.'), duration: Duration(seconds: 2)),
+                                  );
+                                }
+                              },
                         child: Row(
                           children: [
                             const Icon(Icons.copy_rounded, size: 12, color: NETokens.textSecondary),
@@ -528,11 +567,11 @@ class ChatMessageTile extends StatelessWidget {
                           ],
                         ),
                       ),
-                      if (message.disclaimer != null) ...[
+                      if (widget.message.disclaimer != null) ...[
                         const SizedBox(width: 12),
                         Expanded(
                           child: Text(
-                            message.disclaimer!,
+                            widget.message.disclaimer!,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.manrope(fontSize: 10, fontStyle: FontStyle.italic, color: NETokens.textSecondary),

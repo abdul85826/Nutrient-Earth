@@ -8,6 +8,7 @@ class ResearchSearchBar extends StatefulWidget {
   final VoidCallback? onCameraTap;
   final VoidCallback? onVoiceTap;
   final bool isLoading;
+  final List<String> suggestions;
 
   const ResearchSearchBar({
     super.key,
@@ -15,6 +16,11 @@ class ResearchSearchBar extends StatefulWidget {
     this.onCameraTap,
     this.onVoiceTap,
     this.isLoading = false,
+    this.suggestions = const [
+      'Is my diet right for my goal?',
+      'Improve my recovery',
+      'How to get food right?',
+    ],
   });
 
   @override
@@ -23,23 +29,29 @@ class ResearchSearchBar extends StatefulWidget {
 
 class _ResearchSearchBarState extends State<ResearchSearchBar> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focusNode = FocusNode();
 
   void _handleSubmitted() {
+    if (widget.isLoading) return;
     final text = _controller.text.trim();
     if (text.isNotEmpty) {
       widget.onSubmit(text);
       _controller.clear();
+      _focusNode.unfocus();
     }
   }
 
   void _setSuggestion(String text) {
+    if (widget.isLoading) return;
     _controller.text = text;
     widget.onSubmit(text);
+    _focusNode.unfocus();
   }
 
   @override
   void dispose() {
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
@@ -99,6 +111,8 @@ class _ResearchSearchBarState extends State<ResearchSearchBar> {
               Expanded(
                 child: TextField(
                   controller: _controller,
+                  focusNode: _focusNode,
+                  onTapOutside: (_) => _focusNode.unfocus(),
                   textInputAction: TextInputAction.search,
                   onSubmitted: (_) => _handleSubmitted(),
                   style: GoogleFonts.manrope(
@@ -161,35 +175,29 @@ class _ResearchSearchBarState extends State<ResearchSearchBar> {
         ),
         const SizedBox(height: 10),
 
-        // Suggested Chips
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            children: [
-              _buildSuggestedChip(
-                'Is my diet right for my goal?',
-                onTap: () => _setSuggestion('Is my diet right for my goal?'),
-              ),
-              const SizedBox(width: 8),
-              _buildSuggestedChip(
-                'Improve my recovery',
-                onTap: () => _setSuggestion('Improve my recovery'),
-              ),
-              const SizedBox(width: 8),
-              _buildSuggestedChip(
-                'How to get food right?',
-                onTap: () => _setSuggestion('How to get food right?'),
-              ),
-            ],
+        // Suggested Chips (profile-personalized when provided by the host)
+        if (widget.suggestions.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < widget.suggestions.length && i < 3; i++) ...[
+                  _buildSuggestedChip(
+                    widget.suggestions[i],
+                    onTap: () => _setSuggestion(widget.suggestions[i]),
+                  ),
+                  if (i < widget.suggestions.length - 1) const SizedBox(width: 8),
+                ],
+              ],
+            ),
           ),
-        ),
       ],
     );
   }
 
   Widget _buildSuggestedChip(String label, {required VoidCallback onTap}) {
     return InkWell(
-      onTap: onTap,
+      onTap: widget.isLoading ? null : onTap,
       borderRadius: BorderRadius.circular(NETokens.radiusFull),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 7.0),

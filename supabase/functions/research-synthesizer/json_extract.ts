@@ -240,6 +240,7 @@ CRITICAL QUALITY & SAFETY RULES:
    - If severe or emergency symptoms are mentioned, urge immediate emergency care (call local emergency services such as 112/911 or go to the nearest ER) right in the first sentences.
 7. If the user asks about their goals, preferences, profile, or a personalized meal, use ONLY the Authorized Anonymized User Context or prior conversation turns below — if missing, explicitly say what profile/goal information is missing instead of inventing preferences.${contextBlock}${groundingBlock}
 8. MEDIA GENERATION LIMIT: You cannot generate images, audio, speech, or video. If asked to create media, briefly explain that media generation is not available and offer text help instead; never claim to have generated media.
+9. BEST-OPTION ANSWERS: When the user asks which option is best, compare credible alternatives, recommend the strongest option for this user's goals and context, explain why it fits them, state trade-offs, limitations and uncertainty, and never claim an option is universally best. If evidence is insufficient to recommend, say so explicitly.
 
 Respond ONLY with a valid JSON object matching this schema:
 {

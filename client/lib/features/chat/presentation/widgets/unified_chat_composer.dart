@@ -4,13 +4,17 @@
 // (Camera/Gallery/PDF/Barcode, Voice/Audio, Link/DOI, Send, and Stop Generation).
 // ==============================================================================
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 
 class UnifiedChatComposer extends StatefulWidget {
-  final ValueChanged<String> onSubmitted;
+  /// Returns true when the submission was accepted (generation started).
+  /// The composer clears its text only on acceptance.
+  final Future<bool> Function(String) onSubmitted;
   final VoidCallback? onCameraTap;
   final VoidCallback? onVoiceTap;
   final VoidCallback? onUrlTap;
@@ -35,6 +39,7 @@ class UnifiedChatComposer extends StatefulWidget {
 
 class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
   late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
   bool _hasText = false;
 
   @override
@@ -56,15 +61,23 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
   void dispose() {
     _controller.removeListener(_updateTextStatus);
     _controller.dispose();
+    _focusNode.dispose();
     super.dispose();
   }
 
-  void _handleSubmit() {
+  Future<void> _handleSubmit() async {
+    // Never submit or clear while a generation is active: the notifier
+    // would reject it and the typed text would be lost.
+    if (widget.isGenerating) return;
     final text = _controller.text.trim();
-    if (text.isNotEmpty) {
-      widget.onSubmitted(text);
-      _controller.clear();
-    }
+    if (text.isEmpty) return;
+    final accepted = await widget.onSubmitted(text);
+    if (!mounted || !accepted) return;
+    // The acceptance future completes when generation ends; if the user has
+    // typed a new draft meanwhile, it must survive (never clear newer text).
+    if (_controller.text.trim() != text) return;
+    _controller.clear();
+    _focusNode.unfocus();
   }
 
   @override
@@ -96,8 +109,8 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
                 label: 'Add media, take photo, or scan document',
                 child: IconButton(
                   icon: const Icon(Icons.add_circle_outline_rounded, color: NETokens.darkEvergreen, size: 24),
-                  tooltip: 'Attach photo, PDF, or barcode',
-                  onPressed: widget.onCameraTap,
+                  tooltip: widget.isGenerating ? 'Stop the current response first' : 'Attach photo, PDF, or barcode',
+                  onPressed: widget.isGenerating ? null : widget.onCameraTap,
                   constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 ),
               ),
@@ -108,8 +121,8 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
                 label: 'Add link or PubMed URL',
                 child: IconButton(
                   icon: const Icon(Icons.link_rounded, color: NETokens.textSecondary, size: 22),
-                  tooltip: 'Verify scientific URL / PubMed ID',
-                  onPressed: widget.onUrlTap,
+                  tooltip: widget.isGenerating ? 'Stop the current response first' : 'Verify scientific URL / PubMed ID',
+                  onPressed: widget.isGenerating ? null : widget.onUrlTap,
                   constraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                 ),
               ),
@@ -130,10 +143,12 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
                     Expanded(
                       child: TextField(
                         controller: _controller,
+                        focusNode: _focusNode,
+                        onTapOutside: (_) => _focusNode.unfocus(),
                         minLines: 1,
                         maxLines: 4,
                         textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _handleSubmit(),
+                        onSubmitted: (_) => unawaited(_handleSubmit()),
                         style: GoogleFonts.manrope(
                           fontSize: 14,
                           fontWeight: FontWeight.w600,
@@ -160,8 +175,8 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
                         label: 'Voice search or audio dictation',
                         child: IconButton(
                           icon: const Icon(Icons.mic_none_rounded, color: NETokens.emerald, size: 22),
-                          tooltip: 'Speak inquiry',
-                          onPressed: widget.onVoiceTap,
+                          tooltip: widget.isGenerating ? 'Stop the current response first' : 'Speak inquiry',
+                          onPressed: widget.isGenerating ? null : widget.onVoiceTap,
                           constraints: const BoxConstraints(minWidth: 36, minHeight: 36),
                         ),
                       ),
@@ -198,7 +213,7 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
                 button: true,
                 label: 'Send message to Nutrient Earth',
                 child: InkWell(
-                  onTap: _hasText ? _handleSubmit : null,
+                  onTap: _hasText ? () => unawaited(_handleSubmit()) : null,
                   borderRadius: BorderRadius.circular(NETokens.radiusFull),
                   child: Container(
                     width: 42,

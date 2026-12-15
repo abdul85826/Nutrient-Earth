@@ -13,6 +13,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/domain/input_gateway/universal_input_descriptor.dart';
 import '../../../../core/services/auth_service.dart';
+import '../../../../core/design_system/components/back_priority.dart';
 import '../domain/chat_message.dart';
 import '../state/chat_stream_notifier.dart';
 import 'widgets/chat_message_tile.dart';
@@ -70,6 +71,7 @@ class _IntelligenceWorkspaceScreenState
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
         if (didPop) return;
+        if (dismissKeyboardIfVisible()) return;
         if (!isDesktop && (_scaffoldKey.currentState?.isDrawerOpen ?? false)) {
           _scaffoldKey.currentState?.closeDrawer();
           return;
@@ -134,11 +136,8 @@ class _IntelligenceWorkspaceScreenState
                           onStopTap: () {
                             ref.read(chatStreamProvider.notifier).stopGeneration();
                           },
-                        onSubmitted: (text) {
-                          ref
-                              .read(chatStreamProvider.notifier)
-                              .sendMessage(text);
-                        },
+                        onSubmitted: (text) =>
+                            ref.read(chatStreamProvider.notifier).sendMessage(text),
                         onCameraTap: () => _handleMultimodalPicker(
                           context,
                           mode: MultimodalIntakeMode.mediaOrDocument,
@@ -312,18 +311,8 @@ class _IntelligenceWorkspaceScreenState
                       .read(chatStreamProvider.notifier)
                       .toggleActionItem(msg.id, actionId);
                 },
-                onAcceptAllActions: () {
-                  ref
-                      .read(chatStreamProvider.notifier)
-                      .acceptAllActionsToDailyPlan(msg.id);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Added action plan items to your Daily Plan.',
-                      ),
-                    ),
-                  );
-                },
+                onAcceptAllActions: () =>
+                    ref.read(chatStreamProvider.notifier).acceptAllActionsToDailyPlan(msg.id),
                 onRetry: () {
                   ref.read(chatStreamProvider.notifier).retryLastMessage();
                 },

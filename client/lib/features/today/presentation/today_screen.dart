@@ -12,6 +12,7 @@ import 'widgets/header_bar.dart';
 import 'widgets/dynamic_greeting_card.dart';
 import 'widgets/telemetry_strip.dart';
 import 'widgets/research_search_bar.dart';
+import '../state/recommended_questions.dart';
 import 'widgets/daily_plan_section.dart';
 import 'widgets/learn_today_section.dart';
 import 'widgets/feedback_banner.dart';
@@ -256,6 +257,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                     ResearchSearchBar(
                       isLoading: state.isResearchLoading,
                       onSubmit: _handleResearchSubmit,
+                      suggestions: recommendedQuestionsForProfile(state.userProfile),
                       onCameraTap: _handleCameraTap,
                       onVoiceTap: _handleVoiceTap,
                     ),

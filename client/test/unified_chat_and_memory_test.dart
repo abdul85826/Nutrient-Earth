@@ -465,7 +465,10 @@ void main() {
                 ChatMessageTile(
                   message: assistantMessage,
                   onActionItemToggled: (_) => toggled = true,
-                  onAcceptAllActions: () => accepted = true,
+                  onAcceptAllActions: () async {
+                    accepted = true;
+                    return true;
+                  },
                 ),
               ],
             ),
@@ -496,7 +499,10 @@ void main() {
         MaterialApp(
           home: Scaffold(
             bottomNavigationBar: UnifiedChatComposer(
-              onSubmitted: (text) => submittedText = text,
+              onSubmitted: (text) async {
+                submittedText = text;
+                return true;
+              },
               onCameraTap: () => cameraTapped = true,
               onVoiceTap: () => voiceTapped = true,
               isGenerating: false,

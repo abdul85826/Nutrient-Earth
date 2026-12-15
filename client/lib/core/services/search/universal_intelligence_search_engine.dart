@@ -373,6 +373,119 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
     return null;
   }
 
+  /// Deterministic answers about Nutrient Earth itself and about the
+  /// user's own stored profile. Returns null for ordinary questions so
+  /// they flow through the normal intent/retrieval/model pipeline.
+  UniversalIntelligenceAnswer? _tryBuildProductInfoAnswer(
+    String rawQuery,
+    UserProfileContext? userProfile,
+  ) {
+    // Quantitative/calculation requests always win over product/profile
+    // routing so deterministic math is never shadowed by a canned answer.
+    if (DeterministicCalculationService.tryParseAndCalculate(rawQuery) != null) {
+      return null;
+    }
+    final q = rawQuery.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    final howTo = RegExp(r"(where (can|do) i|how do i|how can i|connect|change my|update my|edit my)").hasMatch(q);
+    final mentionsApp = q.contains('nutrient earth') ||
+        q.contains('this app') ||
+        q.contains('the app') ||
+        q.contains('your app') ||
+        q.contains('who are you') ||
+        q.contains('what can you do');
+    // Stored-value questions only ("what is my goal?"), never calculation
+    // inputs ("how much protein for my weight") which belong to handlers.
+    final ownData = RegExp(r'what (is|are) my (\w+ )?(goal|goals|diet|allerg|condition|conditions|weight|height|sleep|activity|routine|supplement|profile|measurement)').hasMatch(q) ||
+        RegExp(r'how (tall|old) am i').hasMatch(q) ||
+        q.contains('what do you know about me') ||
+        q.startsWith('do you know my') ||
+        q.startsWith('tell me my');
+
+    String? title;
+    String? body;
+
+    if (howTo &&
+        (q.contains('device') || q.contains('health connect') || q.contains('apple health') || q.contains('wearable') || q.contains('fitbit') || q.contains('garmin'))) {
+      title = 'Connecting your devices';
+      body = 'On the Android or iOS app, open Profile (Control Centre) and use Health Sync to connect Apple Health (iOS) or Health Connect (Android). Nutrient Earth then reads steps, activity, sleep, heart rate and weight from your phone\'s health store. In a desktop or mobile browser those device stores are unavailable — use the mobile app for sync.';
+    } else if (howTo &&
+        RegExp(r'(change|update|edit)').hasMatch(q) &&
+        RegExp(r'\b(goal|goals|profile|preference)').hasMatch(q)) {
+      title = 'Changing your goals';
+      body = 'Open Profile (Control Centre) and edit your goals there. Your next answers and daily plan will use the updated goals.';
+    } else if (howTo &&
+        (q.contains('health data') || q.contains('my data') || q.contains('my profile') || q.contains('my records'))) {
+      title = 'Where your health data lives';
+      body = 'Your profile, confirmed health records and memory are in Profile (Control Centre). Conversations and daily tasks are saved to your account so they follow you across devices. You can export your data or delete your account from Profile.';
+    } else if (howTo && q.contains('recommendation')) {
+      title = 'Where your recommendations are';
+      body = 'Your daily plan and goal-tailored tasks are on the Today screen. Answers here use your profile context (with your personalization consent) to tailor recommendations.';
+    } else if (ownData) {
+      final p = userProfile;
+      title = 'What I have stored for you';
+      if (p == null) {
+        body = 'I don\'t have your profile information available in this conversation yet, so I can\'t state your goals or measurements from memory. Complete onboarding (or open Profile) so your answers are saved — then I\'ll use them here. I won\'t guess values that aren\'t stored.';
+      } else {
+        final parts = <String>[];
+        if (p.primaryGoals.isNotEmpty) parts.add('goals: ${p.primaryGoals.join(', ')}');
+        if (p.dietaryPreference.isNotEmpty && p.dietaryPreference.toLowerCase() != 'unspecified') {
+          parts.add('dietary preference: ${p.dietaryPreference}');
+        }
+        if (p.allergies.isNotEmpty) parts.add('allergies/restrictions: ${p.allergies.join(', ')}');
+        if (p.knownConditions.isNotEmpty) parts.add('conditions you recorded: ${p.knownConditions.join(', ')}');
+        if (p.activityLevel.isNotEmpty) parts.add('activity level: ${p.activityLevel}');
+        if (p.sleepQuality.isNotEmpty) parts.add('sleep quality: ${p.sleepQuality}');
+        if (p.heightCm != null) parts.add('height: ${p.heightCm!.round()} cm');
+        if (p.weightKg != null) parts.add('weight: ${p.weightKg} kg');
+        body = parts.isEmpty
+            ? 'Your profile exists, but no goals, diet, health or measurement answers are stored yet. Add them in Profile (Control Centre) or by reviewing onboarding, and I\'ll use them here — I won\'t invent missing values.'
+            : 'From your saved profile I can see: ${parts.join('; ')}. Anything not listed here isn\'t stored, so I\'ll ask rather than guess.';
+      }
+    } else if ((q.contains('personalization') || q.contains('personalisation')) &&
+        (q.contains('work') || q.contains('how'))) {
+      title = 'How personalization works';
+      body = 'With your ai_personalization consent, Nutrient Earth includes your onboarding answers — goals, diet, allergies, conditions, activity, sleep and measurements — as context when it answers, so guidance fits you instead of a generic person. You can grant or revoke that consent anytime in Profile, and answers never use another user\'s information.';
+    } else if ((q.contains('research') || q.contains('evidence')) &&
+        (q.contains('evaluate') || q.contains('work') || q.contains('grade') || q.contains('assess'))) {
+      title = 'How evidence is evaluated';
+      body = 'Nutrient Earth searches published research indexes (such as Europe PMC and OpenAlex), shows the retrieved studies with their identifiers (PMID/DOI) so you can verify them, and distinguishes established consensus from preliminary or mixed evidence. Studies whose design has not been appraised are labelled as indexed studies — not presented as proven human trials. Where evidence is insufficient or conflicting, the answer should say so.';
+    } else if (mentionsApp &&
+        (q.contains('what is') || q.contains('what can') || q.contains('who are you') || q.contains('features') || q.contains('do'))) {
+      title = 'What Nutrient Earth is';
+      body = 'Nutrient Earth is an evidence-based health and nutrition companion. You can ask questions and get sourced answers, follow a goal-tailored daily plan and articles on Today, analyze photos of meals or labels and documents in chat, and (in the mobile app) sync health data from Apple Health or Health Connect. Personalization uses your onboarding answers only with your consent.';
+    } else {
+      return null;
+    }
+
+    return UniversalIntelligenceAnswer(
+      referenceId: 'PRODUCT-${DateTime.now().millisecondsSinceEpoch}',
+      detectedInputType: UserInputType.text,
+      responseType: UniversalResponseType.conversation,
+      query: rawQuery,
+      heroAnswer: title,
+      recommendation: 'Ask a follow-up, or open Profile to see your saved information.',
+      detailedExplanation: body,
+      goalMatch: const GoalMatchIndicator(
+        status: GoalAlignmentStatus.neutral,
+        matchLabel: 'Nutrient Earth',
+        rationale: 'Verified product information.',
+      ),
+      evidence: const EvidenceProvenanceContainer.empty(),
+      practicalSteps: const [],
+      uncertaintyDisclaimer: '',
+      blocks: [
+        TextBlock(content: body, calloutType: TextCalloutType.insight),
+        const InteractiveSuggestionsBlock(
+          promptChips: [
+            'How does personalization work?',
+            'Where can I see my health data?',
+            'How are scientific studies evaluated?',
+          ],
+        ),
+      ],
+    );
+  }
+
   @override
   Future<UniversalIntelligenceAnswer> executeSearch({
     required UniversalInputDescriptor inputDescriptor,
@@ -402,6 +515,25 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       priorTurnQuery: priorTurn?.userQuery,
       priorReferencedEntity: priorTurn?.referencedEntity,
     );
+
+    // 0A. Product & own-profile questions (deterministic verified product info;
+    // never routed to a generative model, never fabricates stored values)
+    if (inputDescriptor.inputType == UserInputType.text) {
+      final productAnswer =
+          _tryBuildProductInfoAnswer(inputDescriptor.rawPayload, userProfile);
+      if (productAnswer != null) {
+        _appendTurn(
+          sessionId,
+          ConversationTurn(
+            userQuery: inputDescriptor.rawPayload,
+            answer: productAnswer,
+            timestamp: DateTime.now(),
+            referencedEntity: 'Nutrient Earth product information',
+          ),
+        );
+        return productAnswer;
+      }
+    }
 
     // If material ambiguity detected in a fresh query, return structured clarification options
     if (priorTurn == null &&

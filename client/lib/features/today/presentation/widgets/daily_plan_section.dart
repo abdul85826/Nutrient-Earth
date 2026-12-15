@@ -511,7 +511,32 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                   if (widget.onDeleteTask != null)
                     InkWell(
                       key: Key('daily_task_delete_$index'),
-                      onTap: () => widget.onDeleteTask!(index),
+                      onTap: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Delete this task?'),
+                              content: const Text('This daily habit will be removed from your plan.'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: NETokens.error,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if ((confirmed ?? false) && context.mounted) {
+                            widget.onDeleteTask!(index);
+                          }
+                        },
                       child: Text(
                         'Delete',
                         style: GoogleFonts.manrope(
@@ -716,7 +741,32 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                           if (widget.onDeleteTask != null)
                             InkWell(
                               key: Key('daily_task_delete_$index'),
-                              onTap: () => widget.onDeleteTask!(index),
+                              onTap: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (ctx) => AlertDialog(
+                              title: const Text('Delete this task?'),
+                              content: const Text('This daily habit will be removed from your plan.'),
+                              actions: [
+                                TextButton(
+                                  onPressed: () => Navigator.of(ctx).pop(false),
+                                  child: const Text('Cancel'),
+                                ),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    backgroundColor: NETokens.error,
+                                    foregroundColor: Colors.white,
+                                  ),
+                                  onPressed: () => Navigator.of(ctx).pop(true),
+                                  child: const Text('Delete'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if ((confirmed ?? false) && context.mounted) {
+                            widget.onDeleteTask!(index);
+                          }
+                        },
                               child: Text(
                                 'Delete',
                                 style: GoogleFonts.manrope(

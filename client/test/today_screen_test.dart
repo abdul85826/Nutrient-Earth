@@ -299,7 +299,9 @@ void main() {
 
       // Section 3: Research Section
       expect(find.text('Get answers. Know the evidence. Make better choices.'), findsOneWidget);
-      expect(find.text('Is my diet right for my goal?'), findsOneWidget);
+      // No profile context in this scenario: personalized suggestions fall
+      // back to the generic set (see recommended_questions.dart).
+      expect(find.text('How can I start eating healthier?'), findsOneWidget);
 
       // Section 4: Daily Plan honest empty state -> Generate from goals -> Toggle completion
       expect(find.text('Your daily plan'), findsOneWidget);
@@ -320,7 +322,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1 of 3 done'), findsOneWidget);
 
-      // Undo uncheck restores 0 of 3 done
+      // Undo uncheck restores 0 of 3 done (scroll the row back into view:
+      // completing a task re-layouts the section and the row can leave the
+      // 800x600 test viewport, making a bare tap miss)
+      await tester.ensureVisible(firstHabit);
+      await tester.pumpAndSettle();
       await tester.tap(firstHabit);
       await tester.pumpAndSettle();
       expect(find.text('0 of 3 done'), findsOneWidget);
@@ -350,6 +356,12 @@ void main() {
       await tester.ensureVisible(deleteBtn);
       await tester.pumpAndSettle();
       await tester.tap(deleteBtn);
+      await tester.pumpAndSettle();
+
+      // Delete requires confirmation (Phase 1): task survives until confirmed.
+      expect(find.text('Delete this task?'), findsOneWidget);
+      expect(find.text('Evening herbal tea check'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
       await tester.pumpAndSettle();
 
       expect(find.text('0 of 3 done'), findsOneWidget);

@@ -84,6 +84,7 @@ class _CommunicationPreferencesModalState
   }
 
   Future<void> _savePreferences() async {
+    if (_isSaving || _isLoading) return;
     setState(() => _isSaving = true);
     final updated = CommunicationPreferencesEntity(
       userId: widget.userId,
@@ -101,17 +102,32 @@ class _CommunicationPreferencesModalState
       updatedAt: DateTime.now().toUtc(),
     );
 
-    await widget.communicationEngine.updatePreferences(updated);
-    if (mounted) {
-      setState(() => _isSaving = false);
-      Navigator.of(context).pop();
+    bool saved;
+    try {
+      saved = await widget.communicationEngine.updatePreferences(updated);
+    } catch (_) {
+      saved = false;
+    }
+    if (!mounted) return;
+    setState(() => _isSaving = false);
+    if (!saved) {
+      // Selections stay as the user set them; nothing claims success.
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Communication preferences saved.'),
-          backgroundColor: NETokens.botanicalTeal,
+          content: Text('Could not save preferences. Your selections are preserved — please retry.'),
+          backgroundColor: NETokens.error,
         ),
       );
+      return;
     }
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.of(context).pop();
+    messenger.showSnackBar(
+      const SnackBar(
+        content: Text('Communication preferences saved.'),
+        backgroundColor: NETokens.botanicalTeal,
+      ),
+    );
   }
 
   @override
@@ -283,8 +299,9 @@ class _CommunicationPreferencesModalState
                         divisions: 9,
                         activeColor: NETokens.botanicalTeal,
                         inactiveColor: NETokens.paleMint,
-                        onChanged: (v) =>
-                            setState(() => _dailyCap = v.toInt()),
+                        onChanged: _isSaving
+                            ? null
+                            : (v) => setState(() => _dailyCap = v.toInt()),
                       ),
                       Text(
                         'Weekly Limit: $_weeklyCap messages / week',
@@ -301,8 +318,9 @@ class _CommunicationPreferencesModalState
                         divisions: 25,
                         activeColor: NETokens.botanicalTeal,
                         inactiveColor: NETokens.paleMint,
-                        onChanged: (v) =>
-                            setState(() => _weeklyCap = v.toInt()),
+                        onChanged: _isSaving
+                            ? null
+                            : (v) => setState(() => _weeklyCap = v.toInt()),
                       ),
                     ],
                   ),
@@ -320,7 +338,7 @@ class _CommunicationPreferencesModalState
                     borderRadius: BorderRadius.circular(12),
                   ),
                 ),
-                onPressed: _isSaving ? null : _savePreferences,
+                onPressed: (_isLoading || _isSaving) ? null : _savePreferences,
                 child: _isSaving
                     ? const SizedBox(
                         width: 20,
@@ -387,7 +405,7 @@ class _CommunicationPreferencesModalState
       ),
       value: value,
       activeColor: NETokens.botanicalTeal,
-      onChanged: onChanged,
+      onChanged: _isSaving ? null : onChanged,
       ),
     );
   }
@@ -463,9 +481,11 @@ class _CommunicationPreferencesModalState
                 '08:00',
                 '09:00',
               ].map((t) => DropdownMenuItem(value: t, child: Text(t))).toList(),
-              onChanged: (val) {
-                if (val != null) onSelected(val);
-              },
+              onChanged: _isSaving
+                  ? null
+                  : (val) {
+                      if (val != null) onSelected(val);
+                    },
             ),
           ),
         ),

@@ -665,7 +665,10 @@ class TodayNotifier extends StateNotifier<TodayState> {
       UserProfileContext? profile = userProfile;
       if (profile == null) {
         try {
-          profile = await _profileRepository.getCurrentUserProfile();
+          // Bounded: a stalled profile fetch must not trap the loading state.
+          profile = await _profileRepository
+              .getCurrentUserProfile()
+              .timeout(const Duration(seconds: 10));
         } catch (_) {
           profile = null;
         }

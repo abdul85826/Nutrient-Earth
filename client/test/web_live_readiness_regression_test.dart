@@ -518,7 +518,7 @@ void main() {
             body: ChatMessageTile(
               message: msg,
               onActionItemToggled: (_) {},
-              onAcceptAllActions: () {},
+              onAcceptAllActions: () async => true,
             ),
           ),
         ),

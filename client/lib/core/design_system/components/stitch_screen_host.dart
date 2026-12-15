@@ -8,6 +8,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -25,6 +26,7 @@ import '../../services/session_cleanup_service.dart';
 import '../../services/task_repository.dart';
 import '../../services/learn_repository.dart';
 import '../tokens/ne_tokens.dart';
+import 'back_priority.dart';
 import '../../../features/chat/presentation/widgets/intelligence_workspace_sidebar.dart';
 import '../../../features/chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../../../features/today/presentation/widgets/learn_detail_modal.dart';
@@ -310,6 +312,8 @@ class _StitchScreenHostWidgetState
 
   void _navigateBackInFlow() {
     if (!mounted) return;
+    // Back priority: keyboard first, then drawer, then flow navigation.
+    if (dismissKeyboardIfVisible()) return;
     if (widget.screenIndex == 18 && _scaffoldKey.currentState?.isDrawerOpen == true) {
       _scaffoldKey.currentState?.closeDrawer();
       return;
@@ -360,6 +364,9 @@ class _StitchScreenHostWidgetState
     }
     if (context.canPop()) {
       context.pop();
+    } else {
+      // Home/splash root with no deeper state: exit the app.
+      SystemNavigator.pop();
     }
   }
 

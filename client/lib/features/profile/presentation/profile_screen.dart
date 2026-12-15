@@ -12,6 +12,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/config/supabase_config.dart';
 import '../../../core/design_system/tokens/ne_tokens.dart';
+import '../../../core/design_system/components/back_priority.dart';
 import '../../../core/domain/memory/personal_health_memory_models.dart';
 import '../../../core/domain/personal_state/user_consent.dart';
 import '../../../core/domain/personalization/user_profile_context.dart';
@@ -122,6 +123,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   void _navigateBack(BuildContext context) {
+    if (dismissKeyboardIfVisible()) return;
     if (context.canPop()) {
       context.pop();
     } else {

@@ -464,7 +464,35 @@ class HealthSyncCard extends ConsumerWidget {
                   ),
                 if (!syncState.isDisconnected)
                   TextButton.icon(
-                    onPressed: isSyncing ? null : () => notifier.disconnect(),
+                    onPressed: isSyncing
+                        ? null
+                        : () async {
+                            final confirmed = await showDialog<bool>(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Disconnect health sync?'),
+                                content: const Text(
+                                    'Nutrient Earth will stop reading new data from your health store. Data already synced stays in your account.'),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.of(ctx).pop(false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFF991B1B),
+                                      foregroundColor: Colors.white,
+                                    ),
+                                    onPressed: () => Navigator.of(ctx).pop(true),
+                                    child: const Text('Disconnect'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if ((confirmed ?? false) && context.mounted) {
+                              await notifier.disconnect();
+                            }
+                          },
                     style: TextButton.styleFrom(foregroundColor: const Color(0xFF991B1B)),
                     icon: const Icon(Icons.link_off_rounded, size: 15),
                     label: const Text('Disconnect', style: TextStyle(fontSize: 12)),

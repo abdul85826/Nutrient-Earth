@@ -153,7 +153,11 @@ String? appRouterRedirect(
   if (isAuthenticated) {
     final currentUser = effectiveAuth.currentUser;
     final cachedProfile = currentUser != null ? effectiveProfile?.getCachedProfileSync(currentUser.id) : null;
-    final onboardingCompleted = cachedProfile?.onboardingCompleted ?? false;
+    // Effective completion: DB/cache flag OR preserved journey/storage signal.
+    // Trusting the cached flag alone bounces completed users (skipped optional
+    // steps / remote-sync lag) back into onboarding on every go('/today').
+    final onboardingCompleted =
+        (cachedProfile?.onboardingCompleted ?? false) || hasCompletedOnboardingFlow();
 
     // Authenticated user attempting to access /today without completed profile is routed to their first incomplete step.
     // On cold start when synchronous cache is empty and onboarding isn't completed in-memory, route via splash coordinator
