@@ -124,17 +124,22 @@ void main() {
       expect(destination, equals('/today'));
     });
 
-    test('routes incomplete user to first incomplete step', () async {
+    test('routes returning incomplete user into the app (progressive completion)', () async {
+      // Current contract (since Phase-1 reliability rewrite): any existing
+      // profile enters the app; missing essentials are completed via the
+      // Next Action card / progressive checklist, not by trapping the user
+      // in the wizard. resolveFirstIncompleteStep itself is covered by the
+      // dedicated group below.
       mockRepo.profileToReturn = _createTestProfile(
         onboardingCompleted: false,
-        primaryGoals: [], // Missing goals
+        primaryGoals: [], // Missing goals -> Next Action prompts essentials
       );
       final destination = await AuthDestinationResolver.resolveDestination(
         profileRepository: mockRepo,
         userId: 'usr_incomplete_user',
       );
 
-      expect(destination, equals('/onboarding/health-goals'));
+      expect(destination, equals('/today'));
     });
 
     test('honors valid safe returnTo route parameter over default destination', () async {
@@ -226,12 +231,12 @@ void main() {
       expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/daily-impact'));
     });
 
-    test('Screen 07: returns /onboarding/food-choices when dietaryPreference is empty or unspecified', () {
+    test('Screen 07 progressive: empty dietaryPreference no longer resumes onboarding (completed later from Health Record)', () {
       final profileEmpty = _createTestProfile(dietaryPreference: '');
-      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profileEmpty), equals('/onboarding/food-choices'));
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profileEmpty), equals('/onboarding/completion'));
 
       final profileUnspecified = _createTestProfile(dietaryPreference: 'unspecified');
-      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profileUnspecified), equals('/onboarding/food-choices'));
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profileUnspecified), equals('/onboarding/completion'));
     });
 
     test('Screen 09: returns /onboarding/personal-details when displayName is empty or default User', () {
@@ -265,9 +270,9 @@ void main() {
       expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
     });
 
-    test('Screen 13: returns /onboarding/eating-routine when eatingRoutine is empty', () {
+    test('Screen 13 progressive: empty eatingRoutine falls through to completion review', () {
       final profile = _createTestProfile(eatingRoutine: '');
-      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/eating-routine'));
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
     });
 
     test('Screen 14: returns /onboarding/activity when activityLevel is empty', () {
@@ -275,14 +280,14 @@ void main() {
       expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/activity'));
     });
 
-    test('Screen 15: returns /onboarding/sleep when sleepQuality is empty', () {
+    test('Screen 15 progressive: empty sleepQuality falls through to completion review', () {
       final profile = _createTestProfile(sleepQuality: '');
-      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/sleep'));
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
     });
 
-    test('Screen 16: returns /onboarding/knowledge when knowledgeLevel is empty', () {
+    test('Screen 16 progressive: empty knowledgeLevel falls through to completion review', () {
       final profile = _createTestProfile(knowledgeLevel: '');
-      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/knowledge'));
+      expect(AuthDestinationResolver.resolveFirstIncompleteStep(profile), equals('/onboarding/completion'));
     });
 
     test('Screen 17: all steps answered falls back to completion review (no loop to Step 1)', () {

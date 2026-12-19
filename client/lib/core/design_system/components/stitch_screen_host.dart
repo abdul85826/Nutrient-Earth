@@ -18,6 +18,7 @@ import '../../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../../features/onboarding/state/onboarding_journey_state.dart';
 import '../../../features/today/state/today_state.dart';
 import '../../services/auth_destination_resolver.dart';
+import '../../services/onboarding_analytics.dart';
 import '../../services/auth_service.dart';
 import '../../services/profile_repository.dart';
 import '../../domain/personalization/user_profile_context.dart';
@@ -69,7 +70,9 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
       case 3:
         return '/';
       case 4:
-        return '/welcome';
+        // No welcome step anymore: back from goals goes to splash, which
+        // re-resolves to sign-in (returning) or authenticated destination.
+        return '/splash';
       case 5:
         return '/onboarding/health-goals';
       case 6:
@@ -98,6 +101,8 @@ class StitchScreenHostWidget extends ConsumerStatefulWidget {
         return '/onboarding/knowledge-level';
       case 18:
         return '/today';
+      case 19:
+        return '/onboarding/health-goals';
       default:
         return '/';
     }
@@ -329,18 +334,21 @@ class _StitchScreenHostWidgetState
         mode = GoRouterState.of(context).uri.queryParameters['mode'];
       } catch (_) {}
       if (mode == 'signin') {
-        context.go('/welcome');
+        // Back from sign-in: splash re-resolves (authenticated users are
+        // forwarded by the router guard; guests land on the goal step).
+        context.go('/splash');
       } else {
         final journey = ref.read(onboardingJourneyProvider);
         context.go(
           journey.onboardingFinished || journey.healthGoals.isNotEmpty
               ? '/onboarding/completion'
-              : '/welcome',
+              : '/splash',
         );
       }
       return;
     }
-    if (widget.screenIndex >= 2 && widget.screenIndex <= 17) {
+    if ((widget.screenIndex >= 2 && widget.screenIndex <= 17) ||
+        widget.screenIndex == 19) {
       if (widget.screenIndex == 4 &&
           (widget.returnTo == null || widget.returnTo!.isEmpty)) {
         final authService = ref.read(authServiceProvider);
@@ -837,15 +845,6 @@ class _StitchScreenHostWidgetState
       case 'NAVIGATE':
         var route = msg['route'] as String?;
         if (route != null && mounted) {
-          if (widget.screenIndex == 3 && route == '/welcome') {
-            // Screen 03 Back button: if in signup mode or completed onboarding, return to completion screen
-            final isSignin =
-                GoRouterState.of(context).uri.queryParameters['mode'] ==
-                    'signin';
-            if (!isSignin) {
-              route = '/onboarding/completion';
-            }
-          }
           if (widget.screenIndex == 3 && route.startsWith('/auth')) {
             final targetUri = Uri.tryParse(route);
             final targetMode = targetUri?.queryParameters['mode'] ?? 'signup';
@@ -893,11 +892,12 @@ class _StitchScreenHostWidgetState
                   }
                   break;
                 }
-                route = '/welcome';
+                route = '/onboarding/health-goals';
               }
             }
           }
-          if (widget.screenIndex == 1 && route == '/welcome') {
+          if (widget.screenIndex == 1 &&
+              route == '/onboarding/health-goals') {
             final authService = ref.read(authServiceProvider);
             if (authService.isAuthenticated) {
               final user = authService.currentUser;
@@ -1638,7 +1638,43 @@ class _StitchScreenHostWidgetState
             .read(onboardingStorageServiceProvider)
             .saveStagedOnboarding(ref.read(onboardingJourneyProvider));
         await _handlePostSaveNavigation(
-            msg['nextRoute'] as String? ?? '/onboarding/difficulties');
+            msg['nextRoute'] as String? ?? '/onboarding/safety');
+        break;
+
+      case 'SAVE_SAFETY_CONTEXT':
+        // 2-screen onboarding finish: apply optional safety context, then
+        // complete (authenticated) or stage + go to auth (unauthenticated).
+        final safetyConcerns = msg['concerns'];
+        if (safetyConcerns is List) {
+          notifier.setPrioritizedConcerns(
+              safetyConcerns.map((e) => e.toString()).toSet());
+        }
+        notifier.setStrictlyNoRestrictions(
+            msg['strictlyNoRestrictions'] == true);
+        final safetyAllergens = msg['allergens'];
+        if (safetyAllergens is List) {
+          notifier.setAllergens(
+              safetyAllergens.map((e) => e.toString()).toSet());
+        }
+        final safetyCustomAllergen = msg['customAllergen'] as String?;
+        if (safetyCustomAllergen != null) {
+          notifier.setCustomAllergen(safetyCustomAllergen);
+        }
+        final safetyDiet = msg['dietaryPattern'] as String?;
+        if (safetyDiet != null && safetyDiet.isNotEmpty) {
+          notifier.setDietaryPattern(
+            safetyDiet,
+            custom: msg['customDietaryPattern'] as String?,
+          );
+        }
+        OnboardingAnalytics.completed(
+            safetyAnswered: msg['skipped'] != true);
+        // Reuse the canonical completion path (persists profile when
+        // authenticated; stages + routes to auth when not).
+        _handleStitchMessage({
+          'type': 'COMPLETE_ONBOARDING',
+          if (msg['nextRoute'] != null) 'nextRoute': msg['nextRoute'],
+        });
         break;
 
       case 'SAVE_DIFFICULTIES':
@@ -1750,6 +1786,9 @@ class _StitchScreenHostWidgetState
         final rawAvoid = msg['foodsToAvoid'] ?? msg['avoid'];
         if (rawAvoid is List) {
           notifier.setFoodsToAvoid(rawAvoid.map((e) => e.toString()).toSet());
+        }
+        if (msg['skipped'] == true || pattern is! String || pattern.isEmpty) {
+          notifier.skipStep(7);
         }
         await ref
             .read(onboardingStorageServiceProvider)
@@ -1879,6 +1918,8 @@ class _StitchScreenHostWidgetState
         final routine = (msg['routine'] ?? msg['eatingRoutine']) as String?;
         if (routine != null && routine.isNotEmpty) {
           notifier.setEatingRoutine(routine);
+        } else {
+          notifier.skipStep(13);
         }
         await ref
             .read(onboardingStorageServiceProvider)
@@ -1907,6 +1948,8 @@ class _StitchScreenHostWidgetState
         final quality = (msg['quality'] ?? msg['sleepQuality']) as String?;
         if (quality != null && quality.isNotEmpty) {
           notifier.setSleepQuality(quality);
+        } else {
+          notifier.skipStep(15);
         }
         await ref
             .read(onboardingStorageServiceProvider)
@@ -1920,6 +1963,8 @@ class _StitchScreenHostWidgetState
         final level = (msg['level'] ?? msg['knowledgeLevel']) as String?;
         if (level != null && level.isNotEmpty) {
           notifier.setKnowledgeLevel(level);
+        } else {
+          notifier.skipStep(16);
         }
         await ref
             .read(onboardingStorageServiceProvider)

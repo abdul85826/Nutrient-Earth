@@ -15,7 +15,10 @@ import '../core/services/auth_destination_resolver.dart';
 import '../core/services/auth_service.dart';
 import '../core/services/profile_repository.dart';
 import '../features/auth/presentation/auth_callback_screen.dart';
+import '../features/avatar_studio/presentation/avatar_studio_screen.dart';
+import '../features/botanical/presentation/botanical_library_screen.dart';
 import '../features/chat/presentation/intelligence_workspace_screen.dart';
+import '../features/health/presentation/health_screen.dart';
 import '../features/onboarding/data/onboarding_storage_service.dart';
 import '../features/onboarding/state/onboarding_journey_state.dart';
 import '../features/profile/presentation/profile_screen.dart';
@@ -116,6 +119,9 @@ String? appRouterRedirect(
   const protectedRoutes = {
     '/today',
     '/profile',
+    '/health',
+    '/botanical',
+    '/avatar-studio',
     '/workspace',
     '/chat',
     '/processing-view',
@@ -130,7 +136,14 @@ String? appRouterRedirect(
       final returnTo = Uri.encodeComponent(state.uri.toString());
       return '/auth?mode=signup&returnTo=$returnTo';
     }
-    return '/welcome';
+    // No welcome intermediate: fresh visitors go straight to goal pick.
+    return '/onboarding/health-goals';
+  }
+
+  // Legacy /welcome deep links & browser refresh land correctly:
+  // unauthenticated -> goal pick; authenticated -> forwarded by rule 5.
+  if (!isAuthenticated && path == '/welcome') {
+    return '/onboarding/health-goals';
   }
 
   // 4. Authentication Route Rules for Unauthenticated Users:
@@ -144,7 +157,7 @@ String? appRouterRedirect(
     }
     // New registration or default access: requires completed onboarding
     if (!hasCompletedOnboardingFlow()) {
-      return '/welcome';
+      return '/onboarding/health-goals';
     }
     return null;
   }
@@ -199,7 +212,8 @@ String? appRouterRedirect(
 }
 
 /// Fallback for protected-but-routeless paths: land on Today (authenticated)
-/// or Welcome instead of the raw GoRouter error page, then redirect.
+/// or the goal step (unauthenticated) instead of the raw GoRouter error
+/// page, then redirect. No welcome intermediate.
 class _RoutelessPathFallback extends StatelessWidget {
   final bool authenticated;
 
@@ -209,10 +223,10 @@ class _RoutelessPathFallback extends StatelessWidget {
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (context.mounted) {
-        context.go(authenticated ? '/today' : '/welcome');
+        context.go(authenticated ? '/today' : '/onboarding/health-goals');
       }
     });
-    return StitchScreenHostWidget(screenIndex: authenticated ? 18 : 2);
+    return StitchScreenHostWidget(screenIndex: authenticated ? 18 : 4);
   }
 }
 
@@ -252,11 +266,11 @@ GoRouter createAppRouter({
         builder: (context, state) => const StitchScreenHostWidget(screenIndex: 1),
       ),
 
-      // Screen 02: Welcome Screen (Botanical Evidence Edition)
-      GoRoute(
-        path: '/welcome',
-        builder: (context, state) => const StitchScreenHostWidget(screenIndex: 2),
-      ),
+      // Screen 02 (Welcome) removed from the startup journey (2026-12):
+      // /welcome is handled entirely by the redirect guard above so deep
+      // links, refreshes, and back-stack entries resolve to the goal step
+      // (unauthenticated) or the authenticated destination. No route is
+      // registered for it here.
 
       // Screen 03: Authentication Trust Verification
       GoRoute(
@@ -489,6 +503,15 @@ GoRouter createAppRouter({
         ),
       ),
 
+      // Optional safety context (2-screen onboarding step 2, virtual stage 19)
+      GoRoute(
+        path: '/onboarding/safety',
+        builder: (context, state) => StitchScreenHostWidget(
+          screenIndex: 19,
+          returnTo: sanitizeInternalReturnTo(state.uri.queryParameters['returnTo']),
+        ),
+      ),
+
       // Screen 18: Today — Evidence Hub Personalized Daily Plan
       GoRoute(
         path: '/today',
@@ -497,6 +520,18 @@ GoRouter createAppRouter({
       GoRoute(
         path: '/profile',
         builder: (context, state) => const ProfileScreen(),
+      ),
+      GoRoute(
+        path: '/health',
+        builder: (context, state) => const HealthScreen(),
+      ),
+      GoRoute(
+        path: '/botanical',
+        builder: (context, state) => const BotanicalLibraryScreen(),
+      ),
+      GoRoute(
+        path: '/avatar-studio',
+        builder: (context, state) => const AvatarStudioScreen(),
       ),
 
       // Intelligence Workspace & Continuous Dialogue Hub

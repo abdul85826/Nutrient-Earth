@@ -2,10 +2,13 @@
 // Nutrient Earth — Auth Destination Resolver
 // Resolves post-authentication navigation destination based on the user's
 // verified, persisted onboarding status across Web, Android, and iOS.
-// Rules:
-// - New account (no profile or goals empty) -> /onboarding/health-goals (Screen 04)
-// - Incomplete onboarding -> Resume first incomplete onboarding step
-// - Completed account (onboardingCompleted == true) -> /today (Screen 18)
+// Rules (2-screen onboarding, 2026-12):
+// - No profile at all -> /onboarding/health-goals (Screen 04, goal pick)
+// - ANY saved profile (completed OR partially filled) -> /today (Screen 18).
+//   Optional fields complete progressively via NextAction/Profile — they
+//   NEVER bounce a returning user back into the wizard.
+// - resolveFirstIncompleteStep is retained ONLY for opt-in profile
+//   completion resume, not as an entry gate.
 // ==============================================================================
 
 import 'package:flutter/foundation.dart';
@@ -18,6 +21,9 @@ class AuthDestinationResolver {
   static const Set<String> _allowedReturnPrefixes = {
     '/today',
     '/profile',
+    '/health',
+    '/botanical',
+    '/avatar-studio',
     '/workspace',
     '/chat',
     '/onboarding',
@@ -77,22 +83,19 @@ class AuthDestinationResolver {
     try {
       final profile = await profileRepository.getCurrentUserProfile(explicitUserId: userId);
 
-      // New account: No profile record exists yet
+      // New account: No profile record exists yet -> 2-screen onboarding
       if (profile == null) {
         debugPrint('[AuthDestinationResolver] New account detected for user $userId -> /onboarding/health-goals');
         return '/onboarding/health-goals';
       }
 
-      // Completed account: User has finished all onboarding steps
-      if (profile.onboardingCompleted) {
-        debugPrint('[AuthDestinationResolver] Completed account for user $userId -> /today');
-        return '/today';
-      }
-
-      // Incomplete account: Determine first incomplete step
-      final nextStep = resolveFirstIncompleteStep(profile);
-      debugPrint('[AuthDestinationResolver] Incomplete onboarding for user $userId -> $nextStep');
-      return nextStep;
+      // Returning account (completed OR partial): always enter the app.
+      // Optional fields are completed progressively (NextAction/Profile);
+      // gating on empty optional fields is what trapped returning users
+      // in the 14-step wizard.
+      debugPrint(
+          '[AuthDestinationResolver] Returning account for user $userId (completed=${profile.onboardingCompleted}) -> /today');
+      return '/today';
     } catch (e) {
       debugPrint('[AuthDestinationResolver] Error fetching profile: $e -> fallback to /onboarding/health-goals');
       return '/onboarding/health-goals';
@@ -113,9 +116,6 @@ class AuthDestinationResolver {
     if (profile.dailyImpacts.isEmpty) {
       return '/onboarding/daily-impact'; // Screen 06
     }
-    if (profile.dietaryPreference.isEmpty || profile.dietaryPreference == 'unspecified') {
-      return '/onboarding/food-choices'; // Screen 07
-    }
     if (profile.displayName.isEmpty || profile.displayName == 'User') {
       return '/onboarding/personal-details'; // Screen 09
     }
@@ -129,18 +129,12 @@ class AuthDestinationResolver {
         !profile.knownConditions.contains('Allergy: None reported')) {
       return '/onboarding/food-restrictions'; // Screen 12
     }
-    if (profile.eatingRoutine.isEmpty) {
-      return '/onboarding/eating-routine'; // Screen 13
-    }
     if (profile.activityLevel.isEmpty) {
-      return '/onboarding/activity'; // Screen 14
+      return '/onboarding/activity'; // Screen 14 (essential context)
     }
-    if (profile.sleepQuality.isEmpty) {
-      return '/onboarding/sleep'; // Screen 15
-    }
-    if (profile.knowledgeLevel.isEmpty) {
-      return '/onboarding/knowledge'; // Screen 16
-    }
+    // Eating routine, sleep, knowledge depth, and dietary pattern are
+    // progressive-profile fields: empty means "complete later", not
+    // "resume onboarding here".
     // Every step answered but not yet marked complete: resume at the
     // final review so the user confirms instead of looping to Step 1.
     return '/onboarding/completion'; // Screen 17

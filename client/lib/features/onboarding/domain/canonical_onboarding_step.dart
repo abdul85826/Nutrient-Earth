@@ -116,6 +116,18 @@ enum CanonicalOnboardingStep {
     stepTitle: 'Your Plan Is Ready',
     stageTag: 'STAGE 17 • SYNTHESIS & READY',
     route: '/onboarding/completion',
+  ),
+
+  /// 2-screen initial onboarding (2026-12): the single optional safety
+  /// context step shown after goal selection. Stage 19 is a virtual slot
+  /// (no Stitch artboard); rendered natively on all platforms.
+  safetyContext(
+    stepNumber: 2,
+    stageNumber: 19,
+    stepHeader: 'STEP 2 OF 2',
+    stepTitle: 'Safety Context',
+    stageTag: 'OPTIONAL • ADDS SAFETY, NEVER BLOCKS ENTRY',
+    route: '/onboarding/safety',
   );
 
   final int stepNumber;
@@ -136,7 +148,8 @@ enum CanonicalOnboardingStep {
 
   static const int totalSteps = 14;
 
-  double get progressFraction => stepNumber / totalSteps;
+  double get progressFraction =>
+      this == safetyContext ? 1.0 : stepNumber / totalSteps;
 
   static CanonicalOnboardingStep forStage(int stage) {
     return CanonicalOnboardingStep.values.firstWhere(

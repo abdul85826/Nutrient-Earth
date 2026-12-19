@@ -204,7 +204,8 @@ void main() {
         stateWelcome,
         authService: mockAuth,
       );
-      expect(redirectWelcome, isNull);
+      // Welcome removed: legacy path resolves straight to the goal step.
+      expect(redirectWelcome, '/onboarding/health-goals');
     });
 
     test('2. Every onboarding screen can be completed without authentication', () {
@@ -309,7 +310,7 @@ void main() {
       );
 
       // Must be redirected away from authentication
-      expect(redirect, equals('/welcome'));
+      expect(redirect, equals('/onboarding/health-goals'));
     });
 
     test('8. Authentication opens after onboarding completion', () {
@@ -462,7 +463,7 @@ void main() {
         stateToday,
         authService: mockAuth,
       );
-      expect(redirectToday, equals('/welcome'));
+      expect(redirectToday, equals('/onboarding/health-goals'));
 
       final stateExplore = _createState(router, '/explore');
       final redirectExplore = appRouterRedirect(
@@ -470,7 +471,7 @@ void main() {
         stateExplore,
         authService: mockAuth,
       );
-      expect(redirectExplore, equals('/welcome'));
+      expect(redirectExplore, equals('/onboarding/health-goals'));
     });
 
     test('14. Returning authenticated users with completed onboarding reach /today', () {
@@ -524,8 +525,9 @@ void main() {
         profileRepository: mockProfileRepo,
       );
 
-      // Must route to Screen 07 (food-choices) to resume
-      expect(redirectAuth, equals('/onboarding/food-choices'));
+      // Dietary pattern is progressive (completable later from Health
+      // Record); the next *essential* missing step is body measurements.
+      expect(redirectAuth, equals('/onboarding/body-measurements'));
     });
   });
 }

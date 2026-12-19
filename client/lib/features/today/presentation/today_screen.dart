@@ -5,11 +5,15 @@ import 'package:go_router/go_router.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/learn_repository.dart';
+import '../../../../core/services/onboarding_analytics.dart';
 import '../../chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../domain/daily_plan_scheduler.dart';
+import '../domain/next_action_engine.dart';
+import '../state/next_action_provider.dart';
 import '../state/today_state.dart';
 import 'widgets/header_bar.dart';
 import 'widgets/dynamic_greeting_card.dart';
+import 'widgets/next_action_card.dart';
 import 'widgets/telemetry_strip.dart';
 import 'widgets/research_search_bar.dart';
 import '../state/recommended_questions.dart';
@@ -33,10 +37,16 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final ScrollController _scrollController = ScrollController();
 
+  bool _firstHomeFired = false;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    if (!_firstHomeFired) {
+      _firstHomeFired = true;
+      OnboardingAnalytics.firstHomeViewed();
+    }
   }
 
   @override
@@ -194,10 +204,46 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     _handleResearchSubmit('Evidence basis for ${task.title}: ${task.note}');
   }
 
+  void _handleNextActionPrimary(NextAction action) {
+    final notifier = ref.read(todayStateProvider.notifier);
+    switch (action.kind) {
+      case NextActionKind.missedHabit:
+      case NextActionKind.dueHabit:
+      case NextActionKind.upcomingHabit:
+        final index = action.taskIndex;
+        if (index != null) notifier.toggleTask(index);
+        break;
+      case NextActionKind.generatePlan:
+        notifier.generatePlanFromProfile();
+        break;
+      case NextActionKind.completeProfile:
+        context.go('/onboarding/health-goals');
+        break;
+      case NextActionKind.staleHealthSync:
+        context.go('/health');
+        break;
+      case NextActionKind.readEvidence:
+        _handleResearchSubmit(
+          'Analyze evidence and takeaways for my goals: ${action.title}',
+        );
+        break;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(todayStateProvider);
     final notifier = ref.read(todayStateProvider.notifier);
+    final nextAction = ref.watch(nextActionProvider);
+    final tapRoute = ref.watch(nextActionTapRouteProvider);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      ref.read(nextActionProvider.notifier).maybeNotifyCurrent();
+      // Consume a pending notification-tap deep link exactly once.
+      if (tapRoute != null && tapRoute.startsWith('/')) {
+        ref.read(nextActionTapRouteProvider.notifier).state = null;
+        if (tapRoute != '/today') context.go(tapRoute);
+      }
+    });
 
     return Scaffold(
       key: _scaffoldKey,
@@ -222,24 +268,38 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // 1. Header Bar with Menu, Monogram, and Profile
+                    // 1. Header Bar: left navigation only (account lives in
+                    //    the left sidebar; no duplicate right-side profile)
                     HeaderBar(
                       onMenuPressed: _openDrawer,
-                      onProfilePressed: _openProfile,
-                      onLogoPressed: () {
-                        _scrollController.animateTo(
-                          0,
-                          duration: const Duration(milliseconds: 300),
-                          curve: Curves.easeOut,
-                        );
-                      },
                     ),
                     const SizedBox(height: 12),
+                    if (nextAction != null) ...[
+                      NextActionCard(
+                        action: nextAction,
+                        onPrimary: () => _handleNextActionPrimary(nextAction),
+                        onPostpone: () async {
+                          // Just-in-time OS permission (user gesture only);
+                          // denial never breaks the app — the in-app card
+                          // remains the primary surface.
+                          await ref
+                              .read(nextActionProvider.notifier)
+                              .requestNotificationPermission();
+                          await ref
+                              .read(nextActionProvider.notifier)
+                              .postponeCurrent();
+                        },
+                        onDismiss: () => ref
+                            .read(nextActionProvider.notifier)
+                            .dismissCurrent(),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
 
-                    // 2. Dynamic Personalized Greeting Card
+                    // 2. Dynamic Personalized Greeting Card (avatar is
+                    //    display-only; profile access is in the sidebar)
                     DynamicGreetingCard(
                       diurnal: state.diurnal,
-                      onAvatarTap: _openProfile,
                       avatarWidget: state.userProfile?.hasAvatar == true
                           ? const AvatarStateSwitcher(size: 100.0)
                           : null,

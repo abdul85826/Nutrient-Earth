@@ -136,7 +136,7 @@ class SessionCleanupService {
     beforeNavigate?.call();
 
     if (router != null) {
-      router.go('/welcome');
+      router.go('/auth?mode=signin');
     }
   }
 
@@ -285,7 +285,7 @@ class SessionCleanupService {
           const SnackBar(content: Text('Your account and data have been permanently deleted.')),
         );
       }
-      router?.go('/welcome');
+      router?.go('/auth?mode=signin');
     } catch (e) {
       if (context.mounted) {
         Navigator.of(context, rootNavigator: true).pop(); // close spinner

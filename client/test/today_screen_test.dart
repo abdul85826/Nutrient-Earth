@@ -275,11 +275,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      // Header components
+      // Header components: left navigation only — profile/account lives in
+      // the left sidebar (no redundant right-side profile button)
       expect(find.byIcon(Icons.menu_rounded), findsOneWidget);
       expect(find.text('Nutrient Earth'), findsOneWidget);
       expect(find.text('EVIDENCE COMPANION'), findsOneWidget);
-      expect(find.byIcon(Icons.person_outline_rounded), findsOneWidget);
+      expect(find.byIcon(Icons.person_outline_rounded), findsNothing);
 
       // Zero fabricated prototype identity or fake default streak
       expect(find.textContaining('Sarah'), findsNothing);

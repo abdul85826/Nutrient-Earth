@@ -313,7 +313,7 @@ void main() {
       expect(redirect, isNull);
     });
 
-    test('Unauthenticated user navigating to public routes (welcome, splash) is not blocked', () {
+    test('Unauthenticated /welcome resolves to goal step; splash is not blocked', () {
       final router = createAppRouter(authService: mockAuth);
 
       final stateWelcome = _createState(router, '/welcome');
@@ -322,7 +322,7 @@ void main() {
         stateWelcome,
         authService: mockAuth,
       );
-      expect(redirectWelcome, isNull);
+      expect(redirectWelcome, '/onboarding/health-goals');
 
       final stateSplash = _createState(router, '/splash');
       final redirectSplash = appRouterRedirect(
@@ -342,7 +342,7 @@ void main() {
         authService: mockAuth,
         storageService: const MockOnboardingStorageService(isOnboardingCompleted: false),
       );
-      expect(redirectAuth, equals('/welcome'));
+      expect(redirectAuth, equals('/onboarding/health-goals'));
     });
 
     test('Unauthenticated user who completed onboarding navigating to /auth is allowed', () {
@@ -378,7 +378,7 @@ void main() {
         authService: mockAuth,
         storageService: const MockOnboardingStorageService(isOnboardingCompleted: false),
       );
-      expect(redirectToday, equals('/welcome'));
+      expect(redirectToday, equals('/onboarding/health-goals'));
     });
 
     test('Unauthenticated user who completed onboarding navigating to /today is redirected to /auth with returnTo', () {

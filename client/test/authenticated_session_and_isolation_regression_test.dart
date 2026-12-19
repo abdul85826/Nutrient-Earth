@@ -557,7 +557,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(unauthRouter.routeInformationProvider.value.uri.path, equals('/welcome'));
+    expect(unauthRouter.routeInformationProvider.value.uri.path, equals('/onboarding/health-goals'));
 
     // Authenticated access renders IntelligenceWorkspaceScreen without GoRouter 404
     auth.signInMock('usr_explore_ok');

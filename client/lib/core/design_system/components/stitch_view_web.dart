@@ -4,6 +4,7 @@ import 'dart:js_interop';
 import 'dart:ui_web' as ui_web;
 import 'package:flutter/material.dart';
 import 'package:web/web.dart' as web;
+import 'stitch_native_onboarding_screens.dart';
 import 'stitch_view_interface.dart';
 
 StitchViewPlatform getStitchViewPlatform() => _StitchViewWeb();
@@ -34,6 +35,15 @@ class _StitchViewWeb implements StitchViewPlatform {
     required String initialUrl,
     required OnStitchMessageCallback onMessage,
   }) {
+    // Virtual stage 19 (safety context) has no Stitch artboard; render the
+    // native widget on web too (same pattern as native Today).
+    if (screenIndex == 19) {
+      return buildNativeOnboardingScreen(
+        screenIndex: screenIndex,
+        initialUrl: initialUrl,
+        onMessage: onMessage,
+      );
+    }
     return _StitchWebWidget(
       screenIndex: screenIndex,
       initialUrl: initialUrl,

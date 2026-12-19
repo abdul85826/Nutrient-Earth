@@ -220,7 +220,7 @@ void main() {
       );
       expect(
         router.routeInformationProvider.value.uri.path,
-        equals('/welcome'),
+        equals('/onboarding/health-goals'),
       );
     });
 

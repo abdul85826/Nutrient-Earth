@@ -310,7 +310,7 @@ void main() {
         ),
         '/',
       );
-      expect(StitchScreenHostWidget.previousRouteForScreen(4), '/welcome');
+      expect(StitchScreenHostWidget.previousRouteForScreen(4), '/splash');
       expect(StitchScreenHostWidget.previousRouteForScreen(5), '/onboarding/health-goals');
       expect(StitchScreenHostWidget.previousRouteForScreen(8), '/onboarding/food-choices');
       expect(StitchScreenHostWidget.previousRouteForScreen(11), '/onboarding/body-measurements');

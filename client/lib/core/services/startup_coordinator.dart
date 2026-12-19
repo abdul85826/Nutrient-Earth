@@ -1,7 +1,7 @@
 // ==============================================================================
 // Nutrient Earth — Startup Coordinator & State Machine
 // Authoritative coordinator managing the complete application startup lifecycle:
-// Initializing -> RestoringSession -> CheckingOnboarding -> ShowingWelcome /
+// Initializing -> RestoringSession -> CheckingOnboarding ->
 // ShowingOnboarding / ShowingMainApplication / RecoverableError.
 // Enforces single-source routing, offline tolerance, and idempotency.
 // ==============================================================================
@@ -20,7 +20,6 @@ enum StartupState {
   initializing,
   restoringSession,
   checkingOnboarding,
-  showingWelcome,
   showingOnboarding,
   showingMainApplication,
   recoverableError,
@@ -139,11 +138,14 @@ class StartupCoordinator extends StateNotifier<StartupStatus> {
             isReady: true,
           );
         } else {
-          // Fresh installation: show welcome value proposition
-          debugPrint('[StartupCoordinator] Fresh installation -> showing welcome');
+          // Fresh installation: go straight to the goal step (the welcome
+          // screen's "Get started" destination). Returning users reach
+          // sign-in from the auth screen's mode switch; authenticated
+          // users are resolved below. No welcome intermediate.
+          debugPrint('[StartupCoordinator] Fresh installation -> /onboarding/health-goals');
           state = const StartupStatus(
-            state: StartupState.showingWelcome,
-            targetRoute: '/welcome',
+            state: StartupState.showingOnboarding,
+            targetRoute: '/onboarding/health-goals',
             isReady: true,
           );
         }

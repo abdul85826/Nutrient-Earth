@@ -330,7 +330,7 @@ void main() {
         authService: _ExpiredSessionAuthService(),
         storageService: const _MockStorage(),
       );
-      expect(result, equals('/welcome'));
+      expect(result, equals('/onboarding/health-goals'));
     });
 
     test('expired session may still reach sign-in explicitly', () {

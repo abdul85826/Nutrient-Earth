@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../core/services/onboarding_analytics.dart';
 import '../../../features/onboarding/domain/canonical_onboarding_step.dart';
 import '../../../features/onboarding/domain/daily_impact_domain.dart';
 import '../../../features/onboarding/domain/health_concern_domain.dart';
@@ -51,6 +52,8 @@ Widget buildNativeOnboardingScreen({
       return _KnowledgeLevelStep(onMessage: onMessage, returnTo: returnTo);
     case 17:
       return _CompletionStep(onMessage: onMessage, returnTo: returnTo);
+    case 19:
+      return _SafetyContextStep(onMessage: onMessage, returnTo: returnTo);
     default:
       return _HealthGoalsStep(onMessage: onMessage, returnTo: returnTo);
   }
@@ -305,6 +308,204 @@ class _ChoiceTileCard extends StatelessWidget {
 }
 
 // ==============================================================================
+// SAFETY CONTEXT (virtual stage 19): the single optional step of the
+// 2-screen initial onboarding. Conditions + allergies + dietary pattern in
+// one skippable sheet; emits SAVE_SAFETY_CONTEXT with local selections.
+// ==============================================================================
+
+class _SafetyContextStep extends ConsumerStatefulWidget {
+  final OnStitchMessageCallback onMessage;
+  final String? returnTo;
+
+  const _SafetyContextStep({required this.onMessage, this.returnTo});
+
+  @override
+  ConsumerState<_SafetyContextStep> createState() => _SafetyContextStepState();
+}
+
+class _SafetyContextStepState extends ConsumerState<_SafetyContextStep> {
+  final Set<String> _concerns = {};
+  final Set<String> _allergens = {};
+  bool _noRestrictions = false;
+  String _dietaryPattern = '';
+  final TextEditingController _customAllergenCtrl = TextEditingController();
+  final TextEditingController _customDietCtrl = TextEditingController();
+
+  static const List<String> _commonAllergens = [
+    'Peanuts', 'Tree nuts', 'Dairy / Casein', 'Eggs', 'Soy',
+    'Wheat / Gluten', 'Shellfish', 'Fish', 'Sesame',
+  ];
+
+  static const List<(String, String)> _dietaryOptions = [
+    ('none', 'No specific preference'),
+    ('vegetarian', 'Vegetarian'),
+    ('vegan', 'Vegan'),
+    ('eggetarian', 'Eggetarian'),
+    ('pescatarian', 'Pescatarian'),
+    ('other', 'Other'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    OnboardingAnalytics.stepViewed('safety_context');
+    final journey = ref.read(onboardingJourneyProvider);
+    _concerns.addAll(journey.prioritizedConcerns);
+    _allergens.addAll(journey.allergens);
+    _noRestrictions = journey.strictlyNoRestrictions;
+    _dietaryPattern = journey.dietaryPattern;
+    _customAllergenCtrl.text = journey.customAllergen;
+    _customDietCtrl.text = journey.customDietaryPattern;
+  }
+
+  @override
+  void dispose() {
+    _customAllergenCtrl.dispose();
+    _customDietCtrl.dispose();
+    super.dispose();
+  }
+
+  void _emit({required bool skipped}) {
+    if (skipped) OnboardingAnalytics.skipped('safety_context');
+    widget.onMessage({
+      'type': 'SAVE_SAFETY_CONTEXT',
+      'skipped': skipped,
+      'concerns': _noRestrictions ? _concerns.toList() : _concerns.toList(),
+      'strictlyNoRestrictions': _noRestrictions,
+      'allergens': _noRestrictions ? const <String>[] : _allergens.toList(),
+      'customAllergen': _noRestrictions ? '' : _customAllergenCtrl.text.trim(),
+      'dietaryPattern': _dietaryPattern,
+      'customDietaryPattern': _dietaryPattern == 'other'
+          ? _customDietCtrl.text.trim()
+          : '',
+      if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+    });
+  }
+
+  Widget _sectionHeader(String title) => Padding(
+        padding: const EdgeInsets.only(top: 14, bottom: 8),
+        child: Text(
+          title,
+          style: GoogleFonts.manrope(
+            fontSize: 13,
+            fontWeight: FontWeight.w800,
+            color: NETokens.darkEvergreen,
+            letterSpacing: 0.4,
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final pathologyDomains =
+        HealthConcernDomain.allDomains.where((d) => d.isPathology).toList();
+    return _OnboardingStepScaffold(
+      screenIndex: 19,
+      headline: 'Anything we should be careful with?',
+      subtitle:
+          'Optional — helps us keep food and supplement suggestions safe. '
+          'You can add or change this anytime in your profile.',
+      primaryLabel: 'Show my plan',
+      onPrimaryPressed: () => _emit(skipped: false),
+      secondaryLabel: 'Skip',
+      onSecondaryPressed: () => _emit(skipped: true),
+      onMessage: widget.onMessage,
+      child: Column(
+        key: const Key('safety_context_step'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _sectionHeader('Health conditions you manage'),
+          ...pathologyDomains.map(
+            (d) => _ChoiceTileCard(
+              title: d.name,
+              subtitle: d.description,
+              multiSelect: true,
+              selected: _concerns.contains(d.name),
+              onTap: () => setState(() {
+                if (_concerns.contains(d.name)) {
+                  _concerns.remove(d.name);
+                } else {
+                  _concerns.add(d.name);
+                }
+              }),
+            ),
+          ),
+          _sectionHeader('Allergies & intolerances'),
+          _ChoiceTileCard(
+            key: const Key('safety_none_tile'),
+            title: 'None of these',
+            selected: _noRestrictions,
+            onTap: () => setState(() {
+              _noRestrictions = !_noRestrictions;
+              if (_noRestrictions) _allergens.clear();
+            }),
+          ),
+          ..._commonAllergens.map(
+            (a) => _ChoiceTileCard(
+              title: a,
+              multiSelect: true,
+              selected: !_noRestrictions && _allergens.contains(a),
+              onTap: () => setState(() {
+                _noRestrictions = false;
+                if (_allergens.contains(a)) {
+                  _allergens.remove(a);
+                } else {
+                  _allergens.add(a);
+                }
+              }),
+            ),
+          ),
+          const SizedBox(height: 8),
+          TextField(
+            key: const Key('safety_custom_allergen_field'),
+            controller: _customAllergenCtrl,
+            enabled: !_noRestrictions,
+            decoration: InputDecoration(
+              labelText: 'Other allergies (optional)',
+              filled: true,
+              fillColor: Colors.white,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+          ),
+          _sectionHeader('Dietary pattern'),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (value, label) in _dietaryOptions)
+                ChoiceChip(
+                  key: Key('safety_diet_$value'),
+                  label: Text(label),
+                  selected: _dietaryPattern == value,
+                  onSelected: (_) =>
+                      setState(() => _dietaryPattern = value),
+                ),
+            ],
+          ),
+          if (_dietaryPattern == 'other') ...[
+            const SizedBox(height: 10),
+            TextField(
+              key: const Key('safety_custom_diet_field'),
+              controller: _customDietCtrl,
+              decoration: InputDecoration(
+                labelText: 'Describe your dietary pattern',
+                filled: true,
+                fillColor: Colors.white,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+// ==============================================================================
 // SCREEN 04: Health Goals & Conditions Discovery
 // ==============================================================================
 class _HealthGoalsStep extends ConsumerStatefulWidget {
@@ -396,6 +597,7 @@ class _HealthGoalsStepState extends ConsumerState<_HealthGoalsStep> {
     }
     if (customText.isNotEmpty) names.add(customText);
 
+    OnboardingAnalytics.goalSelected(goalCount: names.length);
     widget.onMessage({
       'type': 'SAVE_GOALS',
       'goals': names,
@@ -406,6 +608,23 @@ class _HealthGoalsStepState extends ConsumerState<_HealthGoalsStep> {
       if (customText.isNotEmpty) 'customConcern': customText,
       if (widget.returnTo != null) 'nextRoute': widget.returnTo,
     });
+  }
+
+  /// 2-screen onboarding: skipping the goal seeds a sensible default so
+  /// personalization still works; the safety step remains skippable too.
+  void _skip() {
+    OnboardingAnalytics.skipped('goals');
+    if (_selectedIds.isEmpty && _customCtrl.text.trim().isEmpty) {
+      widget.onMessage({
+        'type': 'SAVE_GOALS',
+        'goals': const ['General Health & Wellness'],
+        'goalIds': const ['general_wellness'],
+        'skipped': true,
+        if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+      });
+      return;
+    }
+    _submit();
   }
 
   @override
@@ -425,6 +644,8 @@ class _HealthGoalsStepState extends ConsumerState<_HealthGoalsStep> {
           'Select all goals or conditions you want Nutrient Earth to tailor around. Start with just one — sharing a relevant condition helps us keep guidance safe, for example around blood sugar.',
       primaryLabel: 'Continue',
       onPrimaryPressed: _submit,
+      secondaryLabel: 'Skip for now',
+      onSecondaryPressed: _skip,
       onMessage: widget.onMessage,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -954,6 +1175,22 @@ class _FoodChoicesStepState extends ConsumerState<_FoodChoicesStep> {
           'type': 'SAVE_FOOD_CHOICES',
           'dietaryPattern': _pattern,
           if (_pattern == 'other') 'customDietaryPattern': _customDietCtrl.text.trim(),
+          'foodIntolerances': _intolerances.toList(),
+          'foodsToAvoid': avoidList,
+          if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+        });
+      },
+      secondaryLabel: 'Skip for now',
+      onSecondaryPressed: () {
+        final avoidList = _avoidCtrl.text
+            .split(',')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        widget.onMessage({
+          'type': 'SAVE_FOOD_CHOICES',
+          'dietaryPattern': '',
+          'skipped': true,
           'foodIntolerances': _intolerances.toList(),
           'foodsToAvoid': avoidList,
           if (widget.returnTo != null) 'nextRoute': widget.returnTo,
@@ -2007,6 +2244,15 @@ class _EatingRoutineStepState extends ConsumerState<_EatingRoutineStep> {
           if (widget.returnTo != null) 'nextRoute': widget.returnTo,
         });
       },
+      secondaryLabel: 'Skip for now',
+      onSecondaryPressed: () {
+        widget.onMessage({
+          'type': 'SAVE_EATING_ROUTINE',
+          'routine': '',
+          'skipped': true,
+          if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+        });
+      },
       onMessage: widget.onMessage,
       child: Column(
         children: [
@@ -2172,6 +2418,15 @@ class _SleepPatternsStepState extends ConsumerState<_SleepPatternsStep> {
           if (widget.returnTo != null) 'nextRoute': widget.returnTo,
         });
       },
+      secondaryLabel: 'Skip for now',
+      onSecondaryPressed: () {
+        widget.onMessage({
+          'type': 'SAVE_SLEEP_QUALITY',
+          'quality': '',
+          'skipped': true,
+          if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+        });
+      },
       onMessage: widget.onMessage,
       child: Column(
         children: [
@@ -2252,6 +2507,15 @@ class _KnowledgeLevelStepState extends ConsumerState<_KnowledgeLevelStep> {
         widget.onMessage({
           'type': 'SAVE_KNOWLEDGE_LEVEL',
           'level': _selected,
+          if (widget.returnTo != null) 'nextRoute': widget.returnTo,
+        });
+      },
+      secondaryLabel: 'Skip for now',
+      onSecondaryPressed: () {
+        widget.onMessage({
+          'type': 'SAVE_KNOWLEDGE_LEVEL',
+          'level': '',
+          'skipped': true,
           if (widget.returnTo != null) 'nextRoute': widget.returnTo,
         });
       },

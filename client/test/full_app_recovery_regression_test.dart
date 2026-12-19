@@ -270,7 +270,7 @@ void main() {
   });
 
   group('2. StartupCoordinator & Auth/Router Integrity', () {
-    test('StartupCoordinator routes fresh visitor to /welcome and handles expired session cleanly', () async {
+    test('StartupCoordinator routes fresh visitor to goal step and handles expired session cleanly', () async {
       final auth = _RegressionAuthService();
       final repo = _MutableProfileRepo();
       const storage = OnboardingStorageService();
@@ -287,8 +287,8 @@ void main() {
         storageService: storage,
       );
       await coordinator.resolveStartupDestination();
-      expect(coordinator.state.state, StartupState.showingWelcome);
-      expect(coordinator.state.targetRoute, '/welcome');
+      expect(coordinator.state.state, StartupState.showingOnboarding);
+      expect(coordinator.state.targetRoute, '/onboarding/health-goals');
     });
 
     test('StartupCoordinator routes returning authenticated completed user directly to /today', () async {
@@ -348,7 +348,7 @@ void main() {
         );
         expect(
           redirect,
-          '/welcome',
+          '/onboarding/health-goals',
           reason: '$protectedPath must block unauthenticated access',
         );
       }

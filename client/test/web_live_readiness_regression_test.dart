@@ -11,6 +11,7 @@
 //    Recommendations -> Chat + Confirmed Health Memory Continuity -> SignOut Cleanup.
 // ==============================================================================
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -219,6 +220,8 @@ void main() {
       expect(find.byKey(const Key('learn_detail_ask_ai_btn')), findsOneWidget);
       expect(find.text('Explore with AI'), findsOneWidget);
 
+      await tester.ensureVisible(find.byKey(const Key('learn_detail_ask_ai_btn')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('learn_detail_ask_ai_btn')));
       await tester.pumpAndSettle();
       expect(aiTapped, isTrue);
@@ -629,7 +632,27 @@ void main() {
       expect(webViewCode, contains('_attachAndLoadIframe'));
       expect(webViewCode, contains('iframe.isConnected'));
 
-      final vercelJson = File('../vercel.json').readAsStringSync();
+      // Resolve repo-root vercel.json anchored to the client project root
+      // (defined as the parent of web/), not the process CWD — under
+      // parallel full-suite runs the CWD can point at another package
+      // containing an unrelated vercel.json. Decode tolerantly: the file
+      // may be UTF-16LE with BOM on Windows checkouts.
+      final clientRoot = File('web/index.html').absolute.parent.parent;
+      final vercelFile = File('${clientRoot.path}/../vercel.json');
+      final vercelBytes = vercelFile.readAsBytesSync();
+      final String vercelJson;
+      if (vercelBytes.length >= 2 &&
+          vercelBytes[0] == 0xFF &&
+          vercelBytes[1] == 0xFE) {
+        vercelJson = String.fromCharCodes(
+          [
+            for (var i = 2; i + 1 < vercelBytes.length; i += 2)
+              vercelBytes[i] | (vercelBytes[i + 1] << 8),
+          ],
+        );
+      } else {
+        vercelJson = utf8.decode(vercelBytes).replaceFirst('\uFEFF', '');
+      }
       expect(vercelJson, contains('/assets/((?!config'));
       expect(vercelJson, isNot(contains('"/assets/(?!')));
 
