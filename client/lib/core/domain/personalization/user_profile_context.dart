@@ -4,10 +4,22 @@
 // Maps directly to public.profiles table schema.
 // ==============================================================================
 
+DateTime? _parseDateOfBirth(dynamic raw) {
+  if (raw == null) return null;
+  if (raw is DateTime) return raw;
+  if (raw is String && raw.trim().isNotEmpty) return DateTime.tryParse(raw.trim());
+  return null;
+}
+
 class UserProfileContext {
   final String userId;
   final String displayName;
   final int age;
+
+  /// Optional date of birth when a source provides it (the profiles schema
+  /// currently stores age directly; DOB is parsed when present so age can be
+  /// derived deterministically instead of trusting a stale stored integer).
+  final DateTime? dateOfBirth;
   final String biologicalSex;
   final List<String> primaryGoals;
   final String activityLevel;
@@ -34,6 +46,7 @@ class UserProfileContext {
     required this.userId,
     required this.displayName,
     this.age = 0,
+    this.dateOfBirth,
     this.biologicalSex = 'unspecified',
     this.primaryGoals = const [],
     this.activityLevel = '',
@@ -62,6 +75,7 @@ class UserProfileContext {
       userId: json['user_id'] as String? ?? json['userId'] as String? ?? '',
       displayName: json['display_name'] as String? ?? json['displayName'] as String? ?? 'User',
       age: (json['age'] as num?)?.toInt() ?? 0,
+      dateOfBirth: _parseDateOfBirth(json['date_of_birth'] ?? json['dateOfBirth']),
       biologicalSex: json['biological_sex'] as String? ?? json['biologicalSex'] as String? ?? 'unspecified',
       primaryGoals: (json['primary_goals'] as List<dynamic>? ?? json['primaryGoals'] as List<dynamic>?)
               ?.map((g) => g.toString())
@@ -105,6 +119,7 @@ class UserProfileContext {
     String? userId,
     String? displayName,
     int? age,
+    DateTime? dateOfBirth,
     String? biologicalSex,
     List<String>? primaryGoals,
     String? activityLevel,
@@ -133,6 +148,7 @@ class UserProfileContext {
       userId: userId ?? this.userId,
       displayName: displayName ?? this.displayName,
       age: age ?? this.age,
+      dateOfBirth: dateOfBirth ?? this.dateOfBirth,
       biologicalSex: biologicalSex ?? this.biologicalSex,
       primaryGoals: primaryGoals ?? this.primaryGoals,
       activityLevel: activityLevel ?? this.activityLevel,
@@ -186,6 +202,26 @@ class UserProfileContext {
 
   /// First declared primary goal, or empty string if none set
   String get primaryGoal => primaryGoals.isNotEmpty ? primaryGoals.first : '';
+
+  /// True when a real (non-placeholder) display name is stored.
+  bool get hasKnownDisplayName {
+    final name = displayName.trim();
+    return name.isNotEmpty && name != 'User';
+  }
+
+  /// Deterministic age on [on]: derived from date of birth when available,
+  /// otherwise the stored age when positive, otherwise null (unknown).
+  int? ageOn(DateTime on) {
+    final dob = dateOfBirth;
+    if (dob != null) {
+      var years = on.year - dob.year;
+      if (on.month < dob.month || (on.month == dob.month && on.day < dob.day)) {
+        years--;
+      }
+      return years < 0 ? null : years;
+    }
+    return age > 0 ? age : null;
+  }
 
   /// Returns a privacy-safe, anonymized context map stripped of direct PII (name, userId)
   /// for server-side evaluation where only physiological parameters are required.

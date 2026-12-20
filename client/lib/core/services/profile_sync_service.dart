@@ -120,25 +120,28 @@ class ProfileSyncService {
   }
 
   /// A staged journey may only be persisted as a completed profile when
-  /// every required step carries an explicit answer (or an explicit skip
-  /// where the step offers one). Difficulties/concerns may legitimately be
-  /// empty (answered "none" / skipped via Continue), so they are not gated.
+  /// every *essential* step carries an explicit answer (or an explicit skip
+  /// where the step offers one): main goal, daily-impact answered/skipped,
+  /// basic profile (name, age), allergies explicitly answered (safety), and
+  /// existing activity context. Dietary pattern, eating routine, sleep, and
+  /// evidence-depth preference are progressive-profile fields (skippable now,
+  /// completable later from Profile/Health) and do not gate completion.
+  /// Difficulties/concerns may legitimately be empty (answered "none" /
+  /// skipped via Continue), so they are not gated.
   static bool _isOnboardingComplete(OnboardingJourneyState s) {
     final restrictionsAnswered = s.allergens.isNotEmpty ||
         s.strictlyNoRestrictions ||
         s.customAllergen.trim().isNotEmpty;
-    // Steps with explicit skip affordances (measurements, food choices)
-    // count as answered when skipped, matching saveAndComplete semantics;
-    // requiring them here permanently strands skippers as "incomplete".
+    // Steps with explicit skip affordances (measurements, food choices,
+    // eating routine, sleep, knowledge depth) count as answered when
+    // skipped, matching saveAndComplete semantics; requiring them here
+    // permanently strands skippers as "incomplete".
     return s.healthGoals.isNotEmpty &&
         (s.dailyImpacts.isNotEmpty || s.dailyImpactsSkipped) &&
         s.firstName.trim().isNotEmpty &&
         s.age > 0 &&
         restrictionsAnswered &&
-        s.eatingRoutine.isNotEmpty &&
-        s.activityLevel.isNotEmpty &&
-        s.sleepQuality.isNotEmpty &&
-        s.knowledgeLevel.isNotEmpty;
+        s.activityLevel.isNotEmpty;
   }
 }
 

@@ -291,7 +291,7 @@ void main() {
       expect(coordinator.state.targetRoute, '/onboarding/health-goals');
     });
 
-    test('StartupCoordinator routes returning authenticated completed user directly to /today', () async {
+    test('StartupCoordinator routes returning authenticated completed user directly to /workspace', () async {
       final auth = _RegressionAuthService()..signInMock('usr_done');
       final repo = _MutableProfileRepo()
         ..remoteProfile = _profileFor(id: 'usr_done', completed: true);
@@ -304,7 +304,7 @@ void main() {
       );
       await coordinator.resolveStartupDestination();
       expect(coordinator.state.state, StartupState.showingMainApplication);
-      expect(coordinator.state.targetRoute, '/today');
+      expect(coordinator.state.targetRoute, '/workspace');
     });
 
     test('StartupCoordinator exposes recoverableError and recovers cleanly on retry', () async {
@@ -325,7 +325,7 @@ void main() {
       repo.remoteProfile = _profileFor(id: 'usr_offline', completed: true);
       await coordinator.resolveStartupDestination();
       expect(coordinator.state.state, StartupState.showingMainApplication);
-      expect(coordinator.state.targetRoute, '/today');
+      expect(coordinator.state.targetRoute, '/workspace');
     });
 
     test('Protected routes (/profile, /workspace, /chat, /today) block unauthenticated access and /today fails closed when profile cache is missing', () {

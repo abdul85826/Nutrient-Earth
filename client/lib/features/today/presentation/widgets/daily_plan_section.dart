@@ -14,6 +14,7 @@ class DailyPlanSection extends StatefulWidget {
   final ValueChanged<int>? onDeleteTask;
   final VoidCallback? onWhyRoutineTap;
   final ValueChanged<DailyPlanTask>? onViewEvidenceTap;
+  final ValueChanged<DailyPlanTask>? onWhyTaskTap;
   final String? goalLabel;
   final bool isLoading;
   final String? errorMessage;
@@ -32,6 +33,7 @@ class DailyPlanSection extends StatefulWidget {
     this.onDeleteTask,
     this.onWhyRoutineTap,
     this.onViewEvidenceTap,
+    this.onWhyTaskTap,
     this.goalLabel,
     this.isLoading = false,
     this.errorMessage,
@@ -467,6 +469,7 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   InkWell(
+                    key: Key('daily_task_evidence_$index'),
                     onTap: () => widget.onViewEvidenceTap?.call(task),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -484,6 +487,19 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                       ],
                     ),
                   ),
+                  if (widget.onWhyTaskTap != null)
+                    InkWell(
+                      key: Key('daily_task_why_$index'),
+                      onTap: () => widget.onWhyTaskTap!(task),
+                      child: Text(
+                        'Why recommended?',
+                        style: GoogleFonts.manrope(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: NETokens.deepGreen,
+                        ),
+                      ),
+                    ),
                   if (widget.onRescheduleTask != null)
                     InkWell(
                       onTap: () => widget.onRescheduleTask!(index),
@@ -702,12 +718,41 @@ class _DailyPlanSectionState extends State<DailyPlanSection> {
                           (isMissed ||
                               widget.onRescheduleTask != null ||
                               widget.onSkipTask != null)) ||
+                      widget.onWhyTaskTap != null ||
+                      widget.onViewEvidenceTap != null ||
                       widget.onDeleteTask != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 5),
                       child: Wrap(
                         spacing: 12,
+                        runSpacing: 4,
                         children: [
+                          if (widget.onWhyTaskTap != null)
+                            InkWell(
+                              key: Key('daily_task_why_$index'),
+                              onTap: () => widget.onWhyTaskTap!(task),
+                              child: Text(
+                                'Why recommended?',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: NETokens.deepGreen,
+                                ),
+                              ),
+                            ),
+                          if (widget.onViewEvidenceTap != null)
+                            InkWell(
+                              key: Key('daily_task_evidence_$index'),
+                              onTap: () => widget.onViewEvidenceTap!(task),
+                              child: Text(
+                                'View evidence',
+                                style: GoogleFonts.manrope(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: NETokens.emerald,
+                                ),
+                              ),
+                            ),
                           if (!task.isCompleted &&
                               !isSkipped &&
                               widget.onRescheduleTask != null)

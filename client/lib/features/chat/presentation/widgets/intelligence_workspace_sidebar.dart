@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/domain/health/health_data_types.dart';
 import '../../../../core/domain/workspace/workspace_models.dart';
 import '../../../../core/services/auth_service.dart';
@@ -148,21 +149,27 @@ class _IntelligenceWorkspaceSidebarState
 
   void _openConversation(String conversationId) {
     ref.read(chatStreamProvider.notifier).loadExistingConversation(conversationId);
-    if (widget.isDrawer && mounted) {
+    if (widget.isDrawer && mounted && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
-    if (widget.navigateToWorkspaceOnSelect && mounted) {
-      context.go('/workspace');
+    final router = GoRouter.maybeOf(context);
+    if (router != null && mounted) {
+      if (router.state.matchedLocation != '/workspace') {
+        router.go('/workspace');
+      }
     }
   }
 
   void _startNewConversation() {
     ref.read(chatStreamProvider.notifier).startNewConversation();
-    if (widget.isDrawer && mounted) {
+    if (widget.isDrawer && mounted && Navigator.of(context).canPop()) {
       Navigator.of(context).pop();
     }
-    if (widget.navigateToWorkspaceOnSelect && mounted) {
-      context.go('/workspace');
+    final router = GoRouter.maybeOf(context);
+    if (router != null && mounted) {
+      if (router.state.matchedLocation != '/workspace') {
+        router.go('/workspace');
+      }
     }
   }
 
@@ -204,34 +211,48 @@ class _IntelligenceWorkspaceSidebarState
         child: Column(
           children: [
             _buildHeader(isCompact),
-            if (!isCompact) ...[
-              _buildPrimaryActions(userId),
-              const SizedBox(height: 8),
-              _buildWorkspaceTabBar(),
-              if (_selectedWorkspaceTab == 0) ...[
-                const SizedBox(height: 8),
-                _buildCategoryFilterRow(),
-              ],
-            ] else ...[
+            if (isCompact) ...[
+              _buildCompactNavigation(),
               _buildCompactActions(),
-            ],
-            const Divider(height: 12, color: Color(0x1400251D)),
-            Expanded(
-              child: _isSearching && !isCompact
-                  ? _buildSearchResultsList()
-                  : isCompact
-                      ? _buildCompactIconList()
-                      : _buildSelectedTabContent(
+              Expanded(child: _buildCompactIconList()),
+            ] else
+              // Single scroll region for navigation + workspace content +
+              // connected section: short screens scroll instead of
+              // overflowing, and the conversation list adaps via
+              // shrink-wrapped paginated lists inside it.
+              Expanded(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      _buildAppNavigation(),
+                      _buildPrimaryActions(userId),
+                      const SizedBox(height: 8),
+                      _buildWorkspaceTabBar(),
+                      if (_selectedWorkspaceTab == 0) ...[
+                        const SizedBox(height: 8),
+                        _buildCategoryFilterRow(),
+                      ],
+                      const Divider(height: 12, color: Color(0x1400251D)),
+                      if (_isSearching)
+                        _buildSearchResultsList(shrinkWrap: true)
+                      else
+                        _buildSelectedTabContent(
                           convsAsync,
                           projectsAsync,
                           savedAsync,
                           activeConversationId,
                           userId,
                           filter,
+                          shrinkWrap: true,
                         ),
-            ),
-            const Divider(height: 12, color: Color(0x1400251D)),
-            if (!isCompact) _buildConnectedIntelligenceSection(),
+                      const Divider(height: 12, color: Color(0x1400251D)),
+                      _buildConnectedIntelligenceSection(),
+                    ],
+                  ),
+                ),
+              ),
             _buildAccountFooter(user?.email, isCompact),
           ],
         ),
@@ -310,12 +331,112 @@ class _IntelligenceWorkspaceSidebarState
     );
   }
 
+  void _goToAppRoute(String route) {
+    if (widget.isDrawer && mounted) {
+      Navigator.of(context).pop();
+    }
+    context.go(route);
+  }
+
+  Widget _buildAppNavigation() {
+    // Null-safe for router-less embedding (tests/previews): no selection.
+    final location =
+        GoRouter.maybeOf(context)?.state.matchedLocation ?? '';
+    final workspaceSelected = location == '/workspace' ||
+        location == '/chat' ||
+        location == '/explore';
+    // Single horizontally-scrollable row (48dp targets) so the drawer
+    // column never overflows on short screens: destinations stay one tap
+    // away without pushing the conversation list off-screen.
+    Widget navItem(IconData icon, String label, String route, bool selected) {
+      return Semantics(
+        button: true,
+        selected: selected,
+        label: label,
+        child: InkWell(
+          key: Key('sidebar_nav_$route'),
+          onTap: () => _goToAppRoute(route),
+          borderRadius: BorderRadius.circular(10),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            decoration: BoxDecoration(
+              color: selected ? const Color(0xFFEAF0EC) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  icon,
+                  size: 19,
+                  color: selected
+                      ? const Color(0xFF00251D)
+                      : const Color(0xFF38675A),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                    color: const Color(0xFF00251D),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            navItem(Icons.wb_sunny_outlined, 'Today', '/today',
+                location == '/today'),
+            navItem(Icons.monitor_heart_outlined, 'Health', '/health',
+                location == '/health'),
+            navItem(Icons.spa_outlined, 'Botanical Library', '/botanical',
+                location == '/botanical'),
+            navItem(Icons.auto_awesome_outlined, 'Intelligence',
+                '/workspace', workspaceSelected),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactNavigation() {
+    IconButton navButton(IconData icon, String label, String route) {
+      return IconButton(
+        key: Key('sidebar_nav_compact_$route'),
+        icon: Icon(icon, size: 21, color: const Color(0xFF00251D)),
+        tooltip: label,
+        onPressed: () => _goToAppRoute(route),
+      );
+    }
+
+    return Column(
+      children: [
+        navButton(Icons.wb_sunny_outlined, 'Today', '/today'),
+        navButton(Icons.monitor_heart_outlined, 'Health', '/health'),
+        navButton(Icons.spa_outlined, 'Botanical Library', '/botanical'),
+        navButton(Icons.auto_awesome_outlined, 'Intelligence', '/workspace'),
+      ],
+    );
+  }
+
   Widget _buildPrimaryActions(String userId) {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 14),
       child: Column(
         children: [
           ElevatedButton.icon(
+            key: const Key('sidebar_new_conversation_btn'),
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFF00251D),
               foregroundColor: Colors.white,
@@ -522,55 +643,81 @@ class _IntelligenceWorkspaceSidebarState
     AsyncValue<List<WorkspaceSavedItem>> savedAsync,
     String activeId,
     String userId,
-    DrawerConversationFilter filter,
-  ) {
+    DrawerConversationFilter filter, {
+    bool shrinkWrap = false,
+  }) {
     switch (_selectedWorkspaceTab) {
       case 0:
         return convsAsync.when(
-          data: (items) => _buildConversationsList(items, activeId, userId),
-          loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'Unable to load conversations.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF00251D)),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    onPressed: () => ref.invalidate(filteredConversationsProvider(filter)),
-                    icon: const Icon(Icons.refresh, size: 15),
-                    label: const Text('Retry'),
-                  ),
-                ],
+          data: (items) => _buildConversationsList(
+            items,
+            activeId,
+            userId,
+            shrinkWrap: shrinkWrap,
+          ),
+          loading: () => _tabPlaceholder(
+            shrinkWrap,
+            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          ),
+          error: (e, _) => _tabPlaceholder(
+            shrinkWrap,
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Text(
+                      'Unable to load conversations.',
+                      style: TextStyle(fontSize: 12, color: Color(0xFF00251D)),
+                    ),
+                    const SizedBox(height: 8),
+                    TextButton.icon(
+                      onPressed: () => ref.invalidate(filteredConversationsProvider(filter)),
+                      icon: const Icon(Icons.refresh, size: 15),
+                      label: const Text('Retry'),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),
         );
       case 1:
         return projectsAsync.when(
-          data: (projects) => _buildProjectsList(projects, userId),
-          loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(
-            child: TextButton.icon(
-              onPressed: () => ref.invalidate(userProjectsProvider(userId)),
-              icon: const Icon(Icons.refresh, size: 15),
-              label: const Text('Retry projects'),
+          data: (projects) =>
+              _buildProjectsList(projects, userId, shrinkWrap: shrinkWrap),
+          loading: () => _tabPlaceholder(
+            shrinkWrap,
+            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          ),
+          error: (e, _) => _tabPlaceholder(
+            shrinkWrap,
+            Center(
+              child: TextButton.icon(
+                onPressed: () => ref.invalidate(userProjectsProvider(userId)),
+                icon: const Icon(Icons.refresh, size: 15),
+                label: const Text('Retry projects'),
+              ),
             ),
           ),
         );
       case 2:
         return savedAsync.when(
-          data: (saved) => _buildSavedItemsList(saved, userId),
-          loading: () => const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          error: (e, _) => Center(
-            child: TextButton.icon(
-              onPressed: () => ref.invalidate(userSavedItemsProvider(userId)),
-              icon: const Icon(Icons.refresh, size: 15),
-              label: const Text('Retry saved items'),
+          data: (saved) =>
+              _buildSavedItemsList(saved, userId, shrinkWrap: shrinkWrap),
+          loading: () => _tabPlaceholder(
+            shrinkWrap,
+            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+          ),
+          error: (e, _) => _tabPlaceholder(
+            shrinkWrap,
+            Center(
+              child: TextButton.icon(
+                onPressed: () => ref.invalidate(userSavedItemsProvider(userId)),
+                icon: const Icon(Icons.refresh, size: 15),
+                label: const Text('Retry saved items'),
+              ),
             ),
           ),
         );
@@ -579,16 +726,25 @@ class _IntelligenceWorkspaceSidebarState
     }
   }
 
+  Widget _tabPlaceholder(bool shrinkWrap, Widget child) {
+    // Centers need bounded height inside the outer scroll region.
+    return shrinkWrap ? SizedBox(height: 160, child: child) : child;
+  }
+
   Widget _buildConversationsList(
     List<WorkspaceConversation> items,
     String activeId,
-    String userId,
-  ) {
+    String userId, {
+    bool shrinkWrap = false,
+  }) {
     final pinned = items.where((c) => c.isPinned).toList();
     final recents = items.where((c) => !c.isPinned).toList();
     final canLoadMore = items.length >= _conversationLimit;
 
     return ListView(
+      shrinkWrap: shrinkWrap,
+      physics:
+          shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
         if (_selectedProjectFilterId != null)
@@ -873,8 +1029,15 @@ class _IntelligenceWorkspaceSidebarState
     );
   }
 
-  Widget _buildProjectsList(List<WorkspaceProject> projects, String userId) {
+  Widget _buildProjectsList(
+    List<WorkspaceProject> projects,
+    String userId, {
+    bool shrinkWrap = false,
+  }) {
     return ListView(
+      shrinkWrap: shrinkWrap,
+      physics:
+          shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
         Padding(
@@ -1039,7 +1202,11 @@ class _IntelligenceWorkspaceSidebarState
        return confirmed ?? false;
      }
 
-     Widget _buildSavedItemsList(List<WorkspaceSavedItem> saved, String userId) {
+     Widget _buildSavedItemsList(
+    List<WorkspaceSavedItem> saved,
+    String userId, {
+    bool shrinkWrap = false,
+  }) {
     if (saved.isEmpty) {
       return Center(
         child: Padding(
@@ -1057,6 +1224,9 @@ class _IntelligenceWorkspaceSidebarState
     }
 
     return ListView(
+      shrinkWrap: shrinkWrap,
+      physics:
+          shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       children: [
         _buildSectionHeader('SAVED INTELLIGENCE'),
@@ -1095,7 +1265,7 @@ class _IntelligenceWorkspaceSidebarState
     );
   }
 
-  Widget _buildSearchResultsList() {
+  Widget _buildSearchResultsList({bool shrinkWrap = false}) {
     if (_isSearchLoading) {
       return const Center(
         child: Column(
@@ -1155,6 +1325,9 @@ class _IntelligenceWorkspaceSidebarState
     final canLoadMore = _searchResults.length >= _searchLimit;
 
     return ListView.builder(
+      shrinkWrap: shrinkWrap,
+      physics:
+          shrinkWrap ? const NeverScrollableScrollPhysics() : null,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       itemCount: _searchResults.length + (canLoadMore ? 1 : 0),
       itemBuilder: (context, index) {
@@ -1479,7 +1652,7 @@ class _IntelligenceWorkspaceSidebarState
               children: [
                 IconButton(
                   icon: const Icon(Icons.person_outline, size: 22, color: Color(0xFF00251D)),
-                  tooltip: 'Account & Settings',
+                  tooltip: 'Profile',
                   onPressed: handleProfileTap,
                 ),
                 IconButton(
@@ -1543,7 +1716,7 @@ class _IntelligenceWorkspaceSidebarState
                             ],
                           ),
                         ),
-                        const Icon(Icons.settings_outlined, size: 16, color: Color(0xFF38675A)),
+                        const Icon(Icons.chevron_right_rounded, size: 18, color: Color(0xFF38675A)),
                       ],
                     ),
                   ),
@@ -1753,11 +1926,12 @@ class _IntelligenceWorkspaceSidebarState
       ref.invalidate(userSavedItemsProvider(userId));
     } else if (action == 'explore') {
       ref.read(chatStreamProvider.notifier).startNewConversation();
-      if (widget.isDrawer && mounted) {
+      if (widget.isDrawer && mounted && Navigator.of(context).canPop()) {
         Navigator.of(context).pop();
       }
-      if (widget.navigateToWorkspaceOnSelect && mounted) {
-        context.go('/workspace');
+      final router = GoRouter.maybeOf(context);
+      if (router != null && mounted && router.state.matchedLocation != '/workspace') {
+        router.go('/workspace');
       }
       unawaited(
         ref.read(chatStreamProvider.notifier).sendMessage(
@@ -1845,8 +2019,9 @@ class _TextInputDialogState extends State<_TextInputDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title, style: const TextStyle(fontFamily: 'serif')),
+    return KeyboardFirstPopScope(
+      child: AlertDialog(
+        title: Text(widget.title, style: const TextStyle(fontFamily: 'serif')),
       content: TextField(
         controller: _controller,
         autofocus: true,
@@ -1866,7 +2041,8 @@ class _TextInputDialogState extends State<_TextInputDialog> {
           onPressed: () => Navigator.of(context).pop(_controller.text.trim()),
           child: Text(widget.submitLabel),
         ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -13,8 +13,8 @@ import 'package:nutrient_earth_client/core/domain/personalization/user_profile_c
 import 'package:nutrient_earth_client/core/services/auth_service.dart';
 import 'package:nutrient_earth_client/core/services/profile_repository.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
+import 'package:nutrient_earth_client/features/chat/presentation/widgets/unified_chat_composer.dart';
 import 'package:nutrient_earth_client/features/onboarding/data/onboarding_storage_service.dart';
-import 'package:nutrient_earth_client/features/today/presentation/widgets/research_search_bar.dart';
 import 'package:nutrient_earth_client/features/today/state/recommended_questions.dart';
 import 'package:nutrient_earth_client/routing/app_router.dart';
 
@@ -291,44 +291,47 @@ void main() {
     });
   });
 
-  group('Search bar loading guards', () {
-    testWidgets('submit and chips are inert while loading', (tester) async {
+  group('Unified composer loading guards', () {
+    testWidgets('submit is blocked while generating and stop icon replaces arrow', (tester) async {
       var submits = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ResearchSearchBar(
-              isLoading: true,
-              onSubmit: (_) => submits++,
-              suggestions: const ['Suggested question one'],
+            bottomNavigationBar: UnifiedChatComposer(
+              isGenerating: true,
+              onSubmitted: (_) async {
+                submits++;
+                return true;
+              },
             ),
           ),
         ),
       );
       await tester.enterText(find.byType(TextField), 'hello?');
-      // While loading the submit affordance is a spinner, not the arrow.
       expect(find.byIcon(Icons.arrow_upward_rounded), findsNothing);
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
-      await tester.testTextInput.receiveAction(TextInputAction.search);
-      await tester.tap(find.text('Suggested question one'));
+      expect(find.byIcon(Icons.stop_rounded), findsOneWidget);
+      await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump();
       expect(submits, 0);
     });
 
-    testWidgets('submit works when not loading', (tester) async {
+    testWidgets('submit works when not generating', (tester) async {
       var submits = 0;
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ResearchSearchBar(
-              isLoading: false,
-              onSubmit: (_) => submits++,
-              suggestions: const ['Suggested question one'],
+            bottomNavigationBar: UnifiedChatComposer(
+              isGenerating: false,
+              onSubmitted: (_) async {
+                submits++;
+                return true;
+              },
             ),
           ),
         ),
       );
       await tester.enterText(find.byType(TextField), 'hello?');
+      await tester.pump();
       await tester.tap(find.byIcon(Icons.arrow_upward_rounded));
       await tester.pump();
       expect(submits, 1);

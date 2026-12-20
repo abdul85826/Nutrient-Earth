@@ -2,15 +2,13 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:nutrient_earth_client/core/domain/answer_contract/universal_intelligence_answer.dart';
-import 'package:nutrient_earth_client/core/domain/input_gateway/universal_input_descriptor.dart';
-import 'package:nutrient_earth_client/core/domain/personalization/goal_alignment_evaluator.dart';
 import 'package:nutrient_earth_client/core/domain/personal_state/personal_observation.dart';
 import 'package:nutrient_earth_client/core/domain/personal_state/user_consent.dart';
 import 'package:nutrient_earth_client/core/services/auth_service.dart';
 import 'package:nutrient_earth_client/core/services/personal_state/personal_data_foundation_service.dart';
 import 'package:nutrient_earth_client/core/services/research_pipeline_service.dart';
-import 'package:nutrient_earth_client/features/today/presentation/widgets/research_result_modal.dart';
+import 'package:nutrient_earth_client/features/chat/domain/chat_message.dart';
+import 'package:nutrient_earth_client/features/chat/presentation/widgets/chat_message_tile.dart';
 import 'package:nutrient_earth_client/routing/app_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -215,48 +213,26 @@ void main() {
       );
     });
 
-    testWidgets('ResearchResultModal hides developer diagnostics in release mode (showDiagnostics: false)', (tester) async {
-      final answer = ResearchAnswer.fromUniversalAnswer(
-        UniversalIntelligenceAnswer(
-          referenceId: 'REL-GUARD-1',
-          detectedInputType: UserInputType.text,
-          responseType: UniversalResponseType.researchSynthesis,
-          query: 'Fiber and blood sugar',
-          heroAnswer: 'Dietary soluble fiber blunts postprandial glucose.',
-          recommendation: 'Include legumes and non-starchy vegetables.',
-          detailedExplanation: '',
-          goalMatch: GoalMatchIndicator(
-            status: GoalAlignmentStatus.aligned,
-            matchLabel: 'Aligned',
-            rationale: 'Supports glycemic stability.',
-          ),
-          evidence: const EvidenceProvenanceContainer.empty(),
-          practicalSteps: const [],
-          uncertaintyDisclaimer: 'Educational summary.',
-          blocks: const [
-            TextBlock(content: 'Dietary soluble fiber blunts postprandial glucose.'),
-          ],
-        ),
+    testWidgets('ChatMessageTile never exposes developer diagnostics UI or request traces in release output', (tester) async {
+      final assistantMsg = ChatMessage(
+        id: 'rel-guard-1',
+        conversationId: 'conv-rel-1',
+        role: ChatRole.assistant,
+        text: 'Dietary soluble fiber blunts postprandial glucose.',
+        timestamp: DateTime.utc(2026, 12, 3),
+        capabilityType: ChatCapabilityType.scientificResearch,
+        disclaimer: 'Educational summary.',
       );
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: Builder(
-              builder: (ctx) => ElevatedButton(
-                onPressed: () => ResearchResultModal.show(
-                  ctx,
-                  answer,
-                  showDiagnostics: false,
-                ),
-                child: const Text('Open'),
-              ),
+            body: SingleChildScrollView(
+              child: ChatMessageTile(message: assistantMsg),
             ),
           ),
         ),
       );
-
-      await tester.tap(find.text('Open'));
       await tester.pumpAndSettle();
 
       expect(find.byTooltip('Request diagnostics'), findsNothing);

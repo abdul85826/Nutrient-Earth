@@ -73,21 +73,21 @@ void main() {
       expect(dest, '/onboarding/health-goals');
     });
 
-    test('partial profile (goals only, everything else empty) -> /today', () async {
+    test('partial profile (goals only, everything else empty) -> /workspace', () async {
       final dest = await AuthDestinationResolver.resolveDestination(
         profileRepository:
             _StubProfileRepo(_profile(goals: const ['Muscle Building & Hypertrophy'])),
         userId: 'u1',
       );
-      expect(dest, '/today');
+      expect(dest, '/workspace');
     });
 
-    test('completed profile -> /today', () async {
+    test('completed profile -> /workspace', () async {
       final dest = await AuthDestinationResolver.resolveDestination(
         profileRepository: _StubProfileRepo(_profile(completed: true)),
         userId: 'u1',
       );
-      expect(dest, '/today');
+      expect(dest, '/workspace');
     });
 
     test('resolveFirstIncompleteStep retained for opt-in resume only', () {

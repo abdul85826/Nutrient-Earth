@@ -10,7 +10,6 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../features/chat/state/chat_stream_notifier.dart';
-import '../../features/explore/state/explore_state.dart';
 import '../../features/living_avatar/application/controllers/living_avatar_controller.dart';
 import '../../features/onboarding/data/onboarding_storage_service.dart';
 import '../../features/onboarding/state/onboarding_journey_state.dart';
@@ -128,7 +127,6 @@ class SessionCleanupService {
           container.invalidate(currentProfileProvider);
           container.invalidate(todayStateProvider);
           container.invalidate(chatStreamProvider);
-          container.invalidate(exploreStateProvider);
           container.invalidate(livingAvatarControllerProvider);
         },
     );
@@ -275,7 +273,6 @@ class SessionCleanupService {
           container.invalidate(currentProfileProvider);
           container.invalidate(todayStateProvider);
           container.invalidate(chatStreamProvider);
-          container.invalidate(exploreStateProvider);
           container.invalidate(livingAvatarControllerProvider);
         },
       );

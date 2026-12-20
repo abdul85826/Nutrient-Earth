@@ -19,6 +19,7 @@ import 'package:nutrient_earth_client/features/living_avatar/domain/services/ava
 import 'package:nutrient_earth_client/features/living_avatar/domain/services/weather_state_adapter.dart';
 import 'package:nutrient_earth_client/features/living_avatar/presentation/widgets/living_avatar_view.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/domain/personalization/user_profile_context.dart';
 import '../../../today/state/today_state.dart';
 
@@ -143,7 +144,7 @@ void showCompanionCreationModal(BuildContext context, WidgetRef ref) {
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
     ),
-    builder: (ctx) => const _CompanionCreationSheet(),
+    builder: (ctx) => const KeyboardFirstPopScope(child: _CompanionCreationSheet()),
   );
 }
 

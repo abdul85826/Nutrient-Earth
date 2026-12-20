@@ -6,7 +6,9 @@ import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/auth_service.dart';
 import '../../../../core/services/learn_repository.dart';
 import '../../../../core/services/onboarding_analytics.dart';
-import '../../chat/presentation/widgets/multimodal_intake_sheet.dart';
+import '../../chat/domain/workspace_feature_context.dart';
+import '../../chat/presentation/workspace_navigation_helper.dart';
+import '../../workspace/presentation/unified_app_shell.dart';
 import '../domain/daily_plan_scheduler.dart';
 import '../domain/next_action_engine.dart';
 import '../state/next_action_provider.dart';
@@ -15,14 +17,11 @@ import 'widgets/header_bar.dart';
 import 'widgets/dynamic_greeting_card.dart';
 import 'widgets/next_action_card.dart';
 import 'widgets/telemetry_strip.dart';
-import 'widgets/research_search_bar.dart';
-import '../state/recommended_questions.dart';
 import 'widgets/daily_plan_section.dart';
 import 'widgets/learn_today_section.dart';
 import 'widgets/feedback_banner.dart';
 import 'widgets/today_drawer.dart';
 import 'widgets/learn_detail_modal.dart';
-import 'widgets/research_submission_helper.dart';
 import '../../profile/presentation/widgets/avatar_state_switcher.dart';
 import '../../profile/presentation/widgets/feedback_review_modal.dart';
 
@@ -64,6 +63,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
   }
 
   void _openDrawer() {
+    final shellScope = UnifiedShellScope.maybeOf(context);
+    if (shellScope != null) {
+      shellScope.openDrawer();
+      return;
+    }
     _scaffoldKey.currentState?.openDrawer();
   }
 
@@ -84,26 +88,6 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
         content: Text(summary),
         duration: const Duration(seconds: 2),
       ),
-    );
-  }
-
-  Future<void> _handleResearchSubmit(String query) async {
-    await submitTextResearchQuery(context, ref, query);
-  }
-
-  Future<void> _handleCameraTap() async {
-    await launchMultimodalResearchIntake(
-      context,
-      ref,
-      mode: MultimodalIntakeMode.mediaOrDocument,
-    );
-  }
-
-  Future<void> _handleVoiceTap() async {
-    await launchMultimodalResearchIntake(
-      context,
-      ref,
-      mode: MultimodalIntakeMode.audioOrVoice,
     );
   }
 
@@ -200,8 +184,32 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     }
   }
 
+  void _handleTaskWorkspaceQuery(
+    DailyPlanTask task, {
+    required bool isWhy,
+  }) {
+    final goals =
+        ref.read(todayStateProvider).userProfile?.primaryGoals ?? const [];
+    final featureContext = WorkspaceFeatureContext.fromDailyAction(
+      taskTitle: task.title,
+      timeString: task.timeString,
+      note: task.note,
+      statusLabel: task.status.name,
+      goals: goals,
+    );
+    final query = isWhy
+        ? 'Why was "${task.title}" recommended for my daily plan?'
+        : 'What is the scientific evidence for "${task.title}"?';
+    WorkspaceNavigationHelper.askInWorkspace(
+      context,
+      ref,
+      query: query,
+      featureContext: featureContext,
+    );
+  }
+
   void _handleViewEvidence(DailyPlanTask task) {
-    _handleResearchSubmit('Evidence basis for ${task.title}: ${task.note}');
+    _handleTaskWorkspaceQuery(task, isWhy: false);
   }
 
   void _handleNextActionPrimary(NextAction action) {
@@ -223,8 +231,10 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
         context.go('/health');
         break;
       case NextActionKind.readEvidence:
-        _handleResearchSubmit(
-          'Analyze evidence and takeaways for my goals: ${action.title}',
+        WorkspaceNavigationHelper.askInWorkspace(
+          context,
+          ref,
+          query: 'Analyze evidence and takeaways for my goals: ${action.title}',
         );
         break;
     }
@@ -236,6 +246,7 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     final notifier = ref.read(todayStateProvider.notifier);
     final nextAction = ref.watch(nextActionProvider);
     final tapRoute = ref.watch(nextActionTapRouteProvider);
+    final insideShell = UnifiedShellScope.maybeOf(context) != null;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(nextActionProvider.notifier).maybeNotifyCurrent();
       // Consume a pending notification-tap deep link exactly once.
@@ -248,9 +259,11 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
     return Scaffold(
       key: _scaffoldKey,
       backgroundColor: NETokens.background,
-      drawer: TodayDrawer(
-        onProfileTap: _openProfile,
-      ),
+      drawer: insideShell
+          ? null
+          : TodayDrawer(
+              onProfileTap: _openProfile,
+            ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -311,19 +324,9 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                       telemetry: state.telemetry,
                       onRefresh: () => notifier.refreshTelemetry(),
                     ),
-                    const SizedBox(height: 16),
-
-                    // 4. Botanical Research Search Bar & Suggestions
-                    ResearchSearchBar(
-                      isLoading: state.isResearchLoading,
-                      onSubmit: _handleResearchSubmit,
-                      suggestions: recommendedQuestionsForProfile(state.userProfile),
-                      onCameraTap: _handleCameraTap,
-                      onVoiceTap: _handleVoiceTap,
-                    ),
                     const SizedBox(height: 18),
 
-                    // 5. Daily Plan Interactive Checklist Section
+                    // 4. Daily Plan Interactive Checklist Section
                     DailyPlanSection(
                       tasks: state.tasks,
                       counterLabel: state.counterBadge,
@@ -363,8 +366,19 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                         final goalDesc = goals.isNotEmpty
                             ? goals.join(', ')
                             : 'overall metabolic wellness';
-                        _handleResearchSubmit('Why this daily routine fits my $goalDesc goals');
+                        WorkspaceNavigationHelper.askInWorkspace(
+                          context,
+                          ref,
+                          query: 'Why this daily routine fits my $goalDesc goals',
+                          featureContext: WorkspaceFeatureContext.fromDailyAction(
+                            taskTitle: 'Daily Routine Plan',
+                            note: 'Routine personalization for $goalDesc',
+                            goals: goals,
+                          ),
+                        );
                       },
+                      onWhyTaskTap: (task) =>
+                          _handleTaskWorkspaceQuery(task, isWhy: true),
                       onViewEvidenceTap: _handleViewEvidence,
                     ),
                     const SizedBox(height: 18),
@@ -399,8 +413,16 @@ class _TodayScreenState extends ConsumerState<TodayScreen> with WidgetsBindingOb
                                 LearnDetailModal.show(
                                   context,
                                   item,
-                                  onAskAiTap: () => _handleResearchSubmit(
-                                    'Analyze evidence and takeaways for my goals: ${item.title}',
+                                  onAskAiTap: () =>
+                                      WorkspaceNavigationHelper.askInWorkspace(
+                                    context,
+                                    ref,
+                                    query:
+                                        'Analyze evidence and takeaways for my goals: ${item.title}',
+                                    featureContext:
+                                        WorkspaceFeatureContext.fromDailyArticle(
+                                      item: item,
+                                    ),
                                   ),
                                 );
                               },

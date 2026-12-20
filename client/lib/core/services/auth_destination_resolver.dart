@@ -4,7 +4,7 @@
 // verified, persisted onboarding status across Web, Android, and iOS.
 // Rules (2-screen onboarding, 2026-12):
 // - No profile at all -> /onboarding/health-goals (Screen 04, goal pick)
-// - ANY saved profile (completed OR partially filled) -> /today (Screen 18).
+// - ANY saved profile (completed OR partially filled) -> /workspace (Central AI Workspace).
 //   Optional fields complete progressively via NextAction/Profile — they
 //   NEVER bounce a returning user back into the wizard.
 // - resolveFirstIncompleteStep is retained ONLY for opt-in profile
@@ -89,13 +89,13 @@ class AuthDestinationResolver {
         return '/onboarding/health-goals';
       }
 
-      // Returning account (completed OR partial): always enter the app.
+      // Returning account (completed OR partial): always enter the central workspace.
       // Optional fields are completed progressively (NextAction/Profile);
       // gating on empty optional fields is what trapped returning users
       // in the 14-step wizard.
       debugPrint(
-          '[AuthDestinationResolver] Returning account for user $userId (completed=${profile.onboardingCompleted}) -> /today');
-      return '/today';
+          '[AuthDestinationResolver] Returning account for user $userId (completed=${profile.onboardingCompleted}) -> /workspace');
+      return '/workspace';
     } catch (e) {
       debugPrint('[AuthDestinationResolver] Error fetching profile: $e -> fallback to /onboarding/health-goals');
       return '/onboarding/health-goals';

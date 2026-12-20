@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/memory/personal_health_memory_models.dart';
 import '../../../../core/services/memory/personal_health_memory_service.dart';
@@ -21,7 +22,7 @@ class PersonalHealthMemoryModal extends ConsumerStatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => const PersonalHealthMemoryModal(),
+      builder: (ctx) => const KeyboardFirstPopScope(child: PersonalHealthMemoryModal()),
     );
   }
 

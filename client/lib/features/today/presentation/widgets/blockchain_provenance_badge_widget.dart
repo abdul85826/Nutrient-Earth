@@ -8,6 +8,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/domain/blockchain/blockchain_trust_models.dart';
 import '../../../../core/services/blockchain/independent_verification_api_service.dart';
 
@@ -45,7 +46,8 @@ class BlockchainProvenanceBadgeWidget extends ConsumerWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Padding(
+      builder: (ctx) => KeyboardFirstPopScope(
+        child: Padding(
         padding: const EdgeInsets.all(20),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -119,6 +121,7 @@ class BlockchainProvenanceBadgeWidget extends ConsumerWidget {
             ),
             const SizedBox(height: 20),
           ],
+        ),
         ),
       ),
     );

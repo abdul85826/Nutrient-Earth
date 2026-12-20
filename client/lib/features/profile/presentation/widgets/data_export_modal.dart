@@ -10,14 +10,19 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/services/export/personal_data_export_service.dart';
 
 class DataExportModal extends ConsumerStatefulWidget {
   final String userId;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const DataExportModal({
     super.key,
     required this.userId,
+    this.scrollController,
   });
 
   static Future<void> show(BuildContext context, {required String userId}) {
@@ -25,7 +30,18 @@ class DataExportModal extends ConsumerStatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => DataExportModal(userId: userId),
+      builder: (_) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.8,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (_, scrollController) => DataExportModal(
+            userId: userId,
+            scrollController: scrollController,
+          ),
+        ),
+      ),
     );
   }
 
@@ -82,6 +98,7 @@ class _DataExportModalState extends ConsumerState<DataExportModal> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: SingleChildScrollView(
+        controller: widget.scrollController,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

@@ -23,6 +23,7 @@ import '../../../../core/domain/nutrition/nutrition_computation_engine.dart';
 import '../../../../core/domain/nutrition/nutrition_models.dart';
 import '../../../../core/domain/orchestration/chatbot_intent_router.dart';
 import '../../../../core/domain/orchestration/conversation_topic_classifier.dart';
+import '../../../../core/domain/orchestration/universal_question_service.dart';
 import '../../../../core/domain/personalization/user_profile_context.dart';
 import '../../../../core/domain/memory/personal_health_memory_models.dart';
 import '../../../../core/domain/workspace/workspace_models.dart';
@@ -40,6 +41,7 @@ import '../../../../core/services/workspace/conversation_intelligence_service.da
 import '../../../../core/services/workspace/workspace_repository.dart';
 import '../../today/state/today_state.dart';
 import '../domain/chat_message.dart';
+import '../domain/workspace_feature_context.dart';
 
 class ChatState {
   final String activeConversationId;
@@ -56,6 +58,8 @@ class ChatState {
   final UserProfileContext? userProfile;
   final List<HealthMemoryRecord> confirmedHealthRecords;
   final String? activeContextTopic;
+  final WorkspaceFeatureContext? pendingFeatureContext;
+  final String? stagedComposerText;
 
   const ChatState({
     required this.activeConversationId,
@@ -72,6 +76,8 @@ class ChatState {
     this.userProfile,
     this.confirmedHealthRecords = const [],
     this.activeContextTopic,
+    this.pendingFeatureContext,
+    this.stagedComposerText,
   });
 
   /// True only for brand-new unsent threads (never true above restored history).
@@ -93,9 +99,14 @@ class ChatState {
     UserProfileContext? userProfile,
     List<HealthMemoryRecord>? confirmedHealthRecords,
     String? activeContextTopic,
+    WorkspaceFeatureContext? pendingFeatureContext,
+    String? stagedComposerText,
     bool clearError = false,
     bool clearHistoryError = false,
     bool clearSummary = false,
+    bool clearContextTopic = false,
+    bool clearFeatureContext = false,
+    bool clearStagedComposerText = false,
   }) {
     return ChatState(
       activeConversationId: activeConversationId ?? this.activeConversationId,
@@ -111,7 +122,9 @@ class ChatState {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       userProfile: userProfile ?? this.userProfile,
       confirmedHealthRecords: confirmedHealthRecords ?? this.confirmedHealthRecords,
-      activeContextTopic: activeContextTopic ?? this.activeContextTopic,
+      activeContextTopic: clearContextTopic ? null : (activeContextTopic ?? this.activeContextTopic),
+      pendingFeatureContext: clearFeatureContext ? null : (pendingFeatureContext ?? this.pendingFeatureContext),
+      stagedComposerText: clearStagedComposerText ? null : (stagedComposerText ?? this.stagedComposerText),
     );
   }
 }
@@ -254,20 +267,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       }
     } catch (_) {}
 
-    // Otherwise stay cleanly on fresh unsaved conversation (no welcome bubble clutter over history)
-    if (state.messages.isEmpty && !_isDisposed) {
-      final name = profile?.displayName ?? 'there';
-      final welcomeMessage = ChatMessage(
-        id: const Uuid().v4(),
-        conversationId: state.activeConversationId,
-        role: ChatRole.assistant,
-        text: 'Hello $name. I am your Nutrient Earth intelligence assistant.\n\n'
-            'Ask me anything about nutritional science, calculate caloric compositions, review medical bloodwork, '
-            'or prepare a personalized briefing for your next doctor visit.',
-        timestamp: DateTime.now(),
-        capabilityType: ChatCapabilityType.ordinaryConversation,
-      );
-      state = state.copyWith(messages: [welcomeMessage]);
+    // Stay cleanly on fresh unsaved empty conversation workspace (no welcome bubble clutter)
+    if (state.messages.isNotEmpty && state.messages.every((m) => !m.isUser) && !_isDisposed) {
+      state = state.copyWith(messages: const []);
     }
   }
 
@@ -294,17 +296,6 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     _loadSequence++;
     _generationSequence++;
     final newId = const Uuid().v4();
-    final name = state.userProfile?.displayName ?? 'there';
-    final welcomeMessage = ChatMessage(
-      id: const Uuid().v4(),
-      conversationId: newId,
-      role: ChatRole.assistant,
-      text: 'Hello $name. Starting a fresh intelligence dialogue.\n\n'
-          'Ask me anything about nutritional science, calculate caloric compositions, review medical bloodwork, '
-          'or prepare a personalized briefing for your next doctor visit.',
-      timestamp: DateTime.now(),
-      capabilityType: ChatCapabilityType.ordinaryConversation,
-    );
     state = state.copyWith(
       activeConversationId: newId,
       activeConversationTitle: 'New Health Dialogue',
@@ -312,13 +303,58 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       isTitleManual: false,
       isCategoryManual: false,
       clearSummary: true,
+      clearContextTopic: true,
+      clearFeatureContext: true,
+      clearStagedComposerText: true,
       isGenerating: false,
       isLoadingHistory: false,
       clearHistoryError: true,
-      messages: [welcomeMessage],
+      messages: const [],
       clearError: true,
     );
     unawaited(_saveActiveConversationPref(null));
+  }
+
+  void setPendingFeatureContext(
+    WorkspaceFeatureContext? featureContext, {
+    String? stagedPrompt,
+    bool startFreshConversation = false,
+  }) {
+    if (startFreshConversation) {
+      startNewConversation();
+    }
+    state = state.copyWith(
+      pendingFeatureContext: featureContext,
+      clearFeatureContext: featureContext == null,
+      stagedComposerText: stagedPrompt,
+      clearStagedComposerText: stagedPrompt == null,
+      activeCategories: (featureContext != null &&
+              featureContext.suggestedCategories.isNotEmpty &&
+              !state.isCategoryManual)
+          ? featureContext.suggestedCategories.take(3).toList()
+          : null,
+    );
+  }
+
+  void clearPendingFeatureContext() {
+    state = state.copyWith(clearFeatureContext: true);
+  }
+
+  void clearStagedComposerText() {
+    if (state.stagedComposerText != null) {
+      state = state.copyWith(clearStagedComposerText: true);
+    }
+  }
+
+  Future<bool> askWithFeatureContext({
+    required String query,
+    required WorkspaceFeatureContext featureContext,
+    bool startFreshConversation = true,
+  }) async {
+    if (startFreshConversation) {
+      startNewConversation();
+    }
+    return sendMessage(query, featureContext: featureContext);
   }
 
   Future<void> loadExistingConversation(String conversationId) async {
@@ -331,6 +367,9 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       activeConversationId: conversationId,
       isLoadingHistory: true,
       isGenerating: false,
+      clearContextTopic: true,
+      clearFeatureContext: true,
+      clearStagedComposerText: true,
       clearHistoryError: true,
       clearError: true,
     );
@@ -490,6 +529,10 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       }
     }
 
+    final featureMeta = rawMeta['featureContext'] is Map
+        ? Map<String, dynamic>.from(rawMeta['featureContext'] as Map)
+        : null;
+
     return ChatMessage(
       id: m['id']?.toString() ?? const Uuid().v4(),
       conversationId: conversationId,
@@ -502,6 +545,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       evidenceBadge: rawMeta['evidenceBadge']?.toString() ?? m['evidence_quality']?.toString(),
       mechanismCallout: rawMeta['mechanismCallout']?.toString(),
       disclaimer: m['uncertainty']?.toString(),
+      contextTitle: featureMeta?['title']?.toString(),
+      contextSubtitle: featureMeta?['subtitle']?.toString(),
     );
   }
 
@@ -509,11 +554,13 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     String rawInput, {
     List<ChatAttachment> attachments = const [],
     ChatMessage? existingUserMessage,
+    WorkspaceFeatureContext? featureContext,
   }) async {
     if (state.isGenerating) return false;
     final trimmed = rawInput.trim();
     if (trimmed.isEmpty && attachments.isEmpty) return false;
 
+    final effectiveFeatureCtx = featureContext ?? state.pendingFeatureContext;
     final convId = state.activeConversationId;
     final genSeq = ++_generationSequence;
     final priorMessages = List<ChatMessage>.from(state.messages);
@@ -526,6 +573,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           text: trimmed,
           timestamp: DateTime.now(),
           attachments: attachments,
+          contextTitle: effectiveFeatureCtx?.title,
+          contextSubtitle: effectiveFeatureCtx?.subtitle,
         );
 
     final assistantPlaceholderId = const Uuid().v4();
@@ -551,19 +600,34 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       );
     }
 
-    final combinedTopicText = '$nextTitle\n$trimmed';
-    final nextCategories = state.isCategoryManual
+    final combinedTopicText = effectiveFeatureCtx != null
+        ? '$nextTitle\n${effectiveFeatureCtx.title}\n$trimmed'
+        : '$nextTitle\n$trimmed';
+    List<String> nextCategories = state.isCategoryManual
         ? state.activeCategories
         : ConversationIntelligenceService.classifyCategories(
             combinedTopicText,
             existingCategories: state.activeCategories,
           );
+    if (!state.isCategoryManual &&
+        effectiveFeatureCtx != null &&
+        effectiveFeatureCtx.suggestedCategories.isNotEmpty) {
+      final mergedCats = <String>{
+        ...effectiveFeatureCtx.suggestedCategories,
+        ...nextCategories.where((c) => c != WorkspaceCategory.general),
+      };
+      if (mergedCats.isNotEmpty) {
+        nextCategories = mergedCats.take(3).toList();
+      }
+    }
 
     state = state.copyWith(
       activeConversationTitle: nextTitle,
       activeCategories: nextCategories,
       messages: updatedMessages,
       isGenerating: true,
+      clearFeatureContext: true,
+      clearStagedComposerText: true,
       clearError: true,
     );
 
@@ -573,6 +637,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
       userMsg: userMessage,
       title: nextTitle,
       categories: nextCategories,
+      featureContext: effectiveFeatureCtx,
     );
 
     final boundedHistory = ConversationIntelligenceService.buildBoundedContextWindow(
@@ -603,7 +668,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             orElse: () => attachments.first,
           );
           final docBytes = docAttachment.fileBytes;
-          final boundedMem = _buildBoundedMemoryContextString(trimmed);
+          final boundedMem =
+              _buildBoundedMemoryContextString(trimmed, effectiveFeatureCtx);
 
           if (docBytes != null && docBytes.isNotEmpty) {
             final docDescriptor = UniversalInputDescriptor(
@@ -692,7 +758,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         // Audio / Video Attachments -> validate binary headers & delegate through SearchEngine
         if (attachments.any((a) => a.isAudio || a.isVideo)) {
           final mediaAtt = attachments.firstWhere((a) => a.isAudio || a.isVideo);
-          final boundedMem = _buildBoundedMemoryContextString(trimmed);
+          final boundedMem =
+              _buildBoundedMemoryContextString(trimmed, effectiveFeatureCtx);
           final descriptor = UniversalInputDescriptor(
             id: 'media_${DateTime.now().millisecondsSinceEpoch}',
             type: mediaAtt.isAudio ? UserInputType.audio : UserInputType.videoUpload,
@@ -745,7 +812,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         if (attachments.any((a) => a.isImage)) {
           final imageAttachment = attachments.firstWhere((a) => a.isImage);
           final imageBytes = imageAttachment.fileBytes;
-          final boundedMem = _buildBoundedMemoryContextString(trimmed);
+          final boundedMem =
+              _buildBoundedMemoryContextString(trimmed, effectiveFeatureCtx);
           if (imageBytes != null && imageBytes.isNotEmpty) {
             final quality = await ImageQualityService.assessDecodedImageQuality(imageBytes);
             final isBlurry = quality.blurScore >= 0.70 || !quality.isSuitableForTask;
@@ -865,7 +933,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         caseSensitive: false,
       ).hasMatch(lower);
       if (_safetyGuard.isHighStakesQuery(lower) || isDiagnosticOrBlindDosing) {
-        final boundedMem = _buildBoundedMemoryContextString(trimmed);
+        final boundedMem =
+            _buildBoundedMemoryContextString(trimmed, effectiveFeatureCtx);
         final safetyDescriptor = UniversalInputDescriptor(
           id: 'safety_${DateTime.now().millisecondsSinceEpoch}',
           type: UserInputType.text,
@@ -960,7 +1029,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         caseSensitive: false,
       ).hasMatch(trimmed);
       if (isMediaGenQuery) {
-        final boundedMem = _buildBoundedMemoryContextString(trimmed);
+        final boundedMem =
+            _buildBoundedMemoryContextString(trimmed, effectiveFeatureCtx);
         final mediaDescriptor = UniversalInputDescriptor(
           id: 'media_cap_${DateTime.now().millisecondsSinceEpoch}',
           type: UserInputType.text,
@@ -1056,6 +1126,35 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         }
       }
 
+      // 3b. Deterministic own-profile identity questions (name/age/DOB).
+      // Answered from a freshly fetched authorized profile — never via the
+      // anonymized model context, which strips direct PII by design, and
+      // never from a stale in-memory snapshot after profile edits.
+      if (UniversalQuestionService.isOwnProfileIdentityQuestion(trimmed)) {
+        UserProfileContext? freshProfile;
+        try {
+          freshProfile = await _profileRepo.getCurrentUserProfile();
+        } catch (_) {}
+        if (genSeq != _generationSequence || _isDisposed) return true;
+        final profileForAnswer = freshProfile ?? state.userProfile;
+        if (freshProfile != null) {
+          state = state.copyWith(userProfile: freshProfile);
+        }
+        final identityText =
+            UniversalQuestionService.buildOwnProfileIdentityAnswer(profileForAnswer);
+        final resolvedAssistant = ChatMessage(
+          id: assistantPlaceholderId,
+          conversationId: convId,
+          role: ChatRole.assistant,
+          text: identityText,
+          timestamp: DateTime.now(),
+          capabilityType: ChatCapabilityType.ordinaryConversation,
+        );
+        _replacePlaceholder(assistantPlaceholderId, resolvedAssistant, genSeq: genSeq);
+        await _persistTurn(userMessage, resolvedAssistant, genSeq: genSeq);
+        return true;
+      }
+
       // 4. Central Intelligence Orchestrator (8 Bounded Specialists + Twin Authorities)
       final orchestrator = _orchestrator;
       if (orchestrator != null) {
@@ -1073,7 +1172,10 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
           userId: effectiveProfile?.userId ?? SupabaseConfig.client?.auth.currentUser?.id,
           userProfile: effectiveProfile,
           conversationId: convId,
-          memoryContext: _buildBoundedMemoryContextString(trimmed),
+          memoryContext: _buildBoundedMemoryContextString(
+            trimmed,
+            effectiveFeatureCtx,
+          ),
           conversationHistory: boundedHistory,
         );
 
@@ -1306,6 +1408,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     required ChatMessage userMsg,
     required String title,
     required List<String> categories,
+    WorkspaceFeatureContext? featureContext,
   }) async {
     final userId = _resolvedUserId;
     final convId = state.activeConversationId;
@@ -1320,6 +1423,18 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     _localMessageStore[convId] = state.messages
         .where((m) => !m.isStreaming && !m.isError)
         .toList();
+
+    final userMetadata = featureContext != null
+        ? {'featureContext': featureContext.toJson()}
+        : (userMsg.contextTitle != null
+            ? {
+                'featureContext': {
+                  'title': userMsg.contextTitle,
+                  if (userMsg.contextSubtitle != null)
+                    'subtitle': userMsg.contextSubtitle,
+                }
+              }
+            : const <String, dynamic>{});
 
     try {
       await _workspaceRepo.createConversation(
@@ -1347,6 +1462,7 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         messageId: userMsg.id,
         query: userMsg.text,
         createdAt: userMsg.timestamp,
+        metadata: userMetadata,
       );
       await _saveActiveConversationPref(convId);
       _invalidateDrawerLists();
@@ -1383,6 +1499,15 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
         messageId: userMsg.id,
         query: userMsg.text,
         createdAt: userMsg.timestamp,
+        metadata: userMsg.contextTitle != null
+            ? {
+                'featureContext': {
+                  'title': userMsg.contextTitle,
+                  if (userMsg.contextSubtitle != null)
+                    'subtitle': userMsg.contextSubtitle,
+                }
+              }
+            : const <String, dynamic>{},
       );
       await _persistenceService.persistAssistantMessage(
         conversationId: convId,
@@ -1445,8 +1570,14 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
     }
   }
 
-  String? _buildBoundedMemoryContextString([String? currentQuery]) {
+  String? _buildBoundedMemoryContextString([
+    String? currentQuery,
+    WorkspaceFeatureContext? featureContext,
+  ]) {
     final parts = <String>[];
+    if (featureContext != null && featureContext.promptContext.trim().isNotEmpty) {
+      parts.add(featureContext.promptContext.trim());
+    }
     if (state.userProfile != null) {
       final p = state.userProfile!;
       if (p.primaryGoals.isNotEmpty) parts.add('Profile goals: ${p.primaryGoals.join(', ')}');
@@ -1593,6 +1724,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
                   'content': m.text,
                   'created_at': m.timestamp.toUtc().toIso8601String(),
                   'capabilityType': m.capabilityType.name,
+                  if (m.contextTitle != null) 'contextTitle': m.contextTitle,
+                  if (m.contextSubtitle != null) 'contextSubtitle': m.contextSubtitle,
                 })
             .toList(),
       );
@@ -1622,6 +1755,8 @@ class ChatStreamNotifier extends StateNotifier<ChatState> {
             (c) => c.name == m['capabilityType']?.toString(),
             orElse: () => ChatCapabilityType.ordinaryConversation,
           ),
+          contextTitle: m['contextTitle']?.toString(),
+          contextSubtitle: m['contextSubtitle']?.toString(),
         );
       }).toList();
     } catch (_) {

@@ -3,7 +3,7 @@
 // Verifies fixes for:
 // 1. SupabaseTaskRepository.evictTaskFromCache removes deleted task ID from offline cache.
 // 2. currentProfileProvider reacts automatically when currentUserProvider switches accounts.
-// 3. exploreStateProvider resets and reloads isolated state when currentUserProvider changes.
+// 3. userConversationsProvider & currentProfileProvider isolate per user when currentUserProvider switches.
 // 4. ProfileEditorModal invalidates currentProfileProvider so ProfileScreen reflects edits.
 // 5. SessionCleanupService.signOut wipes feedback history & active conversation keys alongside
 //    tasks, streak, and health memory without disturbing sibling accounts.
@@ -26,14 +26,12 @@ import 'package:nutrient_earth_client/core/services/auth_service.dart';
 import 'package:nutrient_earth_client/core/services/feedback_repository.dart';
 import 'package:nutrient_earth_client/core/services/profile_repository.dart';
 import 'package:nutrient_earth_client/core/services/profile_sync_service.dart';
-import 'package:nutrient_earth_client/core/services/research_persistence_service.dart';
 import 'package:nutrient_earth_client/core/services/session_cleanup_service.dart';
 import 'package:nutrient_earth_client/core/services/streak/streak_engine_service.dart';
 import 'package:nutrient_earth_client/core/services/task_repository.dart';
 import 'package:nutrient_earth_client/core/services/web_storage_cleanup.dart';
 import 'package:nutrient_earth_client/core/services/workspace/workspace_repository.dart';
 import 'package:nutrient_earth_client/features/chat/presentation/intelligence_workspace_screen.dart';
-import 'package:nutrient_earth_client/features/explore/state/explore_state.dart';
 import 'package:nutrient_earth_client/features/onboarding/data/onboarding_storage_service.dart';
 import 'package:nutrient_earth_client/features/onboarding/state/onboarding_journey_state.dart';
 import 'package:nutrient_earth_client/features/profile/presentation/profile_screen.dart';
@@ -129,28 +127,6 @@ class _ScopedProfileRepository implements ProfileRepository {
   }
 }
 
-class _ScopedPersistenceService implements ResearchPersistenceService {
-  final _TestAuthService auth;
-  final Map<String, List<Map<String, dynamic>>> historyByUser;
-
-  _ScopedPersistenceService(this.auth, this.historyByUser);
-
-  @override
-  Future<List<Map<String, dynamic>>> loadRecentConversations({
-    int limit = 20,
-    bool includeArchived = false,
-  }) async {
-    final uid = auth.currentUser?.id;
-    if (uid == null) return const [];
-    return List<Map<String, dynamic>>.from(
-      (historyByUser[uid] ?? const []).take(limit),
-    );
-  }
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
-
 UserProfileContext _sampleProfile(
   String userId, {
   required String name,
@@ -234,27 +210,30 @@ void main() {
     expect(remainingB.map((e) => (e as Map)['id']), equals(['task-1']));
   });
 
-  test('currentProfileProvider and exploreStateProvider react cleanly on user switch', () async {
+  test('currentProfileProvider and userConversationsProvider react cleanly and isolate per user switch', () async {
     final auth = _TestAuthService();
     addTearDown(auth.dispose);
     final profileRepo = _ScopedProfileRepository(auth);
     profileRepo.store['usr_alice'] = _sampleProfile('usr_alice', name: 'Alice', age: 32);
     profileRepo.store['usr_bob'] = _sampleProfile('usr_bob', name: 'Bob', age: 44);
 
-    final persistence = _ScopedPersistenceService(auth, {
-      'usr_alice': [
-        {'id': 'conv-a1', 'title': 'Alice magnesium note'}
-      ],
-      'usr_bob': [
-        {'id': 'conv-b1', 'title': 'Bob potassium note'}
-      ],
-    });
+    final workspaceRepo = SupabaseWorkspaceRepository();
+    await workspaceRepo.createConversation(
+      userId: 'usr_alice',
+      id: 'conv-a1',
+      title: 'Alice magnesium note',
+    );
+    await workspaceRepo.createConversation(
+      userId: 'usr_bob',
+      id: 'conv-b1',
+      title: 'Bob potassium note',
+    );
 
     final container = ProviderContainer(
       overrides: [
         authServiceProvider.overrideWithValue(auth),
         profileRepositoryProvider.overrideWithValue(profileRepo),
-        researchPersistenceServiceProvider.overrideWithValue(persistence),
+        workspaceRepositoryProvider.overrideWithValue(workspaceRepo),
       ],
     );
     addTearDown(container.dispose);
@@ -263,12 +242,10 @@ void main() {
     auth.signInMock('usr_alice');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     final profileA = await container.read(currentProfileProvider.future);
-    final exploreSub = container.listen(exploreStateProvider, (_, __) {});
-    addTearDown(exploreSub.close);
-    await container.read(exploreStateProvider.notifier).loadRecentHistory();
+    final convsA = await container.read(userConversationsProvider('usr_alice').future);
 
     expect(profileA?.displayName, 'Alice');
-    expect(container.read(exploreStateProvider).recentHistory.first['id'], 'conv-a1');
+    expect(convsA.single.id, 'conv-a1');
 
     // Sign out & sign in Bob inside the same container
     await auth.signOut();
@@ -278,11 +255,11 @@ void main() {
     auth.signInMock('usr_bob');
     await Future<void>.delayed(const Duration(milliseconds: 20));
     final profileB = await container.read(currentProfileProvider.future);
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    final convsB = await container.read(userConversationsProvider('usr_bob').future);
 
     expect(profileB?.displayName, 'Bob');
-    expect(container.read(exploreStateProvider).recentHistory.length, 1);
-    expect(container.read(exploreStateProvider).recentHistory.first['id'], 'conv-b1');
+    expect(convsB.length, 1);
+    expect(convsB.single.id, 'conv-b1');
   });
 
   testWidgets('ProfileEditorModal invalidates currentProfileProvider and refreshes ProfileScreen', (tester) async {

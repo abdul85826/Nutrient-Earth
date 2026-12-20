@@ -8,15 +8,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/summary/doctor_summary_service.dart';
 
 class DoctorSummaryModal extends StatefulWidget {
   final DoctorConsultationSummary summary;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const DoctorSummaryModal({
     super.key,
     required this.summary,
+    this.scrollController,
   });
 
   static Future<void> show(BuildContext context, DoctorConsultationSummary summary) {
@@ -24,7 +29,18 @@ class DoctorSummaryModal extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => DoctorSummaryModal(summary: summary),
+      builder: (ctx) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.88,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (ctx, scrollController) => DoctorSummaryModal(
+            summary: summary,
+            scrollController: scrollController,
+          ),
+        ),
+      ),
     );
   }
 
@@ -48,7 +64,6 @@ class _DoctorSummaryModalState extends State<DoctorSummaryModal> {
     final s = widget.summary;
 
     return Container(
-      height: MediaQuery.of(context).size.height * 0.88,
       decoration: const BoxDecoration(
         color: NETokens.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -115,6 +130,7 @@ class _DoctorSummaryModalState extends State<DoctorSummaryModal> {
           // Scrollable Dossier Content
           Expanded(
             child: SingleChildScrollView(
+              controller: widget.scrollController,
               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -130,15 +146,18 @@ class _DoctorSummaryModalState extends State<DoctorSummaryModal> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(s.patientDisplayName,
-                                style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w700, color: NETokens.primary)),
-                            Text('Age: ${s.age ?? "N/A"} • Sex: ${s.biologicalSex?.toUpperCase() ?? "N/A"}',
-                                style: GoogleFonts.manrope(fontSize: 12, color: NETokens.textSecondary)),
-                          ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(s.patientDisplayName,
+                                  style: GoogleFonts.manrope(fontSize: 14, fontWeight: FontWeight.w700, color: NETokens.primary)),
+                              Text('Age: ${s.age ?? "N/A"} • Sex: ${s.biologicalSex?.toUpperCase() ?? "N/A"}',
+                                  style: GoogleFonts.manrope(fontSize: 12, color: NETokens.textSecondary)),
+                            ],
+                          ),
                         ),
+                        const SizedBox(width: 12),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                           decoration: BoxDecoration(

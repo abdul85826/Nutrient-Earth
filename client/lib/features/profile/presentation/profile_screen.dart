@@ -24,6 +24,9 @@ import '../../../core/services/memory/personal_health_memory_service.dart';
 import '../../../core/services/personal_state/personal_state_engine.dart';
 import '../../../core/services/session_cleanup_service.dart';
 import '../../../core/widgets/legal_policy_dialogs.dart';
+import '../../chat/domain/workspace_feature_context.dart';
+import '../../chat/presentation/workspace_navigation_helper.dart';
+import '../../health/presentation/widgets/profile_completion_checklist.dart';
 import '../../health_sync/presentation/widgets/health_sync_card.dart';
 import '../../memory/presentation/personal_health_memory_modal.dart';
 import '../../notifications/presentation/widgets/communication_preferences_modal.dart';
@@ -127,7 +130,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     if (context.canPop()) {
       context.pop();
     } else {
-      context.go('/today');
+      context.go('/workspace');
     }
   }
 
@@ -175,7 +178,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               if (context.canPop()) {
                 context.pop();
               } else {
-                context.go('/welcome');
+                context.go('/auth?mode=signin');
               }
             },
           ),
@@ -294,11 +297,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               icon: const Icon(Icons.file_download_outlined, color: NETokens.deepGreen, size: 22),
               onPressed: () => DataExportModal.show(context, userId: effectiveUserId),
             ),
-            IconButton(
-              tooltip: 'Intelligence Workspace',
-              icon: const Icon(Icons.chat_bubble_outline_rounded, color: NETokens.deepGreen, size: 21),
-              onPressed: () => context.push('/workspace'),
-            ),
             const SizedBox(width: 6),
           ],
         ),
@@ -368,6 +366,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                     }
                                   },
                                 ),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  key: const Key('avatar_studio_open_btn'),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: Colors.white,
+                                    foregroundColor: NETokens.deepGreen,
+                                    side: const BorderSide(color: Color(0xFFD5E2D8)),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    minimumSize: const Size(0, 34),
+                                  ),
+                                  icon: const Icon(Icons.auto_awesome_outlined, size: 15),
+                                  label: const Text('AI Avatar Studio', style: TextStyle(fontSize: 12)),
+                                  onPressed: () => context.push('/avatar-studio'),
+                                ),
+                                const SizedBox(height: 8),
+                                OutlinedButton.icon(
+                                  key: const Key('profile_ask_workspace_btn'),
+                                  style: OutlinedButton.styleFrom(
+                                    backgroundColor: const Color(0xFFF3F6F1),
+                                    foregroundColor: NETokens.deepGreen,
+                                    side: const BorderSide(color: Color(0xFFD5E2D8)),
+                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                    minimumSize: const Size(0, 34),
+                                  ),
+                                  icon: const Icon(Icons.psychology_alt_outlined, size: 15),
+                                  label: const Text('Ask about my health profile', style: TextStyle(fontSize: 12)),
+                                  onPressed: () {
+                                    WorkspaceNavigationHelper.askInWorkspace(
+                                      context,
+                                      ref,
+                                      query: 'What do my current profile goals and biometrics suggest I focus on?',
+                                      featureContext: WorkspaceFeatureContext.fromProfile(
+                                        profile: activeProfile,
+                                      ),
+                                    );
+                                  },
+                                ),
                               ],
                             ),
                           ),
@@ -431,6 +466,15 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
+
+                // 1b. Progressive completion (skipped optional fields)
+                ProfileCompletionChecklist(
+                  profile: activeProfile,
+                  onNavigate: (route) =>
+                      context.push('$route?returnTo=/profile'),
+                ),
+                if (missingProfileItems(activeProfile).isNotEmpty)
+                  const SizedBox(height: 14),
 
                 // 2. Goals, Health History, Restrictions & Onboarding Card
                 _DashboardCard(

@@ -46,6 +46,93 @@ class UniversalQuestionService {
     rationale: 'Educational scientific overview. Independent of individual user health targets.',
   );
 
+  static final RegExp _ownIdentityQuestion = RegExp(
+    r"(what('s| is) my (full )?name|do you know my name|tell me my name|"
+    r"how old am i|what('s| is) my age|do you know my age|"
+    r"date of birth|when (was|were) i born|my birthday|my dob|who am i)",
+  );
+
+  /// True for explicit self-profile identity questions ("what is my name
+  /// and age?", "how old am i?"). Deliberately excludes assistant-identity
+  /// questions ("what is your name?") and calculation inputs, which belong
+  /// to their own deterministic handlers/models.
+  static bool isOwnProfileIdentityQuestion(String query) {
+    final q = query.toLowerCase().trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (q.contains('your name') && !q.contains('my name')) return false;
+    if (q.contains('protein') || q.contains('calorie') || q.contains('bmi')) {
+      return false;
+    }
+    return _ownIdentityQuestion.hasMatch(q);
+  }
+
+  /// Stored identity fragments ("name: ...", "age: ...") for profile
+  /// summaries. Age is derived from date of birth when available;
+  /// otherwise the stored age is reported as stored (with qualification
+  /// applied by [buildOwnProfileIdentityAnswer]).
+  static List<String> ownIdentityParts(UserProfileContext? profile, {DateTime? now}) {
+    if (profile == null) return const [];
+    final parts = <String>[];
+    if (profile.hasKnownDisplayName) {
+      parts.add('name: ${profile.displayName.trim()}');
+    }
+    final on = now ?? DateTime.now();
+    if (profile.dateOfBirth != null) {
+      final dobAge = profile.ageOn(on);
+      if (dobAge != null) {
+        parts.add('age: $dobAge (calculated from your date of birth)');
+      }
+    } else if (profile.age > 0) {
+      parts.add('age: ${profile.age} (as stored in your profile)');
+    }
+    return parts;
+  }
+
+  /// Identity fields that are genuinely absent from [profile].
+  static List<String> missingIdentityFields(UserProfileContext? profile) {
+    final missing = <String>[];
+    if (profile == null || !profile.hasKnownDisplayName) missing.add('name');
+    if (profile == null || profile.ageOn(DateTime.now()) == null) {
+      missing.add('age');
+    }
+    return missing;
+  }
+
+  /// Deterministic answer to own-profile identity questions, built purely
+  /// from the authorized stored profile. Missing fields are named honestly
+  /// and routed to the correct profile field; nothing is invented.
+  static String buildOwnProfileIdentityAnswer(
+    UserProfileContext? profile, {
+    DateTime? now,
+  }) {
+    final on = now ?? DateTime.now();
+    if (profile == null) {
+      return "I don't have your profile available in this conversation yet, so I can't state your name or age from memory. Sign in and complete your profile (Profile / Control Centre) so your name and age are saved — then I can answer from your stored profile. I won't guess or invent personal details.";
+    }
+    final lines = <String>[];
+    if (profile.hasKnownDisplayName) {
+      lines.add('Your name in your saved profile is ${profile.displayName.trim()}.');
+    } else {
+      lines.add(
+          "I couldn't find a name stored in your profile yet. Add your name in Profile (Control Centre) and it will be saved to your account.");
+    }
+    if (profile.dateOfBirth != null) {
+      final dob = profile.dateOfBirth!;
+      final dobText =
+          '${dob.year.toString().padLeft(4, '0')}-${dob.month.toString().padLeft(2, '0')}-${dob.day.toString().padLeft(2, '0')}';
+      final dobAge = profile.ageOn(on);
+      lines.add(dobAge != null
+          ? 'Your date of birth is stored as $dobText, which makes you $dobAge years old today.'
+          : "Your stored date of birth ($dobText) looks invalid, so I can't calculate an age from it. Please check it in Profile (Control Centre).");
+    } else if (profile.age > 0) {
+      lines.add(
+          'Your saved profile lists your age as ${profile.age} years old. That is the age stored in your account — if you have had a birthday since saving it, update your age in Profile (Control Centre) so it stays accurate.');
+    } else {
+      lines.add(
+          "I couldn't find your age (or date of birth) in your saved profile yet. Add your age in Profile (Control Centre) and I can answer from it.");
+    }
+    return lines.join(' ');
+  }
+
   /// Evaluates whether a query is inherently personal or general
   static QuestionScope classifyScope(String query, {UserInputType? inputType}) {
     if (inputType == UserInputType.image) {

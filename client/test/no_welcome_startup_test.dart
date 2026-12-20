@@ -155,7 +155,7 @@ void main() {
       expect(result, '/onboarding/health-goals');
     });
 
-    test('authenticated completed user hitting /welcome -> /today', () {
+    test('authenticated completed user hitting /welcome -> /workspace', () {
       final auth = _FakeAuth(authed: true)..prime();
       final result = appRouterRedirect(
         _MockContext(),
@@ -164,7 +164,7 @@ void main() {
         profileRepository: _StubProfileRepo(_completedProfile()),
         storageService: const _MockStorage(),
       );
-      expect(result, '/today');
+      expect(result, '/workspace');
     });
 
     test('unauthenticated signin mode still allowed (returning users)', () {

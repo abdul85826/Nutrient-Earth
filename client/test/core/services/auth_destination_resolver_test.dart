@@ -114,14 +114,14 @@ void main() {
       expect(mockRepo.queriedUserId, equals('usr_new_google_user'));
     });
 
-    test('routes completed user (onboardingCompleted == true) to /today', () async {
+    test('routes completed user (onboardingCompleted == true) to /workspace', () async {
       mockRepo.profileToReturn = _createTestProfile(onboardingCompleted: true);
       final destination = await AuthDestinationResolver.resolveDestination(
         profileRepository: mockRepo,
         userId: 'usr_returning_user',
       );
 
-      expect(destination, equals('/today'));
+      expect(destination, equals('/workspace'));
     });
 
     test('routes returning incomplete user into the app (progressive completion)', () async {
@@ -139,7 +139,7 @@ void main() {
         userId: 'usr_incomplete_user',
       );
 
-      expect(destination, equals('/today'));
+      expect(destination, equals('/workspace'));
     });
 
     test('honors valid safe returnTo route parameter over default destination', () async {
@@ -174,21 +174,21 @@ void main() {
         userId: 'usr_returning_user',
         returnTo: '/auth',
       );
-      expect(destinationAuth, equals('/today'));
+      expect(destinationAuth, equals('/workspace'));
 
       final destinationWelcome = await AuthDestinationResolver.resolveDestination(
         profileRepository: mockRepo,
         userId: 'usr_returning_user',
         returnTo: '/welcome',
       );
-      expect(destinationWelcome, equals('/today'));
+      expect(destinationWelcome, equals('/workspace'));
 
       final destinationExternal = await AuthDestinationResolver.resolveDestination(
         profileRepository: mockRepo,
         userId: 'usr_returning_user',
         returnTo: 'https://evil.example/steal',
       );
-      expect(destinationExternal, equals('/today'));
+      expect(destinationExternal, equals('/workspace'));
       expect(
         AuthDestinationResolver.sanitizeReturnTo('//evil.example/steal'),
         isNull,

@@ -21,6 +21,7 @@ class UnifiedChatComposer extends StatefulWidget {
   final bool isGenerating;
   final VoidCallback? onStopTap;
   final String? initialText;
+  final TextEditingController? controller;
 
   const UnifiedChatComposer({
     super.key,
@@ -31,6 +32,7 @@ class UnifiedChatComposer extends StatefulWidget {
     this.isGenerating = false,
     this.onStopTap,
     this.initialText,
+    this.controller,
   });
 
   @override
@@ -39,15 +41,37 @@ class UnifiedChatComposer extends StatefulWidget {
 
 class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
   late final TextEditingController _controller;
+  late final bool _ownsController;
   final FocusNode _focusNode = FocusNode();
   bool _hasText = false;
 
   @override
   void initState() {
     super.initState();
-    _controller = TextEditingController(text: widget.initialText);
+    _ownsController = widget.controller == null;
+    _controller = widget.controller ?? TextEditingController(text: widget.initialText);
+    if (widget.controller != null &&
+        widget.initialText != null &&
+        widget.initialText!.isNotEmpty &&
+        _controller.text.isEmpty) {
+      _controller.text = widget.initialText!;
+    }
     _hasText = _controller.text.trim().isNotEmpty;
     _controller.addListener(_updateTextStatus);
+  }
+
+  @override
+  void didUpdateWidget(covariant UnifiedChatComposer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.initialText != oldWidget.initialText &&
+        widget.initialText != null &&
+        widget.initialText!.isNotEmpty &&
+        _controller.text != widget.initialText) {
+      _controller.text = widget.initialText!;
+      _controller.selection = TextSelection.collapsed(
+        offset: _controller.text.length,
+      );
+    }
   }
 
   void _updateTextStatus() {
@@ -60,7 +84,9 @@ class _UnifiedChatComposerState extends State<UnifiedChatComposer> {
   @override
   void dispose() {
     _controller.removeListener(_updateTextStatus);
-    _controller.dispose();
+    if (_ownsController) {
+      _controller.dispose();
+    }
     _focusNode.dispose();
     super.dispose();
   }

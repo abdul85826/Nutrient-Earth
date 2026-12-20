@@ -161,10 +161,10 @@ class StartupCoordinator extends StateNotifier<StartupStatus> {
             .timeout(const Duration(seconds: 15));
 
         if (profile != null && profile.onboardingCompleted) {
-          debugPrint('[StartupCoordinator] Verified completed profile -> /today');
+          debugPrint('[StartupCoordinator] Verified completed profile -> /workspace');
           state = const StartupStatus(
             state: StartupState.showingMainApplication,
-            targetRoute: '/today',
+            targetRoute: '/workspace',
             isReady: true,
           );
           return;
@@ -197,7 +197,7 @@ class StartupCoordinator extends StateNotifier<StartupStatus> {
           if (cached.onboardingCompleted) {
             state = const StartupStatus(
               state: StartupState.showingMainApplication,
-              targetRoute: '/today',
+              targetRoute: '/workspace',
               isReady: true,
             );
           } else {

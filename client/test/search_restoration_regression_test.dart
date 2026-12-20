@@ -22,8 +22,9 @@ import 'package:nutrient_earth_client/core/services/research_pipeline_service.da
 import 'package:nutrient_earth_client/core/services/search/response_relevance_gate.dart';
 import 'package:nutrient_earth_client/core/services/search/universal_intelligence_search_engine.dart';
 import 'package:nutrient_earth_client/core/services/task_repository.dart';
+import 'package:nutrient_earth_client/features/chat/domain/chat_message.dart';
+import 'package:nutrient_earth_client/features/chat/presentation/widgets/chat_message_tile.dart';
 import 'package:nutrient_earth_client/features/chat/state/chat_stream_notifier.dart';
-import 'package:nutrient_earth_client/features/today/presentation/widgets/research_result_modal.dart';
 import 'package:nutrient_earth_client/features/today/state/today_state.dart';
 import 'package:nutrient_earth_client/core/services/summary/doctor_summary_service.dart';
 import 'package:nutrient_earth_client/core/services/memory/personal_health_memory_service.dart';
@@ -210,7 +211,7 @@ void main() {
       expect(legacy.answerSummary, errorMsg);
     });
 
-    testWidgets('ResearchResultModal renders error once, shows Retry button & Diagnostics dialog', (tester) async {
+    testWidgets('ChatMessageTile renders error once, shows Retry Inquiry button & hides fake suggestion chips', (tester) async {
       bool retried = false;
       const errText = 'The AI service could not authenticate. Please contact support or check service configuration.';
 
@@ -228,65 +229,35 @@ void main() {
       );
       AIDiagnosticsRecorder.instance.record(trace);
 
-      final answer = ResearchAnswer.fromUniversalAnswer(
-        UniversalIntelligenceAnswer(
-          referenceId: 'ERR-UI-1',
-          detectedInputType: UserInputType.text,
-          responseType: UniversalResponseType.error,
-          query: 'What is diabetes?',
-          heroAnswer: errText,
-          recommendation: 'Retry',
-          detailedExplanation: '',
-          goalMatch: const GoalMatchIndicator(
-            status: GoalAlignmentStatus.insufficientInformation,
-            matchLabel: 'Service Notice',
-            rationale: 'Auth failed',
-          ),
-          evidence: const EvidenceProvenanceContainer.empty(),
-          practicalSteps: const [],
-          uncertaintyDisclaimer: '',
-          blocks: const [
-            TextBlock(content: errText, calloutType: TextCalloutType.warning),
-          ],
-        ),
+      final errMessage = ChatMessage(
+        id: 'err-ui-1',
+        conversationId: 'conv-err-1',
+        role: ChatRole.assistant,
+        text: errText,
+        timestamp: DateTime.utc(2026, 12, 3, 12, 0),
+        isError: true,
+        errorMessage: errText,
       );
 
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: Builder(
-              builder: (context) => ElevatedButton(
-                onPressed: () {
-                  ResearchResultModal.show(
-                    context,
-                    answer,
-                    onRetry: () => retried = true,
-                  );
-                },
-                child: const Text('Open Modal'),
+            body: SingleChildScrollView(
+              child: ChatMessageTile(
+                message: errMessage,
+                onRetry: () => retried = true,
               ),
             ),
           ),
         ),
       );
 
-      await tester.tap(find.text('Open Modal'));
-      await tester.pumpAndSettle();
-
-      // Error message shown strictly once, no fake suggestion chips
+      // Error message shown strictly once, no fake suggestion chips or developer trace
       expect(find.text(errText), findsOneWidget);
       expect(find.text('Is cast iron safe for acidic food?'), findsNothing);
+      expect(find.text('Developer Request Diagnostics'), findsNothing);
       expect(find.text('Retry Inquiry'), findsOneWidget);
 
-      // Diagnostics button opens trace modal
-      await tester.tap(find.byTooltip('Request diagnostics'));
-      await tester.pumpAndSettle();
-      expect(find.text('Developer Request Diagnostics'), findsOneWidget);
-      expect(find.textContaining('REQ-TEST-1'), findsOneWidget);
-      await tester.tap(find.text('Close'));
-      await tester.pumpAndSettle();
-
-      // Retry pops modal and invokes callback
       await tester.tap(find.text('Retry Inquiry'));
       await tester.pumpAndSettle();
       expect(retried, isTrue);

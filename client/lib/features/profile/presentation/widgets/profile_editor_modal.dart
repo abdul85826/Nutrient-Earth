@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/personalization/user_profile_context.dart';
 import '../../../../core/services/profile_repository.dart';
@@ -16,9 +17,13 @@ import '../../../today/state/today_state.dart';
 class ProfileEditorModal extends ConsumerStatefulWidget {
   final UserProfileContext initialProfile;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const ProfileEditorModal({
     super.key,
     required this.initialProfile,
+    this.scrollController,
   });
 
   static Future<bool?> show(
@@ -29,7 +34,18 @@ class ProfileEditorModal extends ConsumerStatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => ProfileEditorModal(initialProfile: initialProfile),
+      builder: (_) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.9,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (_, scrollController) => ProfileEditorModal(
+            initialProfile: initialProfile,
+            scrollController: scrollController,
+          ),
+        ),
+      ),
     );
   }
 
@@ -273,7 +289,6 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.9),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
@@ -287,6 +302,7 @@ class _ProfileEditorModalState extends ConsumerState<ProfileEditorModal> {
       child: Form(
         key: _formKey,
         child: SingleChildScrollView(
+          controller: widget.scrollController,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -18,10 +18,12 @@ import '../features/auth/presentation/auth_callback_screen.dart';
 import '../features/avatar_studio/presentation/avatar_studio_screen.dart';
 import '../features/botanical/presentation/botanical_library_screen.dart';
 import '../features/chat/presentation/intelligence_workspace_screen.dart';
+import '../features/getting_started/presentation/getting_started_carousel_screen.dart';
 import '../features/health/presentation/health_screen.dart';
 import '../features/onboarding/data/onboarding_storage_service.dart';
 import '../features/onboarding/state/onboarding_journey_state.dart';
 import '../features/profile/presentation/profile_screen.dart';
+import '../features/workspace/presentation/unified_app_shell.dart';
 
 /// Listens to a Stream and notifies GoRouter to re-evaluate route guards
 class GoRouterRefreshStream extends ChangeNotifier {
@@ -69,7 +71,16 @@ String? appRouterRedirect(
   final effectiveStorage = storageService ?? const OnboardingStorageService();
 
   // When backend is not initialized (e.g. offline testing, mocking, or unit tests without auth), allow direct navigation
+  // while still folding removed duplicate workspace/search aliases to /workspace.
   if (effectiveAuth == null) {
+    final path = state.uri.path;
+    if (path == '/chat' || path == '/explore' || path == '/research') {
+      final q = state.uri.queryParameters['q']?.trim();
+      if (q != null && q.isNotEmpty) {
+        return '/workspace?q=${Uri.encodeComponent(q)}';
+      }
+      return '/workspace';
+    }
     return null;
   }
 
@@ -172,10 +183,10 @@ String? appRouterRedirect(
     final onboardingCompleted =
         (cachedProfile?.onboardingCompleted ?? false) || hasCompletedOnboardingFlow();
 
-    // Authenticated user attempting to access /today without completed profile is routed to their first incomplete step.
+    // Authenticated user attempting to access /today or /workspace without completed profile is routed to their first incomplete step.
     // On cold start when synchronous cache is empty and onboarding isn't completed in-memory, route via splash coordinator
-    // so remote profile state is fetched rather than failing open into an unpersonalized Today view.
-    if (path == '/today') {
+    // so remote profile state is fetched rather than failing open into an unpersonalized workspace.
+    if (path == '/today' || path == '/workspace') {
       if (cachedProfile != null && !onboardingCompleted) {
         return AuthDestinationResolver.resolveFirstIncompleteStep(cachedProfile);
       }
@@ -184,8 +195,21 @@ String? appRouterRedirect(
       }
     }
 
+    // Legacy search & duplicate chat routes collapse into the ONE central /workspace.
+    if (path == '/chat' ||
+        path == '/explore' ||
+        path == '/research' ||
+        path == '/processing-view' ||
+        path == '/answer-experience') {
+      final q = state.uri.queryParameters['q']?.trim();
+      if (q != null && q.isNotEmpty) {
+        return '/workspace?q=${Uri.encodeComponent(q)}';
+      }
+      return '/workspace';
+    }
+
     // Authenticated users navigating to /auth or /welcome are automatically redirected forward.
-    // Accounts that already finished onboarding also skip /onboarding/completion straight to /today,
+    // Accounts that already finished onboarding also skip /onboarding/completion straight to /workspace,
     // while incomplete authenticated accounts must be allowed into Step 14 (/onboarding/completion)
     // to finish saving their profile.
     if (path == '/auth' ||
@@ -196,14 +220,14 @@ String? appRouterRedirect(
         return safeReturnTo;
       }
       return onboardingCompleted
-          ? '/today'
+          ? '/workspace'
           : AuthDestinationResolver.resolveFirstIncompleteStep(cachedProfile);
     }
 
     // Generic /onboarding alias for authenticated users
     if (path == '/onboarding') {
       return onboardingCompleted
-          ? '/today'
+          ? '/workspace'
           : AuthDestinationResolver.resolveFirstIncompleteStep(cachedProfile);
     }
   }
@@ -211,9 +235,35 @@ String? appRouterRedirect(
   return null;
 }
 
-/// Fallback for protected-but-routeless paths: land on Today (authenticated)
-/// or the goal step (unauthenticated) instead of the raw GoRouter error
-/// page, then redirect. No welcome intermediate.
+/// Post-carousel entry for Get Started / Skip: authenticated users resolve
+/// to their existing destination (Workspace or first incomplete onboarding
+/// step); unauthenticated visitors enter the signed-out auth flow, whose
+/// guard routes them into onboarding completion first.
+Future<void> _goAfterGettingStarted(
+  BuildContext context, {
+  AuthService? authService,
+  ProfileRepository? profileRepository,
+}) async {
+  final user = authService?.currentUser ?? SupabaseConfig.client?.auth.currentUser;
+  if (user != null) {
+    try {
+      final repo = profileRepository ?? const SupabaseProfileRepository();
+      final destination = await AuthDestinationResolver.resolveDestination(
+        profileRepository: repo,
+        userId: user.id,
+      );
+      if (context.mounted) context.go(destination);
+      return;
+    } catch (_) {
+      // Fall through to the signed-out entry below.
+    }
+  }
+  if (context.mounted) context.go('/auth?mode=signup');
+}
+
+/// Fallback for protected-but-routeless paths: land on the central Workspace
+/// (authenticated) or the goal step (unauthenticated) instead of the raw
+/// GoRouter error page, then redirect. No welcome intermediate.
 class _RoutelessPathFallback extends StatelessWidget {
   final bool authenticated;
 
@@ -223,10 +273,12 @@ class _RoutelessPathFallback extends StatelessWidget {
   Widget build(BuildContext context) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (context.mounted) {
-        context.go(authenticated ? '/today' : '/onboarding/health-goals');
+        context.go(authenticated ? '/workspace' : '/onboarding/health-goals');
       }
     });
-    return StitchScreenHostWidget(screenIndex: authenticated ? 18 : 4);
+    return authenticated
+        ? const IntelligenceWorkspaceScreen()
+        : const StitchScreenHostWidget(screenIndex: 4);
   }
 }
 
@@ -256,14 +308,33 @@ GoRouter createAppRouter({
       authenticated: authService?.currentUser != null,
     ),
     routes: [
-      // Screen 01: Brand Splash Screen (Canonical Default Entry)
+      // Milestone 1: native six-slide Getting Started carousel (replaces the
+      // screen-01 splash HTML at the canonical entry). Entry actions reuse
+      // the established destination resolution: authenticated users forward
+      // via AuthDestinationResolver; unauthenticated Get Started/Skip go to
+      // the signed-out auth entry (guard completes onboarding routing), and
+      // returning users use the sign-in flow directly.
       GoRoute(
         path: '/',
-        builder: (context, state) => const StitchScreenHostWidget(screenIndex: 1),
+        builder: (context, state) => GettingStartedCarouselScreen(
+          onGetStarted: () => _goAfterGettingStarted(
+            context,
+            authService: authService,
+            profileRepository: profileRepository,
+          ),
+          onSignIn: () => context.go('/auth?mode=signin'),
+        ),
       ),
       GoRoute(
         path: '/splash',
-        builder: (context, state) => const StitchScreenHostWidget(screenIndex: 1),
+        builder: (context, state) => GettingStartedCarouselScreen(
+          onGetStarted: () => _goAfterGettingStarted(
+            context,
+            authService: authService,
+            profileRepository: profileRepository,
+          ),
+          onSignIn: () => context.go('/auth?mode=signin'),
+        ),
       ),
 
       // Screen 02 (Welcome) removed from the startup journey (2026-12):
@@ -512,40 +583,40 @@ GoRouter createAppRouter({
         ),
       ),
 
-      // Screen 18: Today — Evidence Hub Personalized Daily Plan
-      GoRoute(
-        path: '/today',
-        builder: (context, state) => const StitchScreenHostWidget(screenIndex: 18),
-      ),
-      GoRoute(
-        path: '/profile',
-        builder: (context, state) => const ProfileScreen(),
-      ),
-      GoRoute(
-        path: '/health',
-        builder: (context, state) => const HealthScreen(),
-      ),
-      GoRoute(
-        path: '/botanical',
-        builder: (context, state) => const BotanicalLibraryScreen(),
-      ),
-      GoRoute(
-        path: '/avatar-studio',
-        builder: (context, state) => const AvatarStudioScreen(),
-      ),
-
-      // Intelligence Workspace & Continuous Dialogue Hub
-      GoRoute(
-        path: '/workspace',
-        builder: (context, state) => const IntelligenceWorkspaceScreen(),
-      ),
-      GoRoute(
-        path: '/chat',
-        builder: (context, state) => const IntelligenceWorkspaceScreen(),
-      ),
-      GoRoute(
-        path: '/explore',
-        builder: (context, state) => const IntelligenceWorkspaceScreen(),
+      // Persistent Unified Application Shell:
+      // Keeps the left sidebar & conversation workspace continuous across
+      // /workspace (central AI conversation) and feature destinations.
+      ShellRoute(
+        builder: (context, state, child) => UnifiedAppShell(child: child),
+        routes: [
+          GoRoute(
+            path: '/workspace',
+            builder: (context, state) => IntelligenceWorkspaceScreen(
+              initialQuery: state.uri.queryParameters['q'],
+            ),
+          ),
+          GoRoute(
+            path: '/today',
+            builder: (context, state) =>
+                const StitchScreenHostWidget(screenIndex: 18),
+          ),
+          GoRoute(
+            path: '/profile',
+            builder: (context, state) => const ProfileScreen(),
+          ),
+          GoRoute(
+            path: '/health',
+            builder: (context, state) => const HealthScreen(),
+          ),
+          GoRoute(
+            path: '/botanical',
+            builder: (context, state) => const BotanicalLibraryScreen(),
+          ),
+          GoRoute(
+            path: '/avatar-studio',
+            builder: (context, state) => const AvatarStudioScreen(),
+          ),
+        ],
       ),
     ],
   );

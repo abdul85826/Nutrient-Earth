@@ -26,6 +26,7 @@ import '../../domain/blockchain/evidence_integrity_service.dart';
 import '../../domain/evidence/scientific_evidence_contract.dart';
 import '../../domain/input_gateway/universal_input_descriptor.dart';
 import '../../domain/orchestration/universal_intelligence_router.dart';
+import '../../domain/orchestration/universal_question_service.dart';
 import '../../domain/personalization/goal_alignment_evaluator.dart';
 import '../../domain/personalization/personal_context_assembly_service.dart';
 import '../../domain/personalization/user_profile_context.dart';
@@ -395,8 +396,9 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
         q.contains('what can you do');
     // Stored-value questions only ("what is my goal?"), never calculation
     // inputs ("how much protein for my weight") which belong to handlers.
-    final ownData = RegExp(r'what (is|are) my (\w+ )?(goal|goals|diet|allerg|condition|conditions|weight|height|sleep|activity|routine|supplement|profile|measurement)').hasMatch(q) ||
+    final ownData = RegExp(r'what (is|are) my (\w+ )?(name|age|goal|goals|diet|allerg|condition|conditions|weight|height|sleep|activity|routine|supplement|profile|measurement)').hasMatch(q) ||
         RegExp(r'how (tall|old) am i').hasMatch(q) ||
+        RegExp(r'(date of birth|when (was|were) i born|my birthday|my dob)').hasMatch(q) ||
         q.contains('what do you know about me') ||
         q.startsWith('do you know my') ||
         q.startsWith('tell me my');
@@ -425,8 +427,13 @@ class DefaultUniversalIntelligenceSearchEngine implements UniversalIntelligenceS
       title = 'What I have stored for you';
       if (p == null) {
         body = 'I don\'t have your profile information available in this conversation yet, so I can\'t state your goals or measurements from memory. Complete onboarding (or open Profile) so your answers are saved — then I\'ll use them here. I won\'t guess values that aren\'t stored.';
+      } else if (UniversalQuestionService.isOwnProfileIdentityQuestion(rawQuery)) {
+        // Identity questions (name/age/DOB) get the dedicated deterministic
+        // answer built from the stored profile fields actually asked about.
+        body = UniversalQuestionService.buildOwnProfileIdentityAnswer(p);
       } else {
         final parts = <String>[];
+        parts.addAll(UniversalQuestionService.ownIdentityParts(p));
         if (p.primaryGoals.isNotEmpty) parts.add('goals: ${p.primaryGoals.join(', ')}');
         if (p.dietaryPreference.isNotEmpty && p.dietaryPreference.toLowerCase() != 'unspecified') {
           parts.add('dietary preference: ${p.dietaryPreference}');

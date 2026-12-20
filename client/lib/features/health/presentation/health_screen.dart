@@ -19,6 +19,8 @@ import '../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../core/domain/health/health_data_types.dart';
 import '../../../core/domain/personalization/user_profile_context.dart';
 import '../../../core/services/profile_repository.dart';
+import '../../chat/domain/workspace_feature_context.dart';
+import '../../chat/presentation/workspace_navigation_helper.dart';
 import '../../health_sync/presentation/widgets/health_sync_card.dart';
 import '../../health_sync/state/health_sync_state.dart';
 import '../../today/presentation/widgets/next_action_card.dart';
@@ -41,13 +43,13 @@ class HealthScreen extends ConsumerWidget {
             tooltip: 'Back',
             icon: const Icon(Icons.arrow_back_rounded,
                 color: NETokens.darkEvergreen),
-            onPressed: () {
-              if (context.canPop()) {
-                context.pop();
-              } else {
-                context.go('/today');
-              }
-            },
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/workspace');
+            }
+          },
           ),
           title: Text(
             'Health',
@@ -196,6 +198,46 @@ class _ContinuousReadingsTab extends ConsumerWidget {
                 freshness: sync.freshnessMap[type],
                 recordCount: sync.categoryRecordCounts[type] ?? 0,
                 formatter: _formatMetric,
+                onAskMeaning: () {
+                  final rawVal = sync.todayMetrics[type] ?? sync.latestMetrics[type]!;
+                  final formatted = _formatMetric(type, rawVal);
+                  final windowLabel =
+                      sync.todayMetrics.containsKey(type) ? 'Today' : 'Latest';
+                  WorkspaceNavigationHelper.askInWorkspace(
+                    context,
+                    ref,
+                    query: 'What does my ${type.displayName} reading ($formatted) mean?',
+                    featureContext: WorkspaceFeatureContext.fromHealthReading(
+                      metricName: type.displayName,
+                      formattedValue: formatted,
+                      windowLabel: windowLabel,
+                      sourceName: sync.metricSources[type],
+                      freshnessLabel: sync.freshnessMap[type]?.displayName,
+                      recordCount: sync.categoryRecordCounts[type] ?? 0,
+                      lastSyncedLabel: lastSyncLabel,
+                    ),
+                  );
+                },
+                onStageQuestion: () {
+                  final rawVal = sync.todayMetrics[type] ?? sync.latestMetrics[type]!;
+                  final formatted = _formatMetric(type, rawVal);
+                  final windowLabel =
+                      sync.todayMetrics.containsKey(type) ? 'Today' : 'Latest';
+                  WorkspaceNavigationHelper.stageContextInWorkspace(
+                    context,
+                    ref,
+                    featureContext: WorkspaceFeatureContext.fromHealthReading(
+                      metricName: type.displayName,
+                      formattedValue: formatted,
+                      windowLabel: windowLabel,
+                      sourceName: sync.metricSources[type],
+                      freshnessLabel: sync.freshnessMap[type]?.displayName,
+                      recordCount: sync.categoryRecordCounts[type] ?? 0,
+                      lastSyncedLabel: lastSyncLabel,
+                    ),
+                    draftPrompt: 'About my ${type.displayName} ($formatted): ',
+                  );
+                },
               ),
           ],
           if (sync.todayMetrics.isEmpty && sync.latestMetrics.isEmpty) ...[
@@ -234,6 +276,8 @@ class _ReadingRow extends StatelessWidget {
   final DataFreshnessStatus? freshness;
   final int recordCount;
   final String Function(HealthDataType, double) formatter;
+  final VoidCallback onAskMeaning;
+  final VoidCallback onStageQuestion;
 
   const _ReadingRow({
     required this.type,
@@ -243,6 +287,8 @@ class _ReadingRow extends StatelessWidget {
     required this.freshness,
     required this.recordCount,
     required this.formatter,
+    required this.onAskMeaning,
+    required this.onStageQuestion,
   });
 
   @override
@@ -259,9 +305,12 @@ class _ReadingRow extends StatelessWidget {
         border: Border.all(color: NETokens.borderDefault),
         boxShadow: NETokens.cardShadow,
       ),
-      child: Row(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Expanded(
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: onAskMeaning,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -292,6 +341,47 @@ class _ReadingRow extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton.icon(
+                key: Key('health_ask_${type.name}'),
+                onPressed: onAskMeaning,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                  foregroundColor: NETokens.deepGreen,
+                  backgroundColor: const Color(0xFFEAF0EC),
+                ),
+                icon: const Icon(Icons.psychology_alt_outlined, size: 15),
+                label: Text(
+                  'Ask what this means',
+                  style: GoogleFonts.manrope(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              TextButton(
+                key: Key('health_stage_${type.name}'),
+                onPressed: onStageQuestion,
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                  foregroundColor: NETokens.textSecondary,
+                ),
+                child: Text(
+                  'Ask custom question',
+                  style: GoogleFonts.manrope(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -510,6 +600,29 @@ class _HealthRecordTab extends ConsumerWidget {
                 color: NETokens.textMuted,
                 height: 1.35,
               ),
+            ),
+            const SizedBox(height: 14),
+            OutlinedButton.icon(
+              key: const Key('health_record_ask_btn'),
+              onPressed: () {
+                WorkspaceNavigationHelper.askInWorkspace(
+                  context,
+                  ref,
+                  query:
+                      'How do my saved health record attributes inform my daily priorities, and what missing information would help personalize guidance?',
+                  featureContext: WorkspaceFeatureContext.fromHealthRecord(
+                    profile: profile,
+                  ),
+                );
+              },
+              style: OutlinedButton.styleFrom(
+                foregroundColor: NETokens.deepGreen,
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: NETokens.borderDefault),
+                minimumSize: const Size(double.infinity, 44),
+              ),
+              icon: const Icon(Icons.psychology_alt_outlined, size: 18),
+              label: const Text('Ask workspace about my health record'),
             ),
           ],
         );

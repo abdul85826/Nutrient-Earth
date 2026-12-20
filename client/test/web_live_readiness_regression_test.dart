@@ -42,9 +42,9 @@ import 'package:nutrient_earth_client/features/chat/presentation/widgets/chat_me
 import 'package:nutrient_earth_client/features/chat/state/chat_stream_notifier.dart';
 import 'package:nutrient_earth_client/features/onboarding/data/onboarding_storage_service.dart';
 import 'package:nutrient_earth_client/features/onboarding/state/onboarding_journey_state.dart';
+import 'package:nutrient_earth_client/features/today/presentation/today_screen.dart';
 import 'package:nutrient_earth_client/features/today/presentation/widgets/learn_detail_modal.dart';
 import 'package:nutrient_earth_client/features/today/presentation/widgets/learn_today_section.dart';
-import 'package:nutrient_earth_client/features/today/presentation/widgets/universal_food_intelligence_card.dart';
 import 'package:nutrient_earth_client/features/today/state/today_state.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -258,9 +258,16 @@ void main() {
   });
 
   group('Stitch 18-Screen HTML Bridge & Navigation Integrity', () {
-    test('Screen 01 clears splash timer on tap so it does not double-navigate', () {
-      final html = File('assets/stitch/screen_01/index.html').readAsStringSync();
-      expect(html, contains('clearTimeout(splashTimer)'));
+    test('Screen 01 entry is the native Milestone 1 carousel (no splash HTML timer)', () {
+      // The canonical entry routes now build the native Flutter carousel;
+      // the legacy splash HTML is no longer the startup surface.
+      final router = File('lib/routing/app_router.dart').readAsStringSync();
+      expect(router, contains('GettingStartedCarouselScreen'));
+      final carousel =
+          File('lib/features/getting_started/presentation/getting_started_carousel_screen.dart')
+              .readAsStringSync();
+      expect(carousel, contains('Timer.periodic'));
+      expect(carousel, contains('dispose()'));
     });
 
     test('Screen 18 renders dynamic goal-matched learn items, HTML escapes, and zero fake hardcoded anthropometrics', () {
@@ -478,32 +485,22 @@ void main() {
       expect(matches.first.title, contains('Soleus Muscle Contraction'));
     });
 
-    testWidgets('UniversalFoodIntelligenceCard tab & chip switches update search input and render Soleus & Cast Iron', (tester) async {
+    testWidgets('TodayScreen removes competing global search bar and routes Daily Articles directly', (tester) async {
       await tester.pumpWidget(
-        const ProviderScope(
-          child: MaterialApp(
-            home: Scaffold(
-              body: SingleChildScrollView(
-                child: UniversalFoodIntelligenceCard(userId: 'qa-user'),
-              ),
-            ),
-          ),
+        ProviderScope(
+          overrides: [
+            taskRepositoryProvider.overrideWithValue(InMemoryTaskRepository()),
+            streakEngineServiceProvider.overrideWithValue(InMemoryStreakEngineService()),
+          ],
+          child: const MaterialApp(home: TodayScreen()),
         ),
       );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.pumpAndSettle();
 
-      // Default Spinach Prep shows Spinach
-      expect(find.textContaining('Spinach'), findsWidgets);
-
-      // Tap Utensils tab -> syncs query and shows Cast Iron
-      await tester.tap(find.text('Utensils'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Cast Iron'), findsWidgets);
-
-      // Tap Soleus Contraction chip -> switches to Proven Habits and shows Soleus contraction guidance
-      await tester.tap(find.text('Soleus Contraction'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Soleus Muscle Contraction'), findsOneWidget);
+      expect(find.text('Get answers. Know the evidence. Make better choices.'), findsNothing);
+      expect(find.byType(TextField), findsOneWidget); // strictly Feedback input
     });
 
     testWidgets('ChatMessageTile parses bold markdown spans and normalizes keycap emojis', (tester) async {

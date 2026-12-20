@@ -23,6 +23,8 @@ import '../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../core/services/acquisition/direct_europe_pmc_client.dart';
 import '../../../core/services/auth_service.dart';
 import '../../../core/services/traditional/traditional_living_intelligence_service.dart';
+import '../../chat/domain/workspace_feature_context.dart';
+import '../../chat/presentation/workspace_navigation_helper.dart';
 import '../../today/presentation/widgets/next_action_card.dart';
 
 enum _BotanicalFilter { all, traditional, human, synthesis, animalInVitro, saved }
@@ -334,6 +336,40 @@ class _BotanicalLibraryScreenState
                     ),
                   ),
                   const SizedBox(height: 16),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 46,
+                    child: OutlinedButton.icon(
+                      key: const Key('botanical_study_ask_btn'),
+                      onPressed: () {
+                        Navigator.of(sheetContext).pop();
+                        WorkspaceNavigationHelper.askInWorkspace(
+                          context,
+                          ref,
+                          query:
+                              'What are the key findings, safety considerations, and limitations of "${record.title}"?',
+                          featureContext:
+                              WorkspaceFeatureContext.fromBotanicalStudy(
+                            title: record.title,
+                            evidenceClass: _evidenceClass(record),
+                            queryTopic: _searchedQuery,
+                            pubYear: record.pubYear,
+                            pmid: record.pmid,
+                            doi: record.doi,
+                            journalTitle: record.journalTitle,
+                            abstractText: record.abstractText,
+                          ),
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: NETokens.deepGreen,
+                        side: const BorderSide(color: NETokens.borderDefault),
+                      ),
+                      icon: const Icon(Icons.psychology_alt_outlined, size: 18),
+                      label: const Text('Ask workspace about safety & evidence'),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
                   Row(
                     children: [
                       Expanded(
@@ -455,7 +491,7 @@ class _BotanicalLibraryScreenState
             if (context.canPop()) {
               context.pop();
             } else {
-              context.go('/today');
+              context.go('/workspace');
             }
           },
         ),
@@ -544,6 +580,36 @@ class _BotanicalLibraryScreenState
                     ],
                   ),
                 ),
+                if (_searchedQuery != null && _searchedQuery!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      key: const Key('botanical_ask_topic_btn'),
+                      onPressed: () {
+                        final topic = _searchedQuery!.trim();
+                        WorkspaceNavigationHelper.askInWorkspace(
+                          context,
+                          ref,
+                          query:
+                              'What does scientific evidence say about the safety, interactions, and uses of $topic?',
+                          featureContext:
+                              WorkspaceFeatureContext.fromBotanicalPlant(
+                            commonName: topic,
+                            scientificName: topic,
+                          ),
+                        );
+                      },
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: NETokens.deepGreen,
+                        backgroundColor: const Color(0xFFEFF4EE),
+                        side: const BorderSide(color: NETokens.borderDefault),
+                      ),
+                      icon: const Icon(Icons.psychology_alt_outlined, size: 17),
+                      label: Text('Ask workspace about "${_searchedQuery!.trim()}" safety'),
+                    ),
+                  ),
+                ],
                 if (_searchError != null) ...[
                   const SizedBox(height: 14),
                   Text(
@@ -739,18 +805,65 @@ class _BotanicalLibraryScreenState
           _labeled('Preparation', millet.optimalPreparationProtocol),
           _labeled('Reported nutrition', millet.nutritionalSignature),
           const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: OutlinedButton(
-              onPressed: () {
-                setState(() {
-                  _filter = _BotanicalFilter.all;
-                  _searchController.text = millet.botanicalName;
-                });
-                _runSearch(millet.botanicalName);
-              },
-              child: const Text('Find studies for this plant'),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              FilledButton.tonalIcon(
+                key: Key('botanical_ask_safety_${millet.botanicalName}'),
+                onPressed: () {
+                  WorkspaceNavigationHelper.askInWorkspace(
+                    context,
+                    ref,
+                    query:
+                        'What does evidence say about the safety, preparation, and interactions of ${millet.commonName} (${millet.botanicalName})?',
+                    featureContext: WorkspaceFeatureContext.fromBotanicalPlant(
+                      commonName: millet.commonName,
+                      scientificName: millet.botanicalName,
+                      regionalNames: millet.regionalNames,
+                      traditionalUse: millet.traditionalCulinaryUse,
+                      preparationProtocol: millet.optimalPreparationProtocol,
+                      nutritionalSignature: millet.nutritionalSignature,
+                    ),
+                  );
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFEAF0EC),
+                  foregroundColor: NETokens.deepGreen,
+                ),
+                icon: const Icon(Icons.psychology_alt_outlined, size: 16),
+                label: const Text('Ask about safety'),
+              ),
+              OutlinedButton(
+                onPressed: () {
+                  setState(() {
+                    _filter = _BotanicalFilter.all;
+                    _searchController.text = millet.botanicalName;
+                  });
+                  _runSearch(millet.botanicalName);
+                },
+                child: const Text('Find studies for this plant'),
+              ),
+              TextButton(
+                key: Key('botanical_stage_${millet.botanicalName}'),
+                onPressed: () {
+                  WorkspaceNavigationHelper.stageContextInWorkspace(
+                    context,
+                    ref,
+                    featureContext: WorkspaceFeatureContext.fromBotanicalPlant(
+                      commonName: millet.commonName,
+                      scientificName: millet.botanicalName,
+                      regionalNames: millet.regionalNames,
+                      traditionalUse: millet.traditionalCulinaryUse,
+                      preparationProtocol: millet.optimalPreparationProtocol,
+                      nutritionalSignature: millet.nutritionalSignature,
+                    ),
+                    draftPrompt: 'About ${millet.commonName}: ',
+                  );
+                },
+                child: const Text('Ask custom question'),
+              ),
+            ],
           ),
         ],
       ),
@@ -850,12 +963,41 @@ class _BotanicalLibraryScreenState
             style: GoogleFonts.manrope(fontSize: 11.5, color: NETokens.textMuted),
           ),
           const SizedBox(height: 10),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton(
-              onPressed: () => _showArticleDetail(record),
-              child: const Text('View record & safety notes'),
-            ),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                onPressed: () => _showArticleDetail(record),
+                child: const Text('View record & safety notes'),
+              ),
+              TextButton.icon(
+                key: Key('botanical_ask_study_$key'),
+                onPressed: () {
+                  WorkspaceNavigationHelper.askInWorkspace(
+                    context,
+                    ref,
+                    query:
+                        'What are the key findings, safety considerations, and limitations of "${record.title}"?',
+                    featureContext: WorkspaceFeatureContext.fromBotanicalStudy(
+                      title: record.title,
+                      evidenceClass: _evidenceClass(record),
+                      queryTopic: _searchedQuery,
+                      pubYear: record.pubYear,
+                      pmid: record.pmid,
+                      doi: record.doi,
+                      journalTitle: record.journalTitle,
+                      abstractText: record.abstractText,
+                    ),
+                  );
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: NETokens.deepGreen,
+                ),
+                icon: const Icon(Icons.psychology_alt_outlined, size: 16),
+                label: const Text('Ask workspace'),
+              ),
+            ],
           ),
         ],
       ),

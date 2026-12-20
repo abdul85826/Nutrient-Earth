@@ -5,14 +5,10 @@ import '../../../../core/design_system/tokens/ne_tokens.dart';
 
 class HeaderBar extends StatelessWidget {
   final VoidCallback onMenuPressed;
-  final VoidCallback onProfilePressed;
-  final VoidCallback? onLogoPressed;
 
   const HeaderBar({
     super.key,
     required this.onMenuPressed,
-    required this.onProfilePressed,
-    this.onLogoPressed,
   });
 
   @override
@@ -22,11 +18,12 @@ class HeaderBar extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          // Left Hamburger Button
-          InkWell(
-            onTap: onMenuPressed,
-            borderRadius: BorderRadius.circular(NETokens.radiusFull),
-            child: Container(
+          // Left navigation button (48dp target, labeled; account/profile
+          // lives in the left sidebar account area — no duplicate here)
+          IconButton(
+            tooltip: 'Open navigation menu',
+            onPressed: onMenuPressed,
+            icon: Container(
               width: 40,
               height: 40,
               decoration: BoxDecoration(
@@ -43,12 +40,9 @@ class HeaderBar extends StatelessWidget {
             ),
           ),
 
-          // Center Logo & Wordmark
+          // Center Logo & Wordmark (display only — no hidden tap action)
           Flexible(
-            child: InkWell(
-              onTap: onLogoPressed,
-              borderRadius: BorderRadius.circular(NETokens.radiusMd),
-              child: Padding(
+            child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 4.0, vertical: 2.0),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -107,28 +101,7 @@ class HeaderBar extends StatelessWidget {
                 ),
               ),
             ),
-          ),
-
-          // Right Profile Avatar Button
-          InkWell(
-            onTap: onProfilePressed,
-            borderRadius: BorderRadius.circular(NETokens.radiusFull),
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: Colors.white,
-                shape: BoxShape.circle,
-                border: Border.all(color: NETokens.borderDefault),
-                boxShadow: NETokens.buttonShadow,
-              ),
-              child: const Icon(
-                Icons.person_outline_rounded,
-                color: NETokens.primary,
-                size: 20,
-              ),
-            ),
-          ),
+          const SizedBox(width: 48),
         ],
       ),
     );

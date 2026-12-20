@@ -28,13 +28,15 @@ import '../../services/task_repository.dart';
 import '../../services/learn_repository.dart';
 import '../tokens/ne_tokens.dart';
 import 'back_priority.dart';
+import '../../../features/chat/domain/workspace_feature_context.dart';
+import '../../../features/chat/presentation/workspace_navigation_helper.dart';
 import '../../../features/chat/presentation/widgets/intelligence_workspace_sidebar.dart';
 import '../../../features/chat/presentation/widgets/multimodal_intake_sheet.dart';
 import '../../../features/today/presentation/widgets/learn_detail_modal.dart';
 import '../../../features/auth/presentation/widgets/turnstile_challenge_dialog.dart';
-import '../../../features/today/presentation/widgets/research_submission_helper.dart';
 import '../../../features/today/domain/daily_plan_scheduler.dart';
 import '../../../features/profile/presentation/widgets/feedback_review_modal.dart';
+import '../../../features/workspace/presentation/unified_app_shell.dart';
 import 'stitch_view_interface.dart';
 import 'stitch_view_selector.dart';
 
@@ -309,7 +311,7 @@ class _StitchScreenHostWidgetState
     } catch (_) {
       final cached = profileRepo.getCachedProfileSync(user.id);
       destination = (cached?.onboardingCompleted ?? false)
-          ? '/today'
+          ? '/workspace'
           : AuthDestinationResolver.resolveFirstIncompleteStep(cached);
     }
     router?.go(destination);
@@ -869,7 +871,7 @@ class _StitchScreenHostWidgetState
           }
           if (widget.screenIndex >= 4 &&
               widget.screenIndex <= 17 &&
-              route == '/today') {
+              (route == '/today' || route == '/workspace')) {
             final safeReturnTo =
                 AuthDestinationResolver.sanitizeReturnTo(widget.returnTo);
             if (safeReturnTo != null) {
@@ -2003,7 +2005,7 @@ class _StitchScreenHostWidgetState
             debugPrint('Onboarding completion persistence note: $e');
           }
           if (mounted && completedOk) {
-            context.go('/today');
+            context.go('/workspace');
           } else if (mounted) {
             _platformView.sendMessage({'type': 'COMPLETE_ONBOARDING_FAILED'});
             final errMsg = ref.read(onboardingJourneyProvider).saveError ??
@@ -2025,12 +2027,17 @@ class _StitchScreenHostWidgetState
 
       case 'OPEN_MENU':
         if (widget.screenIndex == 18) {
-          _scaffoldKey.currentState?.openDrawer();
+          final shellScope = UnifiedShellScope.maybeOf(context);
+          if (shellScope != null) {
+            shellScope.openDrawer();
+          } else {
+            _scaffoldKey.currentState?.openDrawer();
+          }
         }
         break;
 
       case 'LOGO_ACTION':
-        if (mounted) context.go('/today');
+        if (mounted) context.go('/workspace');
         break;
 
       case 'OPEN_CAMERA':
@@ -2044,7 +2051,17 @@ class _StitchScreenHostWidgetState
       case 'VIEW_EVIDENCE':
         final taskId = msg['taskId']?.toString() ?? '';
         final title = msg['title']?.toString() ?? 'Evidence Guidance';
-        _handleViewEvidenceAction(context, taskId, title);
+        _handleTaskWorkspaceAction(context, taskId: taskId, title: title, isWhy: false);
+        break;
+
+      case 'WHY_TASK_RECOMMENDED':
+        final whyTaskId = msg['taskId']?.toString() ?? '';
+        final whyTitle = msg['title']?.toString() ?? 'Daily Habit';
+        _handleTaskWorkspaceAction(context, taskId: whyTaskId, title: whyTitle, isWhy: true);
+        break;
+
+      case 'WHY_ROUTINE':
+        _handleWhyRoutineAction(context);
         break;
 
       case 'OPEN_LEARN_ITEM':
@@ -2180,7 +2197,7 @@ class _StitchScreenHostWidgetState
   }
 
   Future<void> _handleCameraAction(BuildContext context) async {
-    await launchMultimodalResearchIntake(
+    await WorkspaceNavigationHelper.launchMultimodalIntoWorkspace(
       context,
       ref,
       mode: MultimodalIntakeMode.mediaOrDocument,
@@ -2188,15 +2205,58 @@ class _StitchScreenHostWidgetState
   }
 
   Future<void> _handleMicAction(BuildContext context) async {
-    await launchMultimodalResearchIntake(
+    await WorkspaceNavigationHelper.launchMultimodalIntoWorkspace(
       context,
       ref,
       mode: MultimodalIntakeMode.audioOrVoice,
     );
   }
 
-  void _handleViewEvidenceAction(BuildContext context, String taskId, String title) {
-    _handleChatPromptAction(context, 'Evidence basis for $title');
+  void _handleTaskWorkspaceAction(
+    BuildContext context, {
+    required String taskId,
+    required String title,
+    required bool isWhy,
+  }) {
+    final todayState = ref.read(todayStateProvider);
+    final match = todayState.tasks.cast<DailyPlanTask?>().firstWhere(
+          (t) => t != null && t.id == taskId,
+          orElse: () => null,
+        );
+    final resolvedTitle = match?.title ?? title;
+    final featureCtx = WorkspaceFeatureContext.fromDailyAction(
+      taskTitle: resolvedTitle,
+      timeString: match?.timeString,
+      note: match?.note,
+      statusLabel: match?.status.name,
+      goals: todayState.userProfile?.primaryGoals ?? const [],
+    );
+    final query = isWhy
+        ? 'Why was "$resolvedTitle" recommended for my daily plan?'
+        : 'What is the scientific evidence for "$resolvedTitle"?';
+    WorkspaceNavigationHelper.askInWorkspace(
+      context,
+      ref,
+      query: query,
+      featureContext: featureCtx,
+    );
+  }
+
+  void _handleWhyRoutineAction(BuildContext context) {
+    final goals =
+        ref.read(todayStateProvider).userProfile?.primaryGoals ?? const [];
+    final goalDesc =
+        goals.isNotEmpty ? goals.join(', ') : 'overall metabolic wellness';
+    WorkspaceNavigationHelper.askInWorkspace(
+      context,
+      ref,
+      query: 'Why does this daily routine fit my $goalDesc goals?',
+      featureContext: WorkspaceFeatureContext.fromDailyAction(
+        taskTitle: 'Daily Routine Plan',
+        note: 'Routine personalization for $goalDesc',
+        goals: goals,
+      ),
+    );
   }
 
   void _handleOpenLearnItem(BuildContext context, String itemId) {
@@ -2225,9 +2285,11 @@ class _StitchScreenHostWidgetState
     LearnDetailModal.show(
       context,
       match,
-      onAskAiTap: () => _handleChatPromptAction(
+      onAskAiTap: () => WorkspaceNavigationHelper.askInWorkspace(
         context,
-        'Analyze evidence and takeaways for my goals: ${match.title}',
+        ref,
+        query: 'Analyze evidence and takeaways for my goals: ${match.title}',
+        featureContext: WorkspaceFeatureContext.fromDailyArticle(item: match),
       ),
     );
   }
@@ -2235,7 +2297,11 @@ class _StitchScreenHostWidgetState
 
   void _handleChatPromptAction(BuildContext context, String text) {
     if (text.trim().isEmpty) return;
-    submitTextResearchQuery(context, ref, text);
+    WorkspaceNavigationHelper.askInWorkspace(
+      context,
+      ref,
+      query: text,
+    );
   }
 
   int _resolveDailyTaskIndex(Map<String, dynamic> msg) {
@@ -2441,9 +2507,7 @@ class _StitchScreenHostWidgetState
 
   @override
   Widget build(BuildContext context) {
-    final isResearchLoading = ref.watch(
-      todayStateProvider.select((s) => s.isResearchLoading),
-    );
+    final insideShell = UnifiedShellScope.maybeOf(context) != null;
     if (widget.screenIndex == 18) {
       ref.listen(
         todayStateProvider.select(
@@ -2453,17 +2517,11 @@ class _StitchScreenHostWidgetState
         (_, __) => _pushTodayStateToScreen18(),
       );
     }
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, result) {
-        if (didPop) return;
-        _navigateBackInFlow();
-      },
-      child: Scaffold(
+    final scaffold = Scaffold(
       key: _scaffoldKey,
       backgroundColor: const Color(0xFFFBF9F4),
       resizeToAvoidBottomInset: true,
-      drawer: widget.screenIndex == 18
+      drawer: (widget.screenIndex == 18 && !insideShell)
           ? const Drawer(
               width: 312,
               child: IntelligenceWorkspaceSidebar(
@@ -2487,54 +2545,6 @@ class _StitchScreenHostWidgetState
                     onMessage: _handleStitchMessage,
                   ),
                 ),
-                if (isResearchLoading && !_isAuthenticating)
-                  Positioned.fill(
-                    child: Container(
-                      color: const Color(0x66051F20),
-                      child: Center(
-                        child: Container(
-                          margin: const EdgeInsets.symmetric(horizontal: 32),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 24, vertical: 20),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFFBF9F4),
-                            borderRadius: BorderRadius.circular(20),
-                            boxShadow: const [
-                              BoxShadow(
-                                color: Color(0x28000000),
-                                blurRadius: 16,
-                                offset: Offset(0, 6),
-                              ),
-                            ],
-                          ),
-                          child: const Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              SizedBox(
-                                width: 28,
-                                height: 28,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2.5,
-                                  color: Color(0xFF38675A),
-                                ),
-                              ),
-                              SizedBox(height: 14),
-                              Text(
-                                'Querying Nutrient Earth Intelligence...',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontFamily: 'Manrope',
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w600,
-                                  color: Color(0xFF000A06),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
                 if (_isAuthenticating)
                   Positioned.fill(
                     child: Container(
@@ -2599,7 +2609,17 @@ class _StitchScreenHostWidgetState
           ),
         ),
       ),
-      ),
+    );
+    if (insideShell) {
+      return scaffold;
+    }
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (didPop) return;
+        _navigateBackInFlow();
+      },
+      child: scaffold,
     );
   }
 }

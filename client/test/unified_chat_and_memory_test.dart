@@ -229,9 +229,8 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 50));
 
       expect(notifier.state.activeConversationId.isNotEmpty, isTrue);
-      expect(notifier.state.messages.length, 1);
-      expect(notifier.state.messages.first.isAssistant, isTrue);
-      expect(notifier.state.messages.first.text.contains('Nutrient Earth intelligence assistant'), isTrue);
+      expect(notifier.state.messages, isEmpty);
+      expect(notifier.state.isFreshEmptyConversation, isTrue);
 
       notifier.dispose();
     });
@@ -254,7 +253,7 @@ void main() {
 
       await notifier.sendMessage('Prepare a summary for my upcoming doctor appointment');
 
-      expect(notifier.state.messages.length, 3); // welcome, user, assistant
+      expect(notifier.state.messages.length, 2); // user, assistant
       final assistantMsg = notifier.state.messages.last;
       expect(assistantMsg.capabilityType, ChatCapabilityType.doctorSummary);
       expect(assistantMsg.doctorSummary, isNotNull);
@@ -348,7 +347,8 @@ void main() {
       await Future.delayed(const Duration(milliseconds: 50));
 
       expect(notifier.state.activeConversationId != originalId, isTrue);
-      expect(notifier.state.messages.length, 1); // Reset to just welcoming message
+      expect(notifier.state.messages, isEmpty);
+      expect(notifier.state.isFreshEmptyConversation, isTrue);
 
       notifier.dispose();
     });
@@ -377,7 +377,7 @@ void main() {
 
       await notifier.sendMessage('Please analyze my bloodwork', attachments: const [attachment]);
 
-      expect(notifier.state.messages.length, 3);
+      expect(notifier.state.messages.length, 2);
       final assistantMsg = notifier.state.messages.last;
       expect(assistantMsg.capabilityType, ChatCapabilityType.healthMemoryReview);
       expect(assistantMsg.text.contains('Clinical Governance Rule'), isTrue);
@@ -416,7 +416,7 @@ void main() {
 
       await notifier.sendMessage('What are the macros for this breakfast?', attachments: const [attachment]);
 
-      expect(notifier.state.messages.length, 3);
+      expect(notifier.state.messages.length, 2);
       final assistantMsg = notifier.state.messages.last;
       expect(assistantMsg.capabilityType, ChatCapabilityType.nutritionCalculation);
       expect(assistantMsg.foodItem, isNotNull);

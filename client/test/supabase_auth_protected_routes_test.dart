@@ -393,7 +393,7 @@ void main() {
       expect(redirectToday, equals('/auth?mode=signup&returnTo=%2Ftoday'));
     });
 
-    test('Authenticated user navigating to /auth is redirected forward to /today when onboarding complete', () {
+    test('Authenticated user navigating to /auth is redirected forward to /workspace when onboarding complete', () {
       mockAuth.setAuthenticatedUser('member@example.com');
       final router = createAppRouter(authService: mockAuth);
       final state = _createState(router, '/auth');
@@ -405,7 +405,7 @@ void main() {
         profileRepository: MockTestProfileRepo(onboardingCompleted: true),
       );
 
-      expect(redirect, equals('/today'));
+      expect(redirect, equals('/workspace'));
     });
 
     test('Authenticated user navigating to /auth with returnTo is redirected forward to returnTo', () {
@@ -426,7 +426,7 @@ void main() {
       expect(redirect, equals('/onboarding/difficulties'));
     });
 
-    test('Authenticated user navigating to /welcome is redirected to /today when onboarding complete', () {
+    test('Authenticated user navigating to /welcome is redirected to /workspace when onboarding complete', () {
       mockAuth.setAuthenticatedUser('member@example.com');
       final router = createAppRouter(authService: mockAuth);
       final state = _createState(router, '/welcome');
@@ -438,7 +438,7 @@ void main() {
         profileRepository: MockTestProfileRepo(onboardingCompleted: true),
       );
 
-      expect(redirect, equals('/today'));
+      expect(redirect, equals('/workspace'));
     });
   });
 }

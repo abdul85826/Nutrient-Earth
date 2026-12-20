@@ -4,6 +4,7 @@
 // ==============================================================================
 
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/communication/communication_models.dart';
 import '../../../../core/services/communication/central_communication_engine.dart';
@@ -13,11 +14,15 @@ class InAppNotificationCentreSheet extends StatefulWidget {
   final CentralCommunicationEngine communicationEngine;
   final void Function(String deepLink)? onNavigateDeepLink;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const InAppNotificationCentreSheet({
     super.key,
     required this.userId,
     required this.communicationEngine,
     this.onNavigateDeepLink,
+    this.scrollController,
   });
 
   static Future<void> show(
@@ -30,10 +35,19 @@ class InAppNotificationCentreSheet extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => InAppNotificationCentreSheet(
-        userId: userId,
-        communicationEngine: communicationEngine,
-        onNavigateDeepLink: onNavigateDeepLink,
+      builder: (ctx) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.75,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (ctx, scrollController) => InAppNotificationCentreSheet(
+            userId: userId,
+            communicationEngine: communicationEngine,
+            onNavigateDeepLink: onNavigateDeepLink,
+            scrollController: scrollController,
+          ),
+        ),
       ),
     );
   }
@@ -79,7 +93,6 @@ class _InAppNotificationCentreSheetState
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: MediaQuery.of(context).size.height * 0.75,
       decoration: const BoxDecoration(
         color: NETokens.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -175,6 +188,7 @@ class _InAppNotificationCentreSheetState
                 : _filteredNotifications.isEmpty
                     ? _buildEmptyState()
                     : ListView.separated(
+                        controller: widget.scrollController,
                         padding: const EdgeInsets.symmetric(
                             horizontal: 16, vertical: 8),
                         itemCount: _filteredNotifications.length,

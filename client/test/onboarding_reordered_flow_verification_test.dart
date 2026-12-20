@@ -347,7 +347,7 @@ void main() {
         userId: 'usr_google_1',
       );
 
-      expect(destination, equals('/today'));
+      expect(destination, equals('/workspace'));
     });
 
     test('10. Email OTP authentication establishes session and resolves destination', () async {
@@ -367,7 +367,7 @@ void main() {
         profileRepository: mockProfileRepo,
         userId: response.user!.id,
       );
-      expect(destination, equals('/today'));
+      expect(destination, equals('/workspace'));
     });
 
     test('11. Profile synchronization occurs only after authentication with verified user ID', () async {
@@ -474,7 +474,7 @@ void main() {
       expect(redirectExplore, equals('/onboarding/health-goals'));
     });
 
-    test('14. Returning authenticated users with completed onboarding reach /today', () {
+    test('14. Returning authenticated users with completed onboarding reach /workspace', () {
       mockAuth.loginAs('usr_returning');
       mockProfileRepo.store['usr_returning'] = const UserProfileContext(
         userId: 'usr_returning',
@@ -491,7 +491,7 @@ void main() {
         authService: mockAuth,
         profileRepository: mockProfileRepo,
       );
-      expect(redirectAuth, equals('/today'));
+      expect(redirectAuth, equals('/workspace'));
 
       final stateWelcome = _createState(router, '/welcome');
       final redirectWelcome = appRouterRedirect(
@@ -500,7 +500,7 @@ void main() {
         authService: mockAuth,
         profileRepository: mockProfileRepo,
       );
-      expect(redirectWelcome, equals('/today'));
+      expect(redirectWelcome, equals('/workspace'));
     });
 
     test('15. Returning users with incomplete onboarding resume correctly', () {

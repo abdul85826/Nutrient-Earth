@@ -72,6 +72,48 @@ class _ChatMessageTileState extends State<ChatMessageTile> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
+                  if (widget.message.contextTitle != null &&
+                      widget.message.contextTitle!.trim().isNotEmpty) ...[
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.link_rounded,
+                            size: 13,
+                            color: Colors.white,
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              widget.message.contextSubtitle != null &&
+                                      widget.message.contextSubtitle!
+                                          .trim()
+                                          .isNotEmpty
+                                  ? '${widget.message.contextTitle} · ${widget.message.contextSubtitle}'
+                                  : widget.message.contextTitle!,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.manrope(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white.withOpacity(0.95),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (widget.message.attachments.isNotEmpty) ...[
                     Wrap(
                       spacing: 6,

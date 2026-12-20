@@ -4,6 +4,7 @@
 // ==============================================================================
 
 import 'package:flutter/material.dart';
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/communication/communication_models.dart';
 import '../../../../core/services/communication/central_communication_engine.dart';
@@ -12,10 +13,14 @@ class CommunicationPreferencesModal extends StatefulWidget {
   final String userId;
   final CentralCommunicationEngine communicationEngine;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const CommunicationPreferencesModal({
     super.key,
     required this.userId,
     required this.communicationEngine,
+    this.scrollController,
   });
 
   static Future<void> show(
@@ -27,9 +32,18 @@ class CommunicationPreferencesModal extends StatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => CommunicationPreferencesModal(
-        userId: userId,
-        communicationEngine: communicationEngine,
+      builder: (ctx) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.85,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (ctx, scrollController) => CommunicationPreferencesModal(
+            userId: userId,
+            communicationEngine: communicationEngine,
+            scrollController: scrollController,
+          ),
+        ),
       ),
     );
   }
@@ -133,7 +147,6 @@ class _CommunicationPreferencesModalState
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: MediaQuery.of(context).size.height * 0.85,
       decoration: const BoxDecoration(
         color: NETokens.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -181,6 +194,7 @@ class _CommunicationPreferencesModalState
                     ),
                   )
                 : ListView(
+                    controller: widget.scrollController,
                     padding: const EdgeInsets.symmetric(
                         horizontal: 20, vertical: 16),
                     children: [

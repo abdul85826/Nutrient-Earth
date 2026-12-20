@@ -76,6 +76,7 @@ flutter:
   assets:
     - assets/
     - assets/images/
+    - assets/images/milestone1/
     - assets/stitch/screen_01/
     - assets/stitch/screen_03/
     - assets/stitch/screen_04/

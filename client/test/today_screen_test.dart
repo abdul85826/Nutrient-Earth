@@ -298,11 +298,11 @@ void main() {
       expect(find.text('—'), findsWidgets);
       expect(find.text('Unavailable'), findsWidgets);
 
-      // Section 3: Research Section
-      expect(find.text('Get answers. Know the evidence. Make better choices.'), findsOneWidget);
-      // No profile context in this scenario: personalized suggestions fall
-      // back to the generic set (see recommended_questions.dart).
-      expect(find.text('How can I start eating healthier?'), findsOneWidget);
+      // Section 3: No competing global search bar in Today (unified into /workspace)
+      expect(find.text('Get answers. Know the evidence. Make better choices.'), findsNothing);
+      expect(find.text('How can I start eating healthier?'), findsNothing);
+      expect(find.byType(TextField), findsOneWidget,
+          reason: 'Only the feedback input should exist on Today (no competing search bar)');
 
       // Section 4: Daily Plan honest empty state -> Generate from goals -> Toggle completion
       expect(find.text('Your daily plan'), findsOneWidget);

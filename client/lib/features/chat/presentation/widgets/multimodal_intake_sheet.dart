@@ -14,6 +14,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/domain/answer_contract/universal_intelligence_answer.dart';
 import '../../../../core/domain/input_gateway/universal_input_descriptor.dart';
@@ -53,14 +54,26 @@ Future<MultimodalSubmissionPayload?> showMultimodalIntakeSheet(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => _MultimodalIntakeSheet(mode: mode),
+    builder: (ctx) => KeyboardFirstPopScope(
+      child: DraggableScrollableSheet(
+        initialChildSize: 0.9,
+        minChildSize: 0.4,
+        maxChildSize: 0.97,
+        expand: false,
+        builder: (ctx, scrollController) =>
+            _MultimodalIntakeSheet(mode: mode, scrollController: scrollController),
+      ),
+    ),
   );
 }
 
 class _MultimodalIntakeSheet extends StatefulWidget {
   final MultimodalIntakeMode mode;
 
-  const _MultimodalIntakeSheet({required this.mode});
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
+  const _MultimodalIntakeSheet({required this.mode, this.scrollController});
 
   @override
   State<_MultimodalIntakeSheet> createState() => _MultimodalIntakeSheetState();
@@ -454,9 +467,6 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
     final isVoiceMode = widget.mode == MultimodalIntakeMode.audioOrVoice;
 
     return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.9,
-      ),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
@@ -469,6 +479,7 @@ class _MultimodalIntakeSheetState extends State<_MultimodalIntakeSheet> {
       ),
       child: SafeArea(
         child: SingleChildScrollView(
+          controller: widget.scrollController,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/learn_repository.dart';
 
@@ -9,10 +10,14 @@ class LearnDetailModal extends StatelessWidget {
   final LearnItem item;
   final VoidCallback? onAskAiTap;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const LearnDetailModal({
     super.key,
     required this.item,
     this.onAskAiTap,
+    this.scrollController,
   });
 
   static Future<void> show(
@@ -24,9 +29,18 @@ class LearnDetailModal extends StatelessWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (context) => LearnDetailModal(
-        item: item,
-        onAskAiTap: onAskAiTap,
+      builder: (context) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.88,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (context, scrollController) => LearnDetailModal(
+            item: item,
+            onAskAiTap: onAskAiTap,
+            scrollController: scrollController,
+          ),
+        ),
       ),
     );
   }
@@ -36,9 +50,6 @@ class LearnDetailModal extends StatelessWidget {
     final isVideo = item.type == LearnContentType.video;
 
     return Container(
-      constraints: BoxConstraints(
-        maxHeight: MediaQuery.of(context).size.height * 0.88,
-      ),
       decoration: const BoxDecoration(
         color: NETokens.background,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
@@ -64,6 +75,7 @@ class LearnDetailModal extends StatelessWidget {
 
             Flexible(
               child: SingleChildScrollView(
+                controller: scrollController,
                 padding: const EdgeInsets.symmetric(horizontal: 20.0),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

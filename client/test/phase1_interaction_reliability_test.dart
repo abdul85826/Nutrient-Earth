@@ -193,8 +193,9 @@ void main() {
       engine.completeNext('late answer from old conversation');
       await send;
 
-      expect(notifier.state.messages.length, 1, reason: 'only the welcome message remains');
-      expect(notifier.state.messages.single.text, isNot(contains('late answer')));
+      expect(notifier.state.messages, isEmpty,
+          reason: 'New Conversation clears visible messages to empty state');
+      expect(notifier.state.isFreshEmptyConversation, isTrue);
       expect(notifier.state.isGenerating, isFalse);
       notifier.dispose();
     });

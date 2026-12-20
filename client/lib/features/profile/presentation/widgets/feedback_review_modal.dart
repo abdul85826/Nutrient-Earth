@@ -9,15 +9,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:intl/intl.dart';
 
+import '../../../../core/design_system/components/back_priority.dart';
 import '../../../../core/design_system/tokens/ne_tokens.dart';
 import '../../../../core/services/feedback_repository.dart';
 
 class FeedbackReviewModal extends ConsumerStatefulWidget {
   final String userId;
 
+  /// Attached by the hosting DraggableScrollableSheet for drag-to-dismiss.
+  final ScrollController? scrollController;
+
   const FeedbackReviewModal({
     super.key,
     required this.userId,
+    this.scrollController,
   });
 
   static Future<void> show(
@@ -28,7 +33,18 @@ class FeedbackReviewModal extends ConsumerStatefulWidget {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => FeedbackReviewModal(userId: userId),
+      builder: (_) => KeyboardFirstPopScope(
+        child: DraggableScrollableSheet(
+          initialChildSize: 0.88,
+          minChildSize: 0.4,
+          maxChildSize: 0.97,
+          expand: false,
+          builder: (_, scrollController) => FeedbackReviewModal(
+            userId: userId,
+            scrollController: scrollController,
+          ),
+        ),
+      ),
     );
   }
 
@@ -126,7 +142,6 @@ class _FeedbackReviewModalState extends ConsumerState<FeedbackReviewModal> {
         : _items.where((r) => r.category == _selectedFilter).toList();
 
     return Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.88),
       padding: EdgeInsets.only(
         left: 20,
         right: 20,
@@ -290,6 +305,7 @@ class _FeedbackReviewModalState extends ConsumerState<FeedbackReviewModal> {
                         ),
                       )
                     : ListView.separated(
+                        controller: widget.scrollController,
                         shrinkWrap: true,
                         itemCount: filtered.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 8),

@@ -141,6 +141,8 @@ class ChatMessage {
   final String? evidenceBadge;
   final String? mechanismCallout;
   final String? disclaimer;
+  final String? contextTitle;
+  final String? contextSubtitle;
 
   const ChatMessage({
     required this.id,
@@ -162,6 +164,8 @@ class ChatMessage {
     this.evidenceBadge,
     this.mechanismCallout,
     this.disclaimer,
+    this.contextTitle,
+    this.contextSubtitle,
   });
 
   bool get isUser => role == ChatRole.user;
@@ -181,6 +185,8 @@ class ChatMessage {
     String? evidenceBadge,
     String? mechanismCallout,
     String? disclaimer,
+    String? contextTitle,
+    String? contextSubtitle,
   }) {
     return ChatMessage(
       id: id,
@@ -202,6 +208,8 @@ class ChatMessage {
       evidenceBadge: evidenceBadge ?? this.evidenceBadge,
       mechanismCallout: mechanismCallout ?? this.mechanismCallout,
       disclaimer: disclaimer ?? this.disclaimer,
+      contextTitle: contextTitle ?? this.contextTitle,
+      contextSubtitle: contextSubtitle ?? this.contextSubtitle,
     );
   }
 }
